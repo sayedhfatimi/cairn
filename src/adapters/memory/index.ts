@@ -1,1 +1,306 @@
+import {
+  type BudgetConflict,
+  type CanonicalEvent,
+  type ColdCacheAction,
+  type ColdCacheAdvisory,
+  type ColdCacheConfirmation,
+  type CompactSpanInput,
+  type CompactSpanResult,
+  ConcurrencyConflictError,
+  type ConsolidationDiff,
+  type ConsolidationDraft,
+  type ConsolidationDraftInput,
+  canonicalStringify,
+  type DistillPinInput,
+  type DistillPinResult,
+  type GovernancePort,
+  type LivingPlan,
+  type PlanMirror,
+  type PrimaryCacheBreakpoint,
+  type Proposal,
+  type ProposalDecision,
+  type ProviderAdapter,
+  type ProviderCapabilities,
+  type RequestProjection,
+  type SessionId,
+  type SessionStore,
+  type SummarizationPort,
+  type WorkingMaterialEntry,
+} from "../../core/index.js";
+
 export const MEMORY_ADAPTER_ID = "memory" as const;
+
+export class InMemorySessionStore implements SessionStore {
+  private readonly streams = new Map<SessionId, CanonicalEvent[]>();
+
+  async exists(sessionId: SessionId): Promise<boolean> {
+    return this.streams.has(sessionId);
+  }
+
+  async loadEvents(sessionId: SessionId): Promise<readonly CanonicalEvent[]> {
+    const existing = this.streams.get(sessionId);
+    if (existing === undefined) {
+      return [];
+    }
+    return existing.map((e) => structuredClone(e));
+  }
+
+  async appendEvents(
+    sessionId: SessionId,
+    expectedSeq: number,
+    events: readonly CanonicalEvent[],
+  ): Promise<void> {
+    const current = this.streams.get(sessionId) ?? [];
+    const actualSeq = current.length;
+    if (actualSeq !== expectedSeq) {
+      throw new ConcurrencyConflictError(sessionId, expectedSeq, actualSeq);
+    }
+    if (events.length === 0) {
+      return;
+    }
+    const next = [...current, ...events.map((e) => structuredClone(e))];
+    this.streams.set(sessionId, next);
+  }
+
+  clear(): void {
+    this.streams.clear();
+  }
+}
+
+export interface MockWireRequest {
+  readonly modelId: string;
+  readonly systemPrefixJson: string;
+  readonly primaryCacheBreakpoint: PrimaryCacheBreakpoint;
+  readonly workingMaterial: readonly WorkingMaterialEntry[];
+  readonly prefixFingerprint: string;
+}
+
+export interface MockProviderOptions {
+  readonly id?: string;
+  readonly modelId?: string;
+  readonly maxContextWindow?: number;
+  readonly cacheTTLMs?: number;
+  readonly supportsExplicitCacheBreakpoints?: boolean;
+  readonly countTokens?: (text: string) => number | Promise<number>;
+}
+
+export class MockProviderAdapter implements ProviderAdapter<MockWireRequest> {
+  readonly id: string;
+  readonly modelId: string;
+  readonly capabilities: ProviderCapabilities;
+  private readonly counter: (text: string) => number | Promise<number>;
+  countCalls = 0;
+
+  constructor(options: MockProviderOptions = {}) {
+    this.id = options.id ?? "mock-provider";
+    this.modelId = options.modelId ?? "mock-model-v1";
+    this.capabilities = {
+      maxContextWindow: options.maxContextWindow ?? 100_000,
+      cacheTTLMs: options.cacheTTLMs ?? 5 * 60 * 1_000,
+      supportsExplicitCacheBreakpoints:
+        options.supportsExplicitCacheBreakpoints ?? true,
+    };
+    this.counter =
+      options.countTokens ?? ((text: string) => Math.ceil(text.length / 4));
+  }
+
+  countTokens(text: string): number | Promise<number> {
+    this.countCalls += 1;
+    return this.counter(text);
+  }
+
+  serialize(projection: RequestProjection): MockWireRequest {
+    const systemPrefixJson = canonicalStringify({
+      zone1: projection.zone1Header,
+      zone2: projection.zone2LivingPlan,
+      zone3:
+        projection.zone3Survivors === null
+          ? null
+          : {
+              activePins: projection.zone3Survivors.activePins.map((p) => ({
+                pinId: p.pinId,
+                kind: p.kind,
+                content: p.content,
+              })),
+              activeLessons: projection.zone3Survivors.activeLessons.map(
+                (l) => ({
+                  lessonId: l.lessonId,
+                  content: l.content,
+                }),
+              ),
+              taskStubs: projection.zone3Survivors.taskStubs.map((s) => ({
+                stubId: s.stubId,
+                outcome: s.outcome,
+                summaryLine: s.summaryLine,
+                archiveRefs: s.archiveRefs,
+              })),
+            },
+    });
+    return {
+      modelId: this.modelId,
+      systemPrefixJson,
+      primaryCacheBreakpoint: projection.primaryCacheBreakpoint,
+      workingMaterial: projection.zone4WorkingMaterial,
+      prefixFingerprint: projection.prefixFingerprint,
+    };
+  }
+}
+
+export interface DeterministicSummarizerOptions {
+  readonly onCompactSpan?: (
+    input: CompactSpanInput,
+  ) => CompactSpanResult | Promise<CompactSpanResult>;
+  readonly onDistillPin?: (
+    input: DistillPinInput,
+  ) => DistillPinResult | Promise<DistillPinResult>;
+  readonly onDraftConsolidation?: (
+    input: ConsolidationDraftInput,
+  ) => ConsolidationDraft | Promise<ConsolidationDraft>;
+}
+
+export class DeterministicSummarizer implements SummarizationPort {
+  readonly calls: {
+    readonly op: "compactSpan" | "distillPin" | "draftConsolidation";
+    readonly input: unknown;
+  }[] = [];
+
+  private readonly options: DeterministicSummarizerOptions;
+
+  constructor(options: DeterministicSummarizerOptions = {}) {
+    this.options = options;
+  }
+
+  async compactSpan(input: CompactSpanInput): Promise<CompactSpanResult> {
+    this.calls.push({ op: "compactSpan", input });
+    if (this.options.onCompactSpan !== undefined) {
+      return await this.options.onCompactSpan(input);
+    }
+    return {
+      summary: `Compacted ${input.turnIds.length} turn(s): ${input.turnIds.join(", ")}`,
+    };
+  }
+
+  async distillPin(input: DistillPinInput): Promise<DistillPinResult> {
+    this.calls.push({ op: "distillPin", input });
+    if (this.options.onDistillPin !== undefined) {
+      return await this.options.onDistillPin(input);
+    }
+    const trimmed = input.sourceText.trim();
+    return {
+      content: trimmed.length > 160 ? `${trimmed.slice(0, 157)}...` : trimmed,
+    };
+  }
+
+  async draftConsolidation(
+    input: ConsolidationDraftInput,
+  ): Promise<ConsolidationDraft> {
+    this.calls.push({ op: "draftConsolidation", input });
+    if (this.options.onDraftConsolidation !== undefined) {
+      return await this.options.onDraftConsolidation(input);
+    }
+    const mergedContent = input.activePins.map((p) => p.content).join(" | ");
+    const mergedFrom = input.activePins.map((p) => p.pinId);
+    const draft: ConsolidationDraft = {
+      mergedPins: [{ content: mergedContent, mergedFrom }],
+      ...(input.taskStubs !== undefined && input.taskStubs.length > 1
+        ? {
+            rangeStub: {
+              summaryLine: `Rolled up ${input.taskStubs.length} tasks`,
+              rolledUpStubIds: input.taskStubs.map((s) => s.stubId),
+            },
+          }
+        : {}),
+      rationale: `Consolidated ${input.activePins.length} pins`,
+    };
+    return draft;
+  }
+}
+
+export interface ScriptedGovernanceOptions {
+  readonly approveConsolidation?: boolean;
+  readonly proposalDecisions?: (
+    proposals: readonly Proposal[],
+  ) => readonly ProposalDecision[];
+  readonly coldCacheAction?: ColdCacheAction;
+}
+
+export class ScriptedGovernancePort implements GovernancePort {
+  readonly presentedProposals: (readonly Proposal[])[] = [];
+  readonly presentedDiffs: ConsolidationDiff[] = [];
+  readonly presentedConflicts: BudgetConflict[] = [];
+  readonly presentedColdCacheAdvisories: (
+    | ColdCacheAdvisory
+    | ColdCacheConfirmation
+  )[] = [];
+
+  private readonly options: ScriptedGovernanceOptions;
+
+  constructor(options: ScriptedGovernanceOptions = {}) {
+    this.options = options;
+  }
+
+  async presentProposals(
+    proposals: readonly Proposal[],
+  ): Promise<readonly ProposalDecision[]> {
+    this.presentedProposals.push(proposals);
+    if (this.options.proposalDecisions !== undefined) {
+      return this.options.proposalDecisions(proposals);
+    }
+    return [];
+  }
+
+  async presentConsolidationDiff(diff: ConsolidationDiff): Promise<boolean> {
+    this.presentedDiffs.push(diff);
+    return this.options.approveConsolidation ?? false;
+  }
+
+  async presentBudgetConflict(conflict: BudgetConflict): Promise<void> {
+    this.presentedConflicts.push(conflict);
+  }
+
+  async presentColdCacheAdvisory(
+    advisory: ColdCacheAdvisory | ColdCacheConfirmation,
+  ): Promise<ColdCacheAction> {
+    this.presentedColdCacheAdvisories.push(advisory);
+    return this.options.coldCacheAction ?? "proceed";
+  }
+}
+
+export class InMemoryPlanMirror implements PlanMirror {
+  private content: string | null;
+  readonly writes: LivingPlan[] = [];
+
+  constructor(initialContent: string | null = null) {
+    this.content = initialContent;
+  }
+
+  async read(): Promise<string | null> {
+    return this.content;
+  }
+
+  async write(plan: LivingPlan): Promise<void> {
+    this.content = plan.content;
+    this.writes.push(plan);
+  }
+}
+
+export class ManualClock {
+  private currentMs: number;
+
+  constructor(startMs = 1_000) {
+    this.currentMs = startMs;
+  }
+
+  now(): number {
+    return this.currentMs;
+  }
+
+  advance(deltaMs: number): number {
+    this.currentMs += deltaMs;
+    return this.currentMs;
+  }
+
+  set(timestampMs: number): void {
+    this.currentMs = timestampMs;
+  }
+}
