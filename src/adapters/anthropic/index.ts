@@ -1,1 +1,353 @@
+import {
+  formatLessonForCounting,
+  formatPinForCounting,
+  formatStubForCounting,
+  formatWorkingEntryForCounting,
+  formatZone2ForCounting,
+  type ProviderAdapter,
+  type ProviderCapabilities,
+  type RequestProjection,
+  type Zone3Survivors,
+} from "../../core/index.js";
+
 export const ANTHROPIC_ADAPTER_ID = "anthropic" as const;
+
+export interface AnthropicCacheControl {
+  readonly type: "ephemeral";
+}
+
+export interface AnthropicSystemTextBlock {
+  readonly type: "text";
+  readonly text: string;
+  readonly cache_control?: AnthropicCacheControl;
+}
+
+export interface AnthropicToolDefinition {
+  readonly name: string;
+  readonly description: string;
+  readonly input_schema: Record<string, unknown>;
+}
+
+export type AnthropicContentBlock =
+  | { readonly type: "text"; readonly text: string }
+  | {
+      readonly type: "tool_use";
+      readonly id: string;
+      readonly name: string;
+      readonly input: unknown;
+    }
+  | {
+      readonly type: "tool_result";
+      readonly tool_use_id: string;
+      readonly content: string;
+      readonly is_error?: boolean;
+    };
+
+export interface AnthropicMessage {
+  readonly role: "user" | "assistant";
+  readonly content: readonly AnthropicContentBlock[];
+}
+
+export interface AnthropicMessagesRequest {
+  readonly model: string;
+  readonly max_tokens: number;
+  readonly system: readonly AnthropicSystemTextBlock[];
+  readonly tools?: readonly AnthropicToolDefinition[];
+  readonly messages: readonly AnthropicMessage[];
+}
+
+export interface AnthropicAdapterOptions {
+  readonly modelId: string;
+  readonly maxTokens?: number;
+  readonly maxContextWindow?: number;
+  readonly cacheTTLMs?: number;
+  readonly countTokens?: (text: string) => number | Promise<number>;
+}
+
+function formatZone3Section(survivors: Zone3Survivors): string {
+  const sections: string[] = [];
+  if (survivors.activePins.length > 0) {
+    sections.push(
+      `## Active Pins\n${survivors.activePins.map(formatPinForCounting).join("\n")}`,
+    );
+  }
+  if (survivors.activeLessons.length > 0) {
+    sections.push(
+      `## Lessons\n${survivors.activeLessons.map(formatLessonForCounting).join("\n")}`,
+    );
+  }
+  if (survivors.taskStubs.length > 0) {
+    sections.push(
+      `## Completed & Archived Tasks\n${survivors.taskStubs.map(formatStubForCounting).join("\n")}`,
+    );
+  }
+  return sections.join("\n\n");
+}
+
+function appendOrCoalesce(
+  messages: {
+    role: "user" | "assistant";
+    content: AnthropicContentBlock[];
+  }[],
+  role: "user" | "assistant",
+  blocks: readonly AnthropicContentBlock[],
+): void {
+  if (blocks.length === 0) return;
+  const last = messages[messages.length - 1];
+  if (last !== undefined && last.role === role) {
+    if (role === "user") {
+      // Anthropic requires tool_result blocks to precede any trailing text blocks in a user message
+      const existingToolResults = last.content.filter(
+        (b) => b.type === "tool_result",
+      );
+      const existingNonTool = last.content.filter(
+        (b) => b.type !== "tool_result",
+      );
+      const incomingToolResults = blocks.filter(
+        (b) => b.type === "tool_result",
+      );
+      const incomingNonTool = blocks.filter((b) => b.type !== "tool_result");
+      last.content = [
+        ...existingToolResults,
+        ...incomingToolResults,
+        ...existingNonTool,
+        ...incomingNonTool,
+      ];
+    } else {
+      last.content.push(...blocks);
+    }
+    return;
+  }
+  messages.push({ role, content: [...blocks] });
+}
+
+export class AnthropicMessagesAdapter
+  implements ProviderAdapter<AnthropicMessagesRequest>
+{
+  readonly id = ANTHROPIC_ADAPTER_ID;
+  readonly modelId: string;
+  readonly capabilities: ProviderCapabilities;
+  private readonly maxTokens: number;
+  private readonly counter: (text: string) => number | Promise<number>;
+
+  constructor(options: AnthropicAdapterOptions) {
+    this.modelId = options.modelId;
+    this.maxTokens = options.maxTokens ?? 8_192;
+    this.capabilities = {
+      maxContextWindow: options.maxContextWindow ?? 200_000,
+      cacheTTLMs: options.cacheTTLMs ?? 5 * 60 * 1_000,
+      supportsExplicitCacheBreakpoints: true,
+    };
+    this.counter =
+      options.countTokens ?? ((text: string) => Math.ceil(text.length / 4));
+  }
+
+  countTokens(text: string): number | Promise<number> {
+    return this.counter(text);
+  }
+
+  serialize(projection: RequestProjection): AnthropicMessagesRequest {
+    const system: AnthropicSystemTextBlock[] = [];
+    const headerParts: string[] = [projection.zone1Header.systemPrompt];
+    if (
+      projection.zone1Header.standingRules !== undefined &&
+      projection.zone1Header.standingRules.length > 0
+    ) {
+      headerParts.push(projection.zone1Header.standingRules.join("\n"));
+    }
+
+    const breakpointZone = projection.primaryCacheBreakpoint.afterZone;
+    // Place cache breakpoint on Zone 1 (stable across plan updates/closeTask) and on final non-empty prefix zone
+    system.push({
+      type: "text",
+      text: headerParts.join("\n\n"),
+      cache_control: { type: "ephemeral" },
+    });
+
+    if (projection.zone2LivingPlan !== null) {
+      system.push({
+        type: "text",
+        text: formatZone2ForCounting(projection.zone2LivingPlan),
+        ...(breakpointZone >= 2
+          ? { cache_control: { type: "ephemeral" as const } }
+          : {}),
+      });
+    }
+
+    if (projection.zone3Survivors !== null) {
+      system.push({
+        type: "text",
+        text: formatZone3Section(projection.zone3Survivors),
+        cache_control: { type: "ephemeral" },
+      });
+    }
+
+    const rawMessages: {
+      role: "user" | "assistant";
+      content: AnthropicContentBlock[];
+    }[] = [];
+
+    for (const entry of projection.zone4WorkingMaterial) {
+      switch (entry.kind) {
+        case "turn_group": {
+          const group = entry.turnGroup;
+          if (group.kind === "user_turn") {
+            appendOrCoalesce(
+              rawMessages,
+              "user",
+              group.content.map((b) => ({ type: "text", text: b.text })),
+            );
+          } else if (group.kind === "assistant_turn") {
+            appendOrCoalesce(
+              rawMessages,
+              "assistant",
+              group.content.map((b) => ({ type: "text", text: b.text })),
+            );
+          } else {
+            const assistantBlocks: AnthropicContentBlock[] = [];
+            if (group.assistantPreamble !== undefined) {
+              for (const b of group.assistantPreamble) {
+                assistantBlocks.push({ type: "text", text: b.text });
+              }
+            }
+            for (const use of group.toolUses) {
+              assistantBlocks.push({
+                type: "tool_use",
+                id: use.toolCallId,
+                name: use.name,
+                input: use.input,
+              });
+            }
+            appendOrCoalesce(rawMessages, "assistant", assistantBlocks);
+
+            const resultBlocks: AnthropicContentBlock[] = group.toolResults.map(
+              (r) => ({
+                type: "tool_result",
+                tool_use_id: r.toolCallId,
+                content: r.content,
+                ...(r.isError === true ? { is_error: true } : {}),
+              }),
+            );
+            appendOrCoalesce(rawMessages, "user", resultBlocks);
+          }
+          break;
+        }
+        case "pending_input":
+          appendOrCoalesce(
+            rawMessages,
+            "user",
+            entry.content.map((b) => ({ type: "text", text: b.text })),
+          );
+          break;
+        case "compaction_summary":
+        case "restored_span":
+        case "in_place_pin":
+        case "provisional_proposal":
+          appendOrCoalesce(rawMessages, "user", [
+            { type: "text", text: formatWorkingEntryForCounting(entry) },
+          ]);
+          break;
+      }
+    }
+
+    // Anthropic Messages API requires messages[0].role === "user" when messages is non-empty
+    if (rawMessages.length > 0 && rawMessages[0]?.role === "assistant") {
+      rawMessages.unshift({
+        role: "user",
+        content: [{ type: "text", text: "[Session context resumed]" }],
+      });
+    }
+
+    const tools: AnthropicToolDefinition[] | undefined =
+      projection.zone1Header.toolDefinitions !== undefined &&
+      projection.zone1Header.toolDefinitions.length > 0
+        ? projection.zone1Header.toolDefinitions.map((t) => ({
+            name: t.name,
+            description: t.description,
+            input_schema: t.inputSchema,
+          }))
+        : undefined;
+
+    return {
+      model: this.modelId,
+      max_tokens: this.maxTokens,
+      system,
+      ...(tools !== undefined ? { tools } : {}),
+      messages: rawMessages,
+    };
+  }
+
+  validateWireRequest(request: AnthropicMessagesRequest): readonly string[] {
+    const errors: string[] = [];
+    const msgs = request.messages;
+    if (msgs.length > 0 && msgs[0]?.role !== "user") {
+      errors.push('First message must have role "user".');
+    }
+
+    for (let i = 0; i < msgs.length; i += 1) {
+      const msg = msgs[i];
+      if (msg === undefined) continue;
+      const prev = i > 0 ? msgs[i - 1] : undefined;
+      if (prev !== undefined && prev.role === msg.role) {
+        errors.push(
+          `Strict alternation violated at message index ${i}: consecutive "${msg.role}" messages.`,
+        );
+      }
+
+      if (msg.role === "user") {
+        let seenNonToolResult = false;
+        for (const block of msg.content) {
+          if (block.type === "tool_result") {
+            if (seenNonToolResult) {
+              errors.push(
+                `Message ${i}: tool_result "${block.tool_use_id}" appears after non-tool_result content.`,
+              );
+            }
+          } else {
+            seenNonToolResult = true;
+          }
+        }
+      }
+
+      if (msg.role === "assistant") {
+        const toolUseIds = new Set<string>();
+        for (const block of msg.content) {
+          if (block.type === "tool_use") {
+            toolUseIds.add(block.id);
+          }
+        }
+        if (toolUseIds.size > 0) {
+          const next = msgs[i + 1];
+          if (next === undefined || next.role !== "user") {
+            errors.push(
+              `Message ${i}: assistant tool_use has no immediately following user message.`,
+            );
+          } else {
+            const resultIds = new Set<string>();
+            for (const b of next.content) {
+              if (b.type === "tool_result") {
+                resultIds.add(b.tool_use_id);
+              }
+            }
+            for (const id of toolUseIds) {
+              if (!resultIds.has(id)) {
+                errors.push(
+                  `Message ${i}: orphaned tool_use "${id}" missing from message ${i + 1}.`,
+                );
+              }
+            }
+            for (const id of resultIds) {
+              if (!toolUseIds.has(id)) {
+                errors.push(
+                  `Message ${i + 1}: orphaned tool_result "${id}" missing from message ${i}.`,
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+
+    return errors;
+  }
+}

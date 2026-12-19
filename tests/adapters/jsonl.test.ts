@@ -1,0 +1,138 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { JsonlSessionStore } from "../../src/adapters/jsonl/index.js";
+import {
+  DeterministicSummarizer,
+  ManualClock,
+  MockProviderAdapter,
+} from "../../src/adapters/memory/index.js";
+import {
+  asSessionId,
+  asTurnId,
+  ConcurrencyConflictError,
+  ContextSession,
+  InvariantViolationError,
+} from "../../src/core/index.js";
+import { createSequentialIdGenerator } from "../../src/core/ports/runtime.js";
+
+const tempDirs: string[] = [];
+
+async function makeTempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "cairn-jsonl-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir !== undefined) {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe("JsonlSessionStore (cairn/adapters/jsonl)", () => {
+  test("persists header + append-only events, round-trips ContextSession across restarts, and enforces optimistic concurrency", async () => {
+    const dir = await makeTempDir();
+    const store = new JsonlSessionStore({ directory: dir });
+    const sessionId = asSessionId("jsonl-sess-1");
+
+    expect(await store.exists(sessionId)).toBe(false);
+    expect(await store.loadEvents(sessionId)).toEqual([]);
+
+    const clock = new ManualClock(1_000);
+    const s1 = await ContextSession.open({
+      sessionId,
+      store,
+      provider: new MockProviderAdapter(),
+      summarizer: new DeterministicSummarizer(),
+      clock,
+      idGenerator: createSequentialIdGenerator(),
+    });
+
+    await s1.updatePlan("Persist cleanly to JSONL", "Durability test");
+    await s1.pin({ kind: "verbatim", content: "Never drop pins on restart" });
+    await s1.recordTurn({
+      kind: "user_turn",
+      turnId: asTurnId("u1"),
+      content: [{ kind: "text", text: "Hello durable store" }],
+      timestamp: clock.advance(100),
+    });
+
+    expect(await store.exists(sessionId)).toBe(true);
+
+    // Inspect raw JSONL file format: header line + 1 event per line
+    const raw = await readFile(join(dir, `${sessionId}.jsonl`), "utf8");
+    const lines = raw.trimEnd().split("\n");
+    expect(lines.length).toBe(1 + s1.state.lastSeq);
+    const header = JSON.parse(lines[0] ?? "{}") as {
+      cairnFormatVersion: number;
+      sessionId: string;
+    };
+    expect(header.cairnFormatVersion).toBe(1);
+    expect(header.sessionId).toBe(sessionId);
+
+    // Resume from a brand-new JsonlSessionStore instance (simulating process restart)
+    const freshStore = new JsonlSessionStore({ directory: dir });
+    const resumed = await ContextSession.resume({
+      sessionId,
+      store: freshStore,
+      provider: new MockProviderAdapter(),
+      summarizer: new DeterministicSummarizer(),
+      clock,
+      idGenerator: createSequentialIdGenerator(100),
+    });
+
+    expect(resumed.state.lastSeq).toBe(s1.state.lastSeq);
+    expect(resumed.state.livingPlan?.content).toBe("Persist cleanly to JSONL");
+    expect(resumed.state.pins.size).toBe(1);
+    expect(resumed.state.turns.has(asTurnId("u1"))).toBe(true);
+
+    // Stale expectedSeq must reject with ConcurrencyConflictError
+    await resumed.recordResponse({
+      kind: "assistant_turn",
+      turnId: asTurnId("a1"),
+      content: [{ kind: "text", text: "Resumed!" }],
+      timestamp: clock.advance(100),
+    });
+
+    expect(
+      s1.recordResponse({
+        kind: "assistant_turn",
+        turnId: asTurnId("a-conflict"),
+        content: [{ kind: "text", text: "Conflict" }],
+        timestamp: clock.advance(100),
+      }),
+    ).rejects.toThrow(ConcurrencyConflictError);
+  });
+
+  test("rejects corrupt JSON lines, bad header version, and unsafe sessionId path traversal", async () => {
+    const dir = await makeTempDir();
+    const store = new JsonlSessionStore({ directory: dir });
+
+    const corruptId = asSessionId("corrupt-sess");
+    await writeFile(
+      join(dir, `${corruptId}.jsonl`),
+      `{"cairnFormatVersion":1,"sessionId":"corrupt-sess"}\n{broken json\n`,
+      "utf8",
+    );
+    expect(store.loadEvents(corruptId)).rejects.toThrow(
+      InvariantViolationError,
+    );
+
+    const badVerId = asSessionId("bad-ver");
+    await writeFile(
+      join(dir, `${badVerId}.jsonl`),
+      `{"cairnFormatVersion":99,"sessionId":"bad-ver"}\n`,
+      "utf8",
+    );
+    expect(store.loadEvents(badVerId)).rejects.toThrow(InvariantViolationError);
+
+    expect(store.exists(asSessionId(".."))).rejects.toThrow(
+      InvariantViolationError,
+    );
+  });
+});
