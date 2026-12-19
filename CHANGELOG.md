@@ -2,6 +2,24 @@
 
 All notable changes to `@sayedhfatimi/cairn` are documented in this file.
 
+## 0.2.0 (2026-12-19)
+
+### Core (`@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core`)
+
+- **Runtime budget & policy updates:** Added `BudgetUpdated` and `PolicyUpdated` canonical events with deterministic `fold()` validation, plus `session.updateBudget(...)`, `session.setApprovalMode(...)`, and `session.setColdCacheMode(...)` on `ContextSession`.
+- **Read-only HUD snapshot:** Added `inspectSession(state)` and `session.inspect()` returning active task, Living Plan, separated `consolidatedPins` vs. `inPlacePins`, active lessons/stubs, pending proposals, cumulative token/cache usage, and last prefix fingerprint/timestamp/model.
+
+### Adapters
+
+- **New `@sayedhfatimi/cairn/adapters/openai-chat`:** Zero-dependency OpenAI Chat Completions (`/v1/chat/completions`) serializer and `tool_calls`/`tool_call_id` validator for OpenAI-compatible servers (OpenRouter, LiteLLM, Ollama, vLLM, LM Studio).
+- **New `@sayedhfatimi/cairn/adapters/sqlite`:** Runtime-agnostic SQLite `SessionStore` with `createSyncSqliteExecutor` (`bun:sqlite`, `node:sqlite`, `better-sqlite3`), atomic `BEGIN IMMEDIATE` optimistic concurrency, and `listSessions()`.
+- **Hardened `@sayedhfatimi/cairn/adapters/jsonl`:** Added `listSessions()`, opt-in `recoverTruncatedTail` (tolerating a single truncated final line after a crash while still rejecting mid-file corruption), and intra-process + `.lock` file write serialization.
+
+### Docs & Benchmarks
+
+- Added reproducible `bun run bench` script (`scripts/bench.ts`) comparing `unpruned`, `compaction-only`, and `cairn` across a 10-task engineering sprint with overnight cold-cache resumes (89.5% savings vs. unpruned, 73.8% vs. compaction-only, 97.9% smaller cold-cache resume writes).
+- Upgraded `README.md` with badges, 4-zone prefix-cache diagram, copy-pasteable TypeScript quickstart, benchmark table, and complete 9-subpath export reference.
+
 ## 0.1.0 (2026-12-19)
 
 Initial reference release of `cairn` — an embeddable, harness-agnostic hexagonal/DDD context manager for long-lived coding sessions.
