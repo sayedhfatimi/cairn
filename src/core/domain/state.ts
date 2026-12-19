@@ -1,0 +1,948 @@
+import {
+  type BudgetConfig,
+  DEFAULT_BUDGET_CONFIG,
+  validateBudgetConfig,
+} from "./budget.js";
+import type {
+  CompactionRecord,
+  Lesson,
+  LivingPlan,
+  MaskBatch,
+  Pin,
+  Proposal,
+  RestoredSpan,
+  Task,
+  TaskStub,
+} from "./entities.js";
+import { EventSequenceError, InvariantViolationError } from "./errors.js";
+import type {
+  CanonicalEvent,
+  ConsolidationCommittedEvent,
+  HandoffIngestedEvent,
+  LessonAddedEvent,
+  PinSupersededEvent,
+  ProposalResolvedEvent,
+  TaskClosedEvent,
+} from "./events.js";
+import type {
+  LessonId,
+  PinId,
+  ProposalId,
+  SessionId,
+  StubId,
+  TaskId,
+  TurnId,
+} from "./ids.js";
+import {
+  assertLessonCap,
+  assertNonEmptyString,
+  validateAtomicTurnGroup,
+} from "./invariants.js";
+import type {
+  ApprovalMode,
+  AtomicTurnGroup,
+  ColdCacheMode,
+  UsageTelemetry,
+} from "./types.js";
+
+export interface RecordedTurn {
+  readonly taskId: TaskId;
+  readonly seq: number;
+  readonly turnGroup: AtomicTurnGroup;
+  readonly usageTelemetry?: UsageTelemetry;
+}
+
+export interface CanonicalSessionState {
+  readonly opened: boolean;
+  readonly sessionId: SessionId | null;
+  readonly approvalMode: ApprovalMode;
+  readonly coldCacheMode: ColdCacheMode;
+  readonly budget: BudgetConfig;
+  readonly lastSeq: number;
+  readonly activeTaskId: TaskId | null;
+  readonly livingPlan: LivingPlan | null;
+  readonly planHistory: readonly LivingPlan[];
+  readonly tasks: ReadonlyMap<TaskId, Task>;
+  readonly taskOrder: readonly TaskId[];
+  readonly turns: ReadonlyMap<TurnId, RecordedTurn>;
+  readonly pins: ReadonlyMap<PinId, Pin>;
+  readonly lessons: ReadonlyMap<LessonId, Lesson>;
+  readonly stubs: ReadonlyMap<StubId, TaskStub>;
+  readonly proposals: ReadonlyMap<ProposalId, Proposal>;
+  readonly maskBatches: readonly MaskBatch[];
+  readonly compactions: readonly CompactionRecord[];
+  readonly restoredSpans: readonly RestoredSpan[];
+  readonly lastRequestAt: number | null;
+  readonly lastPrefixFingerprint: string | null;
+  readonly lastModelId: string | null;
+}
+
+export function createInitialState(): CanonicalSessionState {
+  return {
+    opened: false,
+    sessionId: null,
+    approvalMode: "strict",
+    coldCacheMode: "advisory",
+    budget: DEFAULT_BUDGET_CONFIG,
+    lastSeq: 0,
+    activeTaskId: null,
+    livingPlan: null,
+    planHistory: [],
+    tasks: new Map(),
+    taskOrder: [],
+    turns: new Map(),
+    pins: new Map(),
+    lessons: new Map(),
+    stubs: new Map(),
+    proposals: new Map(),
+    maskBatches: [],
+    compactions: [],
+    restoredSpans: [],
+    lastRequestAt: null,
+    lastPrefixFingerprint: null,
+    lastModelId: null,
+  };
+}
+
+function applyLessonAddition(
+  state: CanonicalSessionState,
+  params: {
+    readonly lessonId: LessonId;
+    readonly content: string;
+    readonly tokenCount: number;
+    readonly sourceTaskId: TaskId;
+    readonly provenance?: Lesson["provenance"];
+    readonly replacesLessonIds?: readonly LessonId[];
+    readonly timestamp: number;
+    readonly seq: number;
+  },
+): ReadonlyMap<LessonId, Lesson> {
+  assertNonEmptyString(params.content, "Lesson content");
+  if (state.lessons.has(params.lessonId)) {
+    throw new InvariantViolationError(
+      `Duplicate LessonId "${params.lessonId}".`,
+    );
+  }
+
+  const activeLessons = [...state.lessons.values()].filter(
+    (l) => l.status === "active",
+  );
+  assertLessonCap(
+    activeLessons,
+    params.tokenCount,
+    state.budget.lessonsCap,
+    params.replacesLessonIds,
+  );
+
+  const nextLessons = new Map(state.lessons);
+  if (params.replacesLessonIds !== undefined) {
+    for (const oldId of params.replacesLessonIds) {
+      const existing = nextLessons.get(oldId);
+      if (existing !== undefined) {
+        nextLessons.set(oldId, {
+          ...existing,
+          status: "replaced",
+          replacedBy: params.lessonId,
+        });
+      }
+    }
+  }
+
+  const newLesson: Lesson = {
+    lessonId: params.lessonId,
+    content: params.content,
+    tokenCount: params.tokenCount,
+    status: "active",
+    epistemicStatus: "authoritative",
+    sourceTaskId: params.sourceTaskId,
+    ...(params.provenance !== undefined
+      ? { provenance: params.provenance }
+      : {}),
+    createdAt: params.timestamp,
+    createdSeq: params.seq,
+  };
+  nextLessons.set(params.lessonId, newLesson);
+  return nextLessons;
+}
+
+function foldPinSuperseded(
+  state: CanonicalSessionState,
+  event: PinSupersededEvent,
+): CanonicalSessionState {
+  const oldPin = state.pins.get(event.oldPinId);
+  if (oldPin === undefined) {
+    throw new InvariantViolationError(
+      `Cannot supersede unknown pin "${event.oldPinId}".`,
+    );
+  }
+  if (oldPin.status !== "active") {
+    throw new InvariantViolationError(
+      `Cannot supersede pin "${event.oldPinId}" with status "${oldPin.status}".`,
+    );
+  }
+  if (state.pins.has(event.newPinId)) {
+    throw new InvariantViolationError(`Duplicate PinId "${event.newPinId}".`);
+  }
+  assertNonEmptyString(event.newContent, "Superseded pin content");
+
+  const nextPins = new Map(state.pins);
+  nextPins.set(event.oldPinId, {
+    ...oldPin,
+    status: "superseded",
+    supersededBy: event.newPinId,
+  });
+
+  // Preserve placement: Zone 3 supersede updates Zone 3 immediately (zero contradiction);
+  // in-place Zone 4 supersede stays in-place (zero Zone 3 cache miss).
+  const newPin: Pin = {
+    pinId: event.newPinId,
+    kind: event.newPinKind,
+    status: "active",
+    placement: oldPin.placement,
+    content: event.newContent,
+    epistemicStatus: "authoritative",
+    provenance: event.provenance,
+    createdTaskId: event.createdTaskId,
+    createdAt: event.timestamp,
+    createdSeq: event.seq,
+    supersedes: event.oldPinId,
+  };
+  nextPins.set(event.newPinId, newPin);
+
+  return {
+    ...state,
+    lastSeq: event.seq,
+    pins: nextPins,
+  };
+}
+
+function foldProposalResolved(
+  state: CanonicalSessionState,
+  event: ProposalResolvedEvent,
+): CanonicalSessionState {
+  const proposal = state.proposals.get(event.proposalId);
+  if (proposal === undefined) {
+    throw new InvariantViolationError(
+      `Cannot resolve unknown proposal "${event.proposalId}".`,
+    );
+  }
+  if (proposal.status !== "proposed") {
+    throw new InvariantViolationError(
+      `Proposal "${event.proposalId}" is already resolved (${proposal.status}).`,
+    );
+  }
+
+  const nextProposals = new Map(state.proposals);
+  nextProposals.set(event.proposalId, {
+    ...proposal,
+    status: event.decision,
+    resolvedAt: event.timestamp,
+    resolvedSeq: event.seq,
+  });
+
+  if (event.decision === "rejected") {
+    return {
+      ...state,
+      lastSeq: event.seq,
+      proposals: nextProposals,
+    };
+  }
+
+  const artifact = event.appliedArtifact;
+  if (artifact === undefined) {
+    throw new InvariantViolationError(
+      `Approved ProposalResolved for "${event.proposalId}" must include appliedArtifact.`,
+    );
+  }
+  if (artifact.kind !== proposal.kind) {
+    throw new InvariantViolationError(
+      `ProposalResolved artifact kind "${artifact.kind}" does not match proposal kind "${proposal.kind}".`,
+    );
+  }
+
+  if (artifact.kind === "pin" && proposal.payload.kind === "pin") {
+    if (state.pins.has(artifact.pinId)) {
+      throw new InvariantViolationError(`Duplicate PinId "${artifact.pinId}".`);
+    }
+    const content = artifact.editedContent ?? proposal.payload.content;
+    assertNonEmptyString(content, "Approved pin content");
+    const nextPins = new Map(state.pins);
+    nextPins.set(artifact.pinId, {
+      pinId: artifact.pinId,
+      kind: artifact.editedPinKind ?? proposal.payload.pinKind,
+      status: "active",
+      placement: artifact.placement,
+      content,
+      epistemicStatus: "authoritative",
+      provenance: {
+        ...proposal.provenance,
+        proposalId: proposal.proposalId,
+      },
+      createdTaskId: proposal.createdTaskId,
+      createdAt: event.timestamp,
+      createdSeq: event.seq,
+    });
+    return {
+      ...state,
+      lastSeq: event.seq,
+      proposals: nextProposals,
+      pins: nextPins,
+    };
+  }
+
+  if (artifact.kind === "lesson" && proposal.payload.kind === "lesson") {
+    const content = artifact.editedContent ?? proposal.payload.content;
+    const replacesLessonIds =
+      artifact.replacesLessonIds ?? proposal.payload.replacesLessonIds;
+    const nextLessons = applyLessonAddition(state, {
+      lessonId: artifact.lessonId,
+      content,
+      tokenCount: artifact.tokenCount,
+      sourceTaskId: proposal.createdTaskId,
+      provenance: {
+        proposalId: proposal.proposalId,
+        ...(proposal.provenance.sourceTurnId !== undefined
+          ? { sourceTurnId: proposal.provenance.sourceTurnId }
+          : {}),
+      },
+      ...(replacesLessonIds !== undefined ? { replacesLessonIds } : {}),
+      timestamp: event.timestamp,
+      seq: event.seq,
+    });
+    return {
+      ...state,
+      lastSeq: event.seq,
+      proposals: nextProposals,
+      lessons: nextLessons,
+    };
+  }
+
+  if (artifact.kind === "plan" && proposal.payload.kind === "plan") {
+    const content = artifact.editedContent ?? proposal.payload.content;
+    const reason = artifact.editedReason ?? proposal.payload.reason;
+    assertNonEmptyString(content, "Approved Living Plan content");
+    assertNonEmptyString(reason, "Approved Living Plan reason");
+    const nextRevision = (state.livingPlan?.revision ?? 0) + 1;
+    const nextPlan: LivingPlan = {
+      revision: nextRevision,
+      content,
+      reason,
+      sourceTaskId: proposal.createdTaskId,
+      ...(proposal.provenance.sourceTurnId !== undefined
+        ? { sourceTurnId: proposal.provenance.sourceTurnId }
+        : {}),
+      epistemicStatus: "authoritative",
+      updatedAt: event.timestamp,
+      updatedSeq: event.seq,
+    };
+    return {
+      ...state,
+      lastSeq: event.seq,
+      proposals: nextProposals,
+      livingPlan: nextPlan,
+      planHistory: [...state.planHistory, nextPlan],
+    };
+  }
+
+  throw new InvariantViolationError(
+    `Mismatched proposal payload and artifact for "${event.proposalId}".`,
+  );
+}
+
+function foldTaskClosed(
+  state: CanonicalSessionState,
+  event: TaskClosedEvent,
+): CanonicalSessionState {
+  if (state.activeTaskId !== event.taskId) {
+    throw new InvariantViolationError(
+      `Cannot close task "${event.taskId}": active task is "${String(state.activeTaskId)}".`,
+    );
+  }
+  const activeTask = state.tasks.get(event.taskId);
+  if (activeTask === undefined) {
+    throw new InvariantViolationError(`Unknown task "${event.taskId}".`);
+  }
+  if (state.stubs.has(event.stubId)) {
+    throw new InvariantViolationError(`Duplicate StubId "${event.stubId}".`);
+  }
+  assertNonEmptyString(event.stubLine, "Task stubLine");
+
+  const nextTasks = new Map(state.tasks);
+  nextTasks.set(event.taskId, {
+    ...activeTask,
+    status: event.outcome,
+    closedAt: event.timestamp,
+    closedSeq: event.seq,
+    stubId: event.stubId,
+  });
+
+  // Promote active in-place pins created during the closing task into Zone 3 (consolidated)
+  const nextPins = new Map(state.pins);
+  for (const [pinId, pin] of nextPins) {
+    if (
+      pin.status === "active" &&
+      pin.placement === "in-place" &&
+      pin.createdTaskId === event.taskId
+    ) {
+      nextPins.set(pinId, {
+        ...pin,
+        placement: "consolidated",
+      });
+    }
+  }
+
+  const nextStubs = new Map(state.stubs);
+  nextStubs.set(event.stubId, {
+    stubId: event.stubId,
+    taskId: event.taskId,
+    outcome: event.outcome,
+    summaryLine: event.stubLine,
+    archiveRefs: [event.archiveRef],
+    status: "active",
+    createdAt: event.timestamp,
+    createdSeq: event.seq,
+  });
+
+  return {
+    ...state,
+    lastSeq: event.seq,
+    activeTaskId: null,
+    tasks: nextTasks,
+    pins: nextPins,
+    stubs: nextStubs,
+  };
+}
+
+function foldConsolidationCommitted(
+  state: CanonicalSessionState,
+  event: ConsolidationCommittedEvent,
+): CanonicalSessionState {
+  if (event.sourcePinIds.length === 0) {
+    throw new InvariantViolationError(
+      "ConsolidationCommitted requires at least one sourcePinId.",
+    );
+  }
+  if (event.mergedPins.length === 0) {
+    throw new InvariantViolationError(
+      "ConsolidationCommitted requires at least one mergedPin.",
+    );
+  }
+
+  const sourceSet = new Set(event.sourcePinIds);
+  for (const sourceId of sourceSet) {
+    const pin = state.pins.get(sourceId);
+    if (pin === undefined) {
+      throw new InvariantViolationError(
+        `Cannot consolidate unknown pin "${sourceId}".`,
+      );
+    }
+    if (pin.status !== "active" || pin.placement !== "consolidated") {
+      throw new InvariantViolationError(
+        `Cannot consolidate pin "${sourceId}" (status=${pin.status}, placement=${pin.placement}).`,
+      );
+    }
+  }
+
+  const mergedTargetForSource = new Map<PinId, PinId>();
+  const nextPins = new Map(state.pins);
+
+  for (const spec of event.mergedPins) {
+    if (nextPins.has(spec.pinId)) {
+      throw new InvariantViolationError(`Duplicate PinId "${spec.pinId}".`);
+    }
+    assertNonEmptyString(spec.content, "Consolidated pin content");
+    for (const fromId of spec.mergedFrom) {
+      if (!sourceSet.has(fromId)) {
+        throw new InvariantViolationError(
+          `Merged pin "${spec.pinId}" references non-source pin "${fromId}".`,
+        );
+      }
+      if (!mergedTargetForSource.has(fromId)) {
+        mergedTargetForSource.set(fromId, spec.pinId);
+      }
+    }
+    nextPins.set(spec.pinId, {
+      pinId: spec.pinId,
+      kind: spec.kind,
+      status: "active",
+      placement: "consolidated",
+      content: spec.content,
+      epistemicStatus: "authoritative",
+      provenance: spec.provenance,
+      createdTaskId: spec.createdTaskId,
+      createdAt: event.timestamp,
+      createdSeq: event.seq,
+      mergedFrom: [...spec.mergedFrom],
+    });
+  }
+
+  const fallbackMergedId = event.mergedPins[0]?.pinId;
+  for (const sourceId of sourceSet) {
+    const oldPin = state.pins.get(sourceId);
+    const mergedInto = mergedTargetForSource.get(sourceId) ?? fallbackMergedId;
+    if (oldPin !== undefined && mergedInto !== undefined) {
+      nextPins.set(sourceId, {
+        ...oldPin,
+        status: "consolidated",
+        mergedInto,
+      });
+    }
+  }
+
+  const nextStubs = new Map(state.stubs);
+  if (event.rolledUpStubIds !== undefined && event.rolledUpStubIds.length > 0) {
+    if (event.rangeStub === undefined) {
+      throw new InvariantViolationError(
+        "ConsolidationCommitted with rolledUpStubIds must provide a rangeStub.",
+      );
+    }
+    if (nextStubs.has(event.rangeStub.stubId)) {
+      throw new InvariantViolationError(
+        `Duplicate StubId "${event.rangeStub.stubId}".`,
+      );
+    }
+    assertNonEmptyString(event.rangeStub.summaryLine, "Range stub summaryLine");
+    for (const stubId of event.rolledUpStubIds) {
+      const stub = nextStubs.get(stubId);
+      if (stub === undefined || stub.status !== "active") {
+        throw new InvariantViolationError(
+          `Cannot roll up stub "${stubId}": missing or already rolled up.`,
+        );
+      }
+      nextStubs.set(stubId, {
+        ...stub,
+        status: "rolled_up",
+        rolledUpInto: event.rangeStub.stubId,
+      });
+    }
+    nextStubs.set(event.rangeStub.stubId, {
+      stubId: event.rangeStub.stubId,
+      outcome: "rollup",
+      summaryLine: event.rangeStub.summaryLine,
+      archiveRefs: [...event.rangeStub.archiveRefs],
+      status: "active",
+      createdAt: event.timestamp,
+      createdSeq: event.seq,
+    });
+  }
+
+  return {
+    ...state,
+    lastSeq: event.seq,
+    pins: nextPins,
+    stubs: nextStubs,
+  };
+}
+
+function foldHandoffIngested(
+  state: CanonicalSessionState,
+  event: HandoffIngestedEvent,
+): CanonicalSessionState {
+  if (state.stubs.has(event.stub.stubId)) {
+    throw new InvariantViolationError(
+      `Duplicate StubId "${event.stub.stubId}".`,
+    );
+  }
+  assertNonEmptyString(event.stub.summaryLine, "Handoff stub summaryLine");
+
+  const nextStubs = new Map(state.stubs);
+  nextStubs.set(event.stub.stubId, {
+    stubId: event.stub.stubId,
+    outcome: "handoff",
+    summaryLine: event.stub.summaryLine,
+    archiveRefs: [...event.stub.archiveRefs],
+    status: "active",
+    createdAt: event.timestamp,
+    createdSeq: event.seq,
+  });
+
+  const nextProposals = new Map(state.proposals);
+  for (const prop of event.proposals) {
+    if (nextProposals.has(prop.proposalId)) {
+      throw new InvariantViolationError(
+        `Duplicate ProposalId "${prop.proposalId}".`,
+      );
+    }
+    nextProposals.set(prop.proposalId, {
+      proposalId: prop.proposalId,
+      kind: prop.payload.kind,
+      status: "proposed",
+      epistemicStatus: "derived",
+      payload: prop.payload,
+      provenance: prop.provenance,
+      createdTaskId: state.activeTaskId ?? prop.provenance.sourceTaskId,
+      createdAt: event.timestamp,
+      createdSeq: event.seq,
+    });
+  }
+
+  return {
+    ...state,
+    lastSeq: event.seq,
+    stubs: nextStubs,
+    proposals: nextProposals,
+  };
+}
+
+export function fold(
+  state: CanonicalSessionState,
+  event: CanonicalEvent,
+): CanonicalSessionState {
+  const expectedSeq = state.lastSeq + 1;
+  if (event.seq !== expectedSeq) {
+    throw new EventSequenceError(expectedSeq, event.seq);
+  }
+
+  if (!state.opened) {
+    if (event.type !== "SessionOpened") {
+      throw new InvariantViolationError(
+        `First event must be SessionOpened, received "${event.type}".`,
+      );
+    }
+    validateBudgetConfig(event.budget);
+
+    let livingPlan: LivingPlan | null = null;
+    const planHistory: LivingPlan[] = [];
+    if (event.initialPlan !== undefined) {
+      assertNonEmptyString(event.initialPlan.content, "Initial plan content");
+      assertNonEmptyString(event.initialPlan.reason, "Initial plan reason");
+      livingPlan = {
+        revision: 1,
+        content: event.initialPlan.content,
+        reason: event.initialPlan.reason,
+        sourceTaskId: event.initialPlan.sourceTaskId,
+        epistemicStatus: "authoritative",
+        updatedAt: event.timestamp,
+        updatedSeq: event.seq,
+      };
+      planHistory.push(livingPlan);
+    }
+
+    return {
+      ...state,
+      opened: true,
+      sessionId: event.sessionId,
+      approvalMode: event.approvalMode,
+      coldCacheMode: event.coldCacheMode,
+      budget: event.budget,
+      lastSeq: event.seq,
+      livingPlan,
+      planHistory,
+    };
+  }
+
+  switch (event.type) {
+    case "SessionOpened":
+      throw new InvariantViolationError(
+        "SessionOpened cannot appear more than once in a session stream.",
+      );
+
+    case "TaskStarted": {
+      if (state.activeTaskId !== null) {
+        throw new InvariantViolationError(
+          `Cannot start task "${event.taskId}" while task "${state.activeTaskId}" is still active.`,
+        );
+      }
+      if (state.tasks.has(event.taskId)) {
+        throw new InvariantViolationError(
+          `Duplicate TaskId "${event.taskId}".`,
+        );
+      }
+      const nextTasks = new Map(state.tasks);
+      nextTasks.set(event.taskId, {
+        taskId: event.taskId,
+        ...(event.title !== undefined ? { title: event.title } : {}),
+        status: "active",
+        startedAt: event.timestamp,
+        startedSeq: event.seq,
+        turnIds: [],
+      });
+      return {
+        ...state,
+        lastSeq: event.seq,
+        activeTaskId: event.taskId,
+        tasks: nextTasks,
+        taskOrder: [...state.taskOrder, event.taskId],
+      };
+    }
+
+    case "TurnRecorded": {
+      if (state.activeTaskId !== event.taskId) {
+        throw new InvariantViolationError(
+          `Cannot record turn for task "${event.taskId}": active task is "${String(state.activeTaskId)}".`,
+        );
+      }
+      const activeTask = state.tasks.get(event.taskId);
+      if (activeTask === undefined) {
+        throw new InvariantViolationError(`Unknown task "${event.taskId}".`);
+      }
+      validateAtomicTurnGroup(event.turnGroup);
+      if (state.turns.has(event.turnGroup.turnId)) {
+        throw new InvariantViolationError(
+          `Duplicate TurnId "${event.turnGroup.turnId}".`,
+        );
+      }
+
+      const nextTurns = new Map(state.turns);
+      nextTurns.set(event.turnGroup.turnId, {
+        taskId: event.taskId,
+        seq: event.seq,
+        turnGroup: event.turnGroup,
+        ...(event.usageTelemetry !== undefined
+          ? { usageTelemetry: event.usageTelemetry }
+          : {}),
+      });
+
+      const nextTasks = new Map(state.tasks);
+      nextTasks.set(event.taskId, {
+        ...activeTask,
+        turnIds: [...activeTask.turnIds, event.turnGroup.turnId],
+      });
+
+      return {
+        ...state,
+        lastSeq: event.seq,
+        tasks: nextTasks,
+        turns: nextTurns,
+      };
+    }
+
+    case "PlanUpdated": {
+      assertNonEmptyString(event.content, "Living Plan content");
+      assertNonEmptyString(event.reason, "Living Plan reason");
+      const nextRevision = (state.livingPlan?.revision ?? 0) + 1;
+      const nextPlan: LivingPlan = {
+        revision: nextRevision,
+        content: event.content,
+        reason: event.reason,
+        sourceTaskId: event.sourceTaskId,
+        ...(event.sourceTurnId !== undefined
+          ? { sourceTurnId: event.sourceTurnId }
+          : {}),
+        epistemicStatus: "authoritative",
+        updatedAt: event.timestamp,
+        updatedSeq: event.seq,
+      };
+      return {
+        ...state,
+        lastSeq: event.seq,
+        livingPlan: nextPlan,
+        planHistory: [...state.planHistory, nextPlan],
+      };
+    }
+
+    case "PinCreated": {
+      if (state.pins.has(event.pinId)) {
+        throw new InvariantViolationError(`Duplicate PinId "${event.pinId}".`);
+      }
+      assertNonEmptyString(event.content, "Pin content");
+      const nextPins = new Map(state.pins);
+      nextPins.set(event.pinId, {
+        pinId: event.pinId,
+        kind: event.kind,
+        status: "active",
+        placement: event.placement,
+        content: event.content,
+        epistemicStatus: "authoritative",
+        provenance: event.provenance,
+        createdTaskId: event.createdTaskId,
+        createdAt: event.timestamp,
+        createdSeq: event.seq,
+      });
+      return {
+        ...state,
+        lastSeq: event.seq,
+        pins: nextPins,
+      };
+    }
+
+    case "PinSuperseded":
+      return foldPinSuperseded(state, event);
+
+    case "PinUnpinned": {
+      const existing = state.pins.get(event.pinId);
+      if (existing === undefined) {
+        throw new InvariantViolationError(
+          `Cannot unpin unknown pin "${event.pinId}".`,
+        );
+      }
+      if (existing.status !== "active") {
+        throw new InvariantViolationError(
+          `Cannot unpin pin "${event.pinId}" with status "${existing.status}".`,
+        );
+      }
+      const nextPins = new Map(state.pins);
+      nextPins.set(event.pinId, {
+        ...existing,
+        status: "unpinned",
+      });
+      return {
+        ...state,
+        lastSeq: event.seq,
+        pins: nextPins,
+      };
+    }
+
+    case "LessonAdded": {
+      const e: LessonAddedEvent = event;
+      const nextLessons = applyLessonAddition(state, {
+        lessonId: e.lessonId,
+        content: e.content,
+        tokenCount: e.tokenCount,
+        sourceTaskId: e.sourceTaskId,
+        ...(e.provenance !== undefined ? { provenance: e.provenance } : {}),
+        ...(e.replacesLessonIds !== undefined
+          ? { replacesLessonIds: e.replacesLessonIds }
+          : {}),
+        timestamp: e.timestamp,
+        seq: e.seq,
+      });
+      return {
+        ...state,
+        lastSeq: e.seq,
+        lessons: nextLessons,
+      };
+    }
+
+    case "ProposalCreated": {
+      if (state.proposals.has(event.proposalId)) {
+        throw new InvariantViolationError(
+          `Duplicate ProposalId "${event.proposalId}".`,
+        );
+      }
+      const nextProposals = new Map(state.proposals);
+      nextProposals.set(event.proposalId, {
+        proposalId: event.proposalId,
+        kind: event.payload.kind,
+        status: "proposed",
+        epistemicStatus: "derived",
+        payload: event.payload,
+        provenance: event.provenance,
+        createdTaskId: event.createdTaskId,
+        createdAt: event.timestamp,
+        createdSeq: event.seq,
+      });
+      return {
+        ...state,
+        lastSeq: event.seq,
+        proposals: nextProposals,
+      };
+    }
+
+    case "ProposalResolved":
+      return foldProposalResolved(state, event);
+
+    case "MaskBatchApplied": {
+      if (state.activeTaskId !== event.taskId) {
+        throw new InvariantViolationError(
+          `MaskBatchApplied task "${event.taskId}" does not match active task "${String(state.activeTaskId)}".`,
+        );
+      }
+      if (event.targets.length === 0) {
+        throw new InvariantViolationError(
+          "MaskBatchApplied must contain at least one target.",
+        );
+      }
+      return {
+        ...state,
+        lastSeq: event.seq,
+        maskBatches: [
+          ...state.maskBatches,
+          {
+            batchId: event.batchId,
+            taskId: event.taskId,
+            targets: [...event.targets],
+            createdAt: event.timestamp,
+            createdSeq: event.seq,
+          },
+        ],
+      };
+    }
+
+    case "CompactionRecorded": {
+      if (state.activeTaskId !== event.taskId) {
+        throw new InvariantViolationError(
+          `CompactionRecorded task "${event.taskId}" does not match active task "${String(state.activeTaskId)}".`,
+        );
+      }
+      assertNonEmptyString(event.summaryText, "Compaction summaryText");
+      if (event.replacedTurnIds.length === 0) {
+        throw new InvariantViolationError(
+          "CompactionRecorded must replace at least one turnId.",
+        );
+      }
+      return {
+        ...state,
+        lastSeq: event.seq,
+        compactions: [
+          ...state.compactions,
+          {
+            compactionId: event.compactionId,
+            taskId: event.taskId,
+            replacedTurnIds: [...event.replacedTurnIds],
+            summaryText: event.summaryText,
+            epistemicStatus: "derived",
+            provenanceTurnIds: [...event.provenanceTurnIds],
+            createdAt: event.timestamp,
+            createdSeq: event.seq,
+          },
+        ],
+      };
+    }
+
+    case "SpanRestored": {
+      if (state.activeTaskId !== event.taskId) {
+        throw new InvariantViolationError(
+          `SpanRestored task "${event.taskId}" does not match active task "${String(state.activeTaskId)}".`,
+        );
+      }
+      assertNonEmptyString(event.content, "Restored span content");
+      return {
+        ...state,
+        lastSeq: event.seq,
+        restoredSpans: [
+          ...state.restoredSpans,
+          {
+            restoreId: event.restoreId,
+            taskId: event.taskId,
+            archiveRef: event.archiveRef,
+            sourceTaskId: event.sourceTaskId,
+            turnIds: [...event.turnIds],
+            content: event.content,
+            createdAt: event.timestamp,
+            createdSeq: event.seq,
+          },
+        ],
+      };
+    }
+
+    case "TaskClosed":
+      return foldTaskClosed(state, event);
+
+    case "ConsolidationCommitted":
+      return foldConsolidationCommitted(state, event);
+
+    case "HandoffIngested":
+      return foldHandoffIngested(state, event);
+
+    case "RequestPreparedTelemetry":
+      return {
+        ...state,
+        lastSeq: event.seq,
+        lastRequestAt: event.timestamp,
+        lastPrefixFingerprint: event.prefixFingerprint,
+        lastModelId: event.modelId,
+      };
+  }
+}
+
+export function foldAll(
+  events: readonly CanonicalEvent[],
+  initialState: CanonicalSessionState = createInitialState(),
+): CanonicalSessionState {
+  let current = initialState;
+  for (const event of events) {
+    current = fold(current, event);
+  }
+  return current;
+}

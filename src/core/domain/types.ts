@@ -1,0 +1,84 @@
+import type { ToolCallId, TurnId } from "./ids.js";
+
+export {
+  CairnError,
+  ConcurrencyConflictError,
+  EventSequenceError,
+  InvariantViolationError,
+  LessonCapExceededError,
+} from "./errors.js";
+
+export const CAIRN_SCHEMA_VERSION = 1 as const;
+
+export type EpistemicStatus = "source_evidence" | "derived" | "authoritative";
+
+export type ApprovalMode = "strict" | "provisional";
+
+export type ColdCacheMode = "advisory" | "confirm";
+
+export interface TextBlock {
+  readonly kind: "text";
+  readonly text: string;
+}
+
+export interface ToolUseBlock {
+  readonly kind: "tool_use";
+  readonly toolCallId: ToolCallId;
+  readonly name: string;
+  readonly input: unknown;
+}
+
+export interface ToolResultBlock {
+  readonly kind: "tool_result";
+  readonly toolCallId: ToolCallId;
+  readonly content: string;
+  readonly isError?: boolean;
+}
+
+export type ToolBlock = ToolUseBlock | ToolResultBlock;
+
+export interface UserTurnGroup {
+  readonly kind: "user_turn";
+  readonly turnId: TurnId;
+  readonly content: readonly TextBlock[];
+  readonly timestamp: number;
+}
+
+export interface AssistantTurnGroup {
+  readonly kind: "assistant_turn";
+  readonly turnId: TurnId;
+  readonly content: readonly TextBlock[];
+  readonly timestamp: number;
+}
+
+export interface ToolExchangeGroup {
+  readonly kind: "tool_exchange";
+  readonly turnId: TurnId;
+  readonly assistantPreamble?: readonly TextBlock[];
+  readonly toolUses: readonly ToolUseBlock[];
+  readonly toolResults: readonly ToolResultBlock[];
+  readonly timestamp: number;
+}
+
+export type AtomicTurnGroup =
+  UserTurnGroup | AssistantTurnGroup | ToolExchangeGroup;
+
+export interface UsageTelemetry {
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cacheReadTokens?: number;
+  readonly cacheWriteTokens?: number;
+  readonly modelId?: string;
+}
+
+export interface HarnessToolDefinition {
+  readonly name: string;
+  readonly description: string;
+  readonly inputSchema: Record<string, unknown>;
+}
+
+export interface HarnessHeader {
+  readonly systemPrompt: string;
+  readonly toolDefinitions?: readonly HarnessToolDefinition[];
+  readonly standingRules?: readonly string[];
+}
