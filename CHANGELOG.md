@@ -2,6 +2,23 @@
 
 All notable changes to `@sayedhfatimi/cairn` are documented in this file.
 
+## 0.3.0 (2026-12-19)
+
+### Core (`@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core`)
+
+- **Vendor-agnostic tool metadata:** Added optional `providerMetadata?: Readonly<Record<string, unknown>>` on `ToolUseBlock` so provider adapters can preserve opaque provider-specific metadata without leaking vendor fields into core domain types.
+
+### Adapters
+
+- **Gemini 3.x `thoughtSignature` support (`@sayedhfatimi/cairn/adapters/gemini`):** `GeminiGenerateContentAdapter` now round-trips `ToolUseBlock.providerMetadata.thoughtSignature` on `functionCall` parts and defaults to Google's documented `"skip_thought_signature_validator"` fallback (configurable via `defaultThoughtSignature?: string | false`), verified live against `gemini-3.5-flash-lite`.
+- **OpenAI Responses sticky prompt caching (`@sayedhfatimi/cairn/adapters/openai`):** Added optional `promptCacheKey` (`prompt_cache_key`) option on `OpenAIResponsesAdapter` to eliminate cold-shard misses across consecutive turns.
+
+### Live Verification, Reference CLI & Public Docs
+
+- **Live provider verification harness (`scripts/live-verify.ts`, `bun run live:verify`):** Opt-in (`CAIRN_LIVE_TEST=1`) 4-turn live verifier executed end-to-end against real endpoints for all four wire adapters (`claude-sonnet-4-6`, `gpt-4o-mini` Responses + Chat Completions, `gemini-3.5-flash-lite`) — 4/4 PASS, 16/16 HTTP 200, verified prompt-cache hits and `closeTask` pin survival.
+- **Interactive reference CLI (`examples/cli.ts`, `examples/cli-engine.ts`, `bun run cli:demo`):** Runnable terminal harness supporting `--mock` and live Anthropic modes with `/plan`, `/pin`, `/unpin`, `/lesson`, `/close`, `/abandon`, `/restore`, `/consolidate`, `/inspect`, `/mode`, `/sleep`, `/ack`, `/help`, and `/quit` (covered by unit tests in `tests/examples/cli.test.ts`).
+- **Public documentation:** Added [docs/benchmarks.md](docs/benchmarks.md) (10-task benchmark methodology, parameters, results, and findings) and [docs/verified-live.md](docs/verified-live.md) (measured per-adapter live telemetry and provider findings), linked directly from `README.md`.
+
 ## 0.2.1 (2026-12-19)
 
 ### Fixed
