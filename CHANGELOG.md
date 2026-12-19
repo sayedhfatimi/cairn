@@ -2,6 +2,12 @@
 
 All notable changes to `@sayedhfatimi/cairn` are documented in this file.
 
+## 0.2.1 (2026-12-19)
+
+### Fixed
+
+- Awaited all 12 `expect(...).rejects.toThrow(...)` assertions across the test suite (`sqlite`, `jsonl`, `context-session`, `runtime-controls`, and `04-authority-and-overflow`), fixing the Bun 1.5.0 CI race in `tests/adapters/sqlite.test.ts` where `db2.close()` ran before the rejected promise settled on `v0.2.0`.
+
 ## 0.2.0 (2026-12-19)
 
 ### Core (`@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core`)
