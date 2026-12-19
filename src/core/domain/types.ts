@@ -26,6 +26,11 @@ export interface ToolUseBlock {
   readonly toolCallId: ToolCallId;
   readonly name: string;
   readonly input: unknown;
+  /**
+   * Optional opaque provider-specific metadata preserved verbatim across canonical replay
+   * (e.g., cryptographic reasoning/thought signatures required by a downstream provider adapter).
+   */
+  readonly providerMetadata?: Readonly<Record<string, unknown>>;
 }
 
 export interface ToolResultBlock {

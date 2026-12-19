@@ -94,6 +94,67 @@ describe("GeminiGenerateContentAdapter (cairn/adapters/gemini)", () => {
       baseSystemJson,
     );
     expect(adapter.validateWireRequest(next.serialized)).toEqual([]);
+
+    // Live finding (Gemini 3.x): functionCall parts carry thoughtSignature (explicit from providerMetadata or fallback)
+    const modelToolTurn = next.serialized.contents.find(
+      (c) => c.role === "model" && c.parts.some((p) => "functionCall" in p),
+    );
+    expect(modelToolTurn).toBeDefined();
+    const fcPart = modelToolTurn?.parts.find((p) => "functionCall" in p);
+    expect(
+      fcPart && "functionCall" in fcPart ? fcPart.thoughtSignature : undefined,
+    ).toBe("skip_thought_signature_validator");
+  });
+
+  test("preserves opaque thoughtSignature from ToolUseBlock.providerMetadata when present", async () => {
+    const store = new InMemorySessionStore();
+    const adapter = new GeminiGenerateContentAdapter({
+      modelId: "gemini-3.5-flash-lite",
+    });
+    const session = await ContextSession.open({
+      sessionId: asSessionId("gem-sig"),
+      store,
+      provider: adapter,
+      summarizer: new DeterministicSummarizer(),
+      clock: new ManualClock(1_000),
+      idGenerator: createSequentialIdGenerator(),
+    });
+
+    await session.recordTurn({
+      kind: "tool_exchange",
+      turnId: asTurnId("t-sig"),
+      toolUses: [
+        {
+          kind: "tool_use",
+          toolCallId: asToolCallId("fc-sig"),
+          name: "read_file",
+          input: { path: "a.ts" },
+          providerMetadata: { thoughtSignature: "opaque-sig-abc123" },
+        },
+      ],
+      toolResults: [
+        {
+          kind: "tool_result",
+          toolCallId: asToolCallId("fc-sig"),
+          content: "ok",
+        },
+      ],
+      timestamp: 2_000,
+    });
+
+    const prep = await session.prepareRequest(HEADER, [
+      { kind: "text", text: "Next" },
+    ]);
+    expect(prep.status).toBe("ready");
+    if (prep.status !== "ready") return;
+
+    const modelTurn = prep.serialized.contents.find(
+      (c) => c.role === "model" && c.parts.some((p) => "functionCall" in p),
+    );
+    const fcPart = modelTurn?.parts.find((p) => "functionCall" in p);
+    expect(
+      fcPart && "functionCall" in fcPart ? fcPart.thoughtSignature : undefined,
+    ).toBe("opaque-sig-abc123");
   });
 
   test("validateWireRequest catches orphaned functionCall and mismatched functionResponse name", () => {

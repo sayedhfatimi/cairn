@@ -22,6 +22,7 @@ export interface GeminiFunctionCallPart {
     readonly name: string;
     readonly args: Record<string, unknown>;
   };
+  readonly thoughtSignature?: string;
 }
 
 export interface GeminiFunctionResponsePart {
@@ -68,6 +69,13 @@ export interface GeminiAdapterOptions {
   readonly maxOutputTokens?: number;
   readonly maxContextWindow?: number;
   readonly cacheTTLMs?: number;
+  /**
+   * Fallback thoughtSignature for functionCall parts whose ToolUseBlock does not carry
+   * `providerMetadata.thoughtSignature` (required by Gemini 3.x models).
+   * Set to `false` to omit when targeting legacy models that disallow it.
+   * Defaults to `"skip_thought_signature_validator"`.
+   */
+  readonly defaultThoughtSignature?: string | false;
   readonly countTokens?: (text: string) => number | Promise<number>;
 }
 
@@ -119,11 +127,14 @@ export class GeminiGenerateContentAdapter
   readonly modelId: string;
   readonly capabilities: ProviderCapabilities;
   private readonly maxOutputTokens: number | undefined;
+  private readonly defaultThoughtSignature: string | false;
   private readonly counter: (text: string) => number | Promise<number>;
 
   constructor(options: GeminiAdapterOptions) {
     this.modelId = options.modelId;
     this.maxOutputTokens = options.maxOutputTokens;
+    this.defaultThoughtSignature =
+      options.defaultThoughtSignature ?? "skip_thought_signature_validator";
     this.capabilities = {
       maxContextWindow: options.maxContextWindow ?? 1_000_000,
       cacheTTLMs: options.cacheTTLMs ?? 15 * 60 * 1_000,
@@ -188,12 +199,23 @@ export class GeminiGenerateContentAdapter
             }
             for (const use of group.toolUses) {
               nameById.set(use.toolCallId, use.name);
+              const metaSig =
+                typeof use.providerMetadata?.thoughtSignature === "string" &&
+                use.providerMetadata.thoughtSignature.length > 0
+                  ? use.providerMetadata.thoughtSignature
+                  : undefined;
+              const thoughtSignature =
+                metaSig ??
+                (this.defaultThoughtSignature !== false
+                  ? this.defaultThoughtSignature
+                  : undefined);
               modelParts.push({
                 functionCall: {
                   id: use.toolCallId,
                   name: use.name,
                   args: normalizeArgs(use.input),
                 },
+                ...(thoughtSignature !== undefined ? { thoughtSignature } : {}),
               });
             }
             pushOrCoalesceContent(contents, "model", modelParts);

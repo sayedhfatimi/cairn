@@ -45,7 +45,7 @@ import { DeterministicSummarizer } from "@sayedhfatimi/cairn/adapters/memory";
 
 const store = new JsonlSessionStore({ directory: "./.cairn-sessions" });
 const provider = new AnthropicMessagesAdapter({
-  modelId: "claude-sonnet-4-5",
+  modelId: "claude-sonnet-4-6",
   maxTokens: 8_192,
 });
 // Replace with your real cheap/fast model summarizer for Stage-2 compaction & consolidation:
@@ -111,7 +111,7 @@ Reproducible simulation of a 10-task engineering sprint (10 tasks × 6 turns, al
 | Compaction-only baseline          |                 623,054 |                                        620,746 |                                  25,362 |                    0 |                59.8% |
 | **cairn (task-boundary pruning)** |             **163,389** |                                    **152,791** |                                 **525** |                **0** |            **89.5%** |
 
-Against compaction-only, `cairn` uses **73.8% fewer cumulative input tokens** and cuts overnight cold-cache resume writes by **97.9%**. Run `bun run bench` locally to reproduce.
+Against compaction-only, `cairn` uses **73.8% fewer cumulative input tokens** and cuts overnight cold-cache resume writes by **97.9%**. Run `bun run bench` locally to reproduce, or read [docs/benchmarks.md](docs/benchmarks.md) for methodology, parameters, and full findings.
 
 ## Core Design Guarantees
 
@@ -135,13 +135,23 @@ Against compaction-only, `cairn` uses **73.8% fewer cumulative input tokens** an
 | `@sayedhfatimi/cairn/adapters/openai-chat`         | OpenAI Chat Completions (`/v1/chat/completions`) serializer for OpenAI-compatible servers (OpenRouter, LiteLLM, Ollama, vLLM, LM Studio)                                    |
 | `@sayedhfatimi/cairn/adapters/gemini`              | Gemini GenerateContent API serializer with ordered `systemInstruction.parts` and `functionCall`/`functionResponse` validator                                                |
 
-## Development
+## Live Provider Verification
+
+Every wire adapter has been verified live against real endpoints across a 4-turn coding loop (baseline cache seed → paired `tool_use`/`tool_result` + mid-task in-place Pin → Stage-1 batch masking + archive restore → `closeTask` pruning + Zone 3 pin survival). See [docs/verified-live.md](docs/verified-live.md) for full per-turn tables, reproduction steps, and provider-specific cache/schema findings:
+
+- **Anthropic Messages (`claude-sonnet-4-6`):** 4/4 HTTP 200; **100% prefix cache hit (`5,055 / 5,055` cache-read tokens)** across tool exchange, mid-task pin, Stage-1 masking, and archive restore; Zones 1–2 remained cache-warm (`4,031` cache-read) across `closeTask`.
+- **OpenAI Responses (`gpt-4o-mini` + `promptCacheKey`):** 4/4 HTTP 200; **`3,968`–`4,096` cached tokens read** on all 4 turns.
+- **OpenAI Chat Completions (`gpt-4o-mini`):** 4/4 HTTP 200; **`3,968`–`4,736` cached tokens read** on all 4 turns.
+- **Gemini GenerateContent (`gemini-3.5-flash-lite`):** 4/4 HTTP 200 (with Gemini 3.x `thoughtSignature` support); **`2,142`–`2,149` cached tokens read** across Turns 1–3 and clean pin recall after `closeTask`.
+
+## Development & Reference CLI
 
 ```bash
 bun install
-bun run check   # Biome + strict tsc (including tsconfig.core.json purity check) + bun test
-bun run build   # Emit ESM JS + .d.ts + sourcemaps to dist/
-bun run bench   # Run reproducible 10-task token/cache benchmark
+bun run check      # Biome + strict tsc (including tsconfig.core.json purity check) + bun test
+bun run build      # Emit ESM JS + .d.ts + sourcemaps to dist/
+bun run bench      # Run reproducible 10-task token/cache benchmark
+bun run cli:demo   # Interactive terminal demo in mock mode (/plan, /pin, /sleep, /close, /inspect)
 ```
 
 ## License

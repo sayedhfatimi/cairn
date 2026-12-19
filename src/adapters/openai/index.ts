@@ -73,6 +73,7 @@ export interface OpenAIResponsesRequest {
   readonly tools?: readonly OpenAIFunctionTool[];
   readonly input: readonly OpenAIInputItem[];
   readonly max_output_tokens?: number;
+  readonly prompt_cache_key?: string;
 }
 
 export interface OpenAIAdapterOptions {
@@ -80,6 +81,8 @@ export interface OpenAIAdapterOptions {
   readonly maxOutputTokens?: number;
   readonly maxContextWindow?: number;
   readonly cacheTTLMs?: number;
+  /** Optional stable session routing key for OpenAI prompt caching (`prompt_cache_key`). */
+  readonly promptCacheKey?: string;
   readonly countTokens?: (text: string) => number | Promise<number>;
 }
 
@@ -110,11 +113,13 @@ export class OpenAIResponsesAdapter
   readonly modelId: string;
   readonly capabilities: ProviderCapabilities;
   private readonly maxOutputTokens: number | undefined;
+  private readonly promptCacheKey: string | undefined;
   private readonly counter: (text: string) => number | Promise<number>;
 
   constructor(options: OpenAIAdapterOptions) {
     this.modelId = options.modelId;
     this.maxOutputTokens = options.maxOutputTokens;
+    this.promptCacheKey = options.promptCacheKey;
     this.capabilities = {
       maxContextWindow: options.maxContextWindow ?? 200_000,
       cacheTTLMs: options.cacheTTLMs ?? 10 * 60 * 1_000,
@@ -267,6 +272,9 @@ export class OpenAIResponsesAdapter
       input,
       ...(this.maxOutputTokens !== undefined
         ? { max_output_tokens: this.maxOutputTokens }
+        : {}),
+      ...(this.promptCacheKey !== undefined
+        ? { prompt_cache_key: this.promptCacheKey }
         : {}),
     };
   }

@@ -73,6 +73,8 @@
     "lint:fix": "biome check --write .",
     "test": "bun test",
     "bench": "bun run scripts/bench.ts",
+    "live:verify": "bun run scripts/live-verify.ts",
+    "cli:demo": "bun run examples/cli.ts --mock",
     "check": "biome check . && bun run typecheck && bun test"
   },
   "devDependencies": {

@@ -32,6 +32,7 @@ describe("OpenAIResponsesAdapter (cairn/adapters/openai)", () => {
     const adapter = new OpenAIResponsesAdapter({
       modelId: "gpt-5-codex",
       maxOutputTokens: 8_192,
+      promptCacheKey: "cairn-session-oai-1",
     });
     const clock = new ManualClock(1_000);
 
