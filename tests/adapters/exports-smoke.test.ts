@@ -35,8 +35,10 @@ describe("package exports & hexagonal boundary smoke check", () => {
       "./core",
       "./adapters/memory",
       "./adapters/jsonl",
+      "./adapters/sqlite",
       "./adapters/anthropic",
       "./adapters/openai",
+      "./adapters/openai-chat",
       "./adapters/gemini",
     ];
     for (const sub of expectedSubpaths) {

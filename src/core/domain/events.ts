@@ -229,6 +229,17 @@ export interface RequestPreparedTelemetryEvent extends BaseCanonicalEvent {
   readonly prefixFingerprint: string;
 }
 
+export interface BudgetUpdatedEvent extends BaseCanonicalEvent {
+  readonly type: "BudgetUpdated";
+  readonly budget: BudgetConfig;
+}
+
+export interface PolicyUpdatedEvent extends BaseCanonicalEvent {
+  readonly type: "PolicyUpdated";
+  readonly approvalMode?: ApprovalMode;
+  readonly coldCacheMode?: ColdCacheMode;
+}
+
 export type CanonicalEvent =
   | SessionOpenedEvent
   | TaskStartedEvent
@@ -246,4 +257,6 @@ export type CanonicalEvent =
   | TaskClosedEvent
   | ConsolidationCommittedEvent
   | HandoffIngestedEvent
-  | RequestPreparedTelemetryEvent;
+  | RequestPreparedTelemetryEvent
+  | BudgetUpdatedEvent
+  | PolicyUpdatedEvent;

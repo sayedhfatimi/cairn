@@ -53,9 +53,17 @@
       "types": "./dist/adapters/openai/index.d.ts",
       "import": "./dist/adapters/openai/index.js"
     },
+    "./adapters/openai-chat": {
+      "types": "./dist/adapters/openai-chat/index.d.ts",
+      "import": "./dist/adapters/openai-chat/index.js"
+    },
     "./adapters/gemini": {
       "types": "./dist/adapters/gemini/index.d.ts",
       "import": "./dist/adapters/gemini/index.js"
+    },
+    "./adapters/sqlite": {
+      "types": "./dist/adapters/sqlite/index.d.ts",
+      "import": "./dist/adapters/sqlite/index.js"
     }
   },
   "scripts": {
@@ -64,6 +72,7 @@
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
     "test": "bun test",
+    "bench": "bun run scripts/bench.ts",
     "check": "biome check . && bun run typecheck && bun test"
   },
   "devDependencies": {

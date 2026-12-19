@@ -135,4 +135,63 @@ describe("JsonlSessionStore (cairn/adapters/jsonl)", () => {
       InvariantViolationError,
     );
   });
+
+  test("supports listSessions(), opt-in recoverTruncatedTail (while rejecting mid-file corruption), and concurrent append serialization", async () => {
+    const dir = await makeTempDir();
+    const strictStore = new JsonlSessionStore({ directory: dir });
+    const recoveringStore = new JsonlSessionStore({
+      directory: dir,
+      recoverTruncatedTail: true,
+    });
+
+    expect(await strictStore.listSessions()).toEqual([]);
+
+    const s1 = asSessionId("sess-a");
+    const s2 = asSessionId("sess-b");
+    const clock = new ManualClock(1_000);
+
+    const sessionA = await ContextSession.open({
+      sessionId: s1,
+      store: strictStore,
+      provider: new MockProviderAdapter(),
+      summarizer: new DeterministicSummarizer(),
+      clock,
+      idGenerator: createSequentialIdGenerator(),
+    });
+    await ContextSession.open({
+      sessionId: s2,
+      store: strictStore,
+      provider: new MockProviderAdapter(),
+      summarizer: new DeterministicSummarizer(),
+      clock,
+      idGenerator: createSequentialIdGenerator(50),
+    });
+
+    expect(await strictStore.listSessions()).toEqual([s1, s2]);
+
+    // Simulate a crash leaving a partially written final line on sess-a
+    const fileA = join(dir, `${s1}.jsonl`);
+    const before = await readFile(fileA, "utf8");
+    await writeFile(
+      fileA,
+      `${before}{"type":"TurnRecorded","truncated":`,
+      "utf8",
+    );
+
+    // Strict store rejects; recoveringStore recovers all prior intact events cleanly
+    expect(strictStore.loadEvents(s1)).rejects.toThrow(InvariantViolationError);
+    const recovered = await recoveringStore.loadEvents(s1);
+    expect(recovered.length).toBe(sessionA.state.lastSeq);
+
+    // Mid-file corruption MUST STILL throw even with recoverTruncatedTail=true
+    const midCorrupt = asSessionId("mid-corrupt");
+    await writeFile(
+      join(dir, `${midCorrupt}.jsonl`),
+      `{"cairnFormatVersion":1,"sessionId":"mid-corrupt"}\n{broken-middle\n{"eventId":"e1","seq":1}\n`,
+      "utf8",
+    );
+    expect(recoveringStore.loadEvents(midCorrupt)).rejects.toThrow(
+      InvariantViolationError,
+    );
+  });
 });

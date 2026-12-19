@@ -18,6 +18,7 @@ import {
   type HandoffFilter,
   planHandoffIngest,
 } from "../compiler/handoff.js";
+import { inspectSession, type SessionSnapshot } from "../compiler/inspect.js";
 import {
   buildConsolidationDiff,
   planCloseTask,
@@ -302,6 +303,51 @@ export class ContextSession<TWireRequest = unknown> {
 
   get state(): CanonicalSessionState {
     return this.currentState;
+  }
+
+  inspect(): SessionSnapshot {
+    return inspectSession(this.currentState);
+  }
+
+  async updateBudget(patch: Partial<BudgetConfig>): Promise<BudgetConfig> {
+    const nextBudget: BudgetConfig = {
+      ...this.currentState.budget,
+      ...patch,
+    };
+    const event: CanonicalEvent = {
+      eventId: asEventId(this.idGenerator.next("ev")),
+      seq: this.currentState.lastSeq + 1,
+      timestamp: this.clock.now(),
+      schemaVersion: CAIRN_SCHEMA_VERSION,
+      type: "BudgetUpdated",
+      budget: nextBudget,
+    };
+    await this.commitEvents([event]);
+    return this.currentState.budget;
+  }
+
+  async setApprovalMode(approvalMode: ApprovalMode): Promise<void> {
+    const event: CanonicalEvent = {
+      eventId: asEventId(this.idGenerator.next("ev")),
+      seq: this.currentState.lastSeq + 1,
+      timestamp: this.clock.now(),
+      schemaVersion: CAIRN_SCHEMA_VERSION,
+      type: "PolicyUpdated",
+      approvalMode,
+    };
+    await this.commitEvents([event]);
+  }
+
+  async setColdCacheMode(coldCacheMode: ColdCacheMode): Promise<void> {
+    const event: CanonicalEvent = {
+      eventId: asEventId(this.idGenerator.next("ev")),
+      seq: this.currentState.lastSeq + 1,
+      timestamp: this.clock.now(),
+      schemaVersion: CAIRN_SCHEMA_VERSION,
+      type: "PolicyUpdated",
+      coldCacheMode,
+    };
+    await this.commitEvents([event]);
   }
 
   switchProvider<TNextWire>(

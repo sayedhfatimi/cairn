@@ -933,6 +933,32 @@ export function fold(
         lastPrefixFingerprint: event.prefixFingerprint,
         lastModelId: event.modelId,
       };
+
+    case "BudgetUpdated": {
+      validateBudgetConfig(event.budget);
+      return {
+        ...state,
+        lastSeq: event.seq,
+        budget: event.budget,
+      };
+    }
+
+    case "PolicyUpdated": {
+      if (
+        event.approvalMode === undefined &&
+        event.coldCacheMode === undefined
+      ) {
+        throw new InvariantViolationError(
+          "PolicyUpdated must specify approvalMode, coldCacheMode, or both.",
+        );
+      }
+      return {
+        ...state,
+        lastSeq: event.seq,
+        approvalMode: event.approvalMode ?? state.approvalMode,
+        coldCacheMode: event.coldCacheMode ?? state.coldCacheMode,
+      };
+    }
   }
 }
 
