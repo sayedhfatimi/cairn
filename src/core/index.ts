@@ -1,3 +1,3 @@
-export * from "./compiler/projection.js";
+export * from "./compiler/index.js";
 export * from "./domain/index.js";
 export * from "./ports/index.js";
