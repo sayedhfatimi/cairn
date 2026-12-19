@@ -71,7 +71,7 @@ describe("ContextSession driving interface", () => {
       timestamp: clock.advance(100),
     });
 
-    expect(
+    await expect(
       s1.recordResponse({
         kind: "assistant_turn",
         turnId: asTurnId("a-stale"),
@@ -247,7 +247,7 @@ describe("ContextSession driving interface", () => {
 
     // Lesson cap blocks silent eviction
     await session.addLesson("A".repeat(120)); // 30 tokens <= 40
-    expect(session.addLesson("B".repeat(120))).rejects.toThrow(
+    await expect(session.addLesson("B".repeat(120))).rejects.toThrow(
       LessonCapExceededError,
     );
   });
@@ -320,7 +320,7 @@ describe("ContextSession driving interface", () => {
         timestamp: clock.advance(100),
       });
       // Record a turn in task 1 wasn't present, so restore works when turns exist — verify error on empty archived task
-      expect(
+      await expect(
         child.restore(makeArchiveRef(asSessionId("child-1"), archivedTaskId)),
       ).rejects.toThrow();
     }

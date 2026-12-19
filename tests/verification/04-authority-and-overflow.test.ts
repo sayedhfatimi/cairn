@@ -125,7 +125,7 @@ describe("Verification Criterion 4: Authority & overflow safety", () => {
     const lesson1 = await session.addLesson("L".repeat(800)); // 200 tokens
 
     // Lesson cap blocks silent eviction
-    expect(session.addLesson("M".repeat(1_000))).rejects.toThrow(
+    await expect(session.addLesson("M".repeat(1_000))).rejects.toThrow(
       LessonCapExceededError,
     );
     expect(session.state.lessons.get(lesson1)?.status).toBe("active");

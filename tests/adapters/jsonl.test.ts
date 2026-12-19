@@ -99,7 +99,7 @@ describe("JsonlSessionStore (cairn/adapters/jsonl)", () => {
       timestamp: clock.advance(100),
     });
 
-    expect(
+    await expect(
       s1.recordResponse({
         kind: "assistant_turn",
         turnId: asTurnId("a-conflict"),
@@ -119,7 +119,7 @@ describe("JsonlSessionStore (cairn/adapters/jsonl)", () => {
       `{"cairnFormatVersion":1,"sessionId":"corrupt-sess"}\n{broken json\n`,
       "utf8",
     );
-    expect(store.loadEvents(corruptId)).rejects.toThrow(
+    await expect(store.loadEvents(corruptId)).rejects.toThrow(
       InvariantViolationError,
     );
 
@@ -129,9 +129,11 @@ describe("JsonlSessionStore (cairn/adapters/jsonl)", () => {
       `{"cairnFormatVersion":99,"sessionId":"bad-ver"}\n`,
       "utf8",
     );
-    expect(store.loadEvents(badVerId)).rejects.toThrow(InvariantViolationError);
+    await expect(store.loadEvents(badVerId)).rejects.toThrow(
+      InvariantViolationError,
+    );
 
-    expect(store.exists(asSessionId(".."))).rejects.toThrow(
+    await expect(store.exists(asSessionId(".."))).rejects.toThrow(
       InvariantViolationError,
     );
   });
@@ -179,7 +181,9 @@ describe("JsonlSessionStore (cairn/adapters/jsonl)", () => {
     );
 
     // Strict store rejects; recoveringStore recovers all prior intact events cleanly
-    expect(strictStore.loadEvents(s1)).rejects.toThrow(InvariantViolationError);
+    await expect(strictStore.loadEvents(s1)).rejects.toThrow(
+      InvariantViolationError,
+    );
     const recovered = await recoveringStore.loadEvents(s1);
     expect(recovered.length).toBe(sessionA.state.lastSeq);
 
@@ -190,7 +194,7 @@ describe("JsonlSessionStore (cairn/adapters/jsonl)", () => {
       `{"cairnFormatVersion":1,"sessionId":"mid-corrupt"}\n{broken-middle\n{"eventId":"e1","seq":1}\n`,
       "utf8",
     );
-    expect(recoveringStore.loadEvents(midCorrupt)).rejects.toThrow(
+    await expect(recoveringStore.loadEvents(midCorrupt)).rejects.toThrow(
       InvariantViolationError,
     );
   });

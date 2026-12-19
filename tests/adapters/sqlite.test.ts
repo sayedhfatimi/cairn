@@ -121,7 +121,7 @@ describe("SqliteSessionStore (cairn/adapters/sqlite)", () => {
       timestamp: clock.advance(100),
     });
 
-    expect(
+    await expect(
       stale.recordResponse({
         kind: "assistant_turn",
         turnId: asTurnId("a-stale"),

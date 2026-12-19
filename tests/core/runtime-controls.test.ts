@@ -50,9 +50,9 @@ describe("Track 1: Runtime budget/policy controls & inspect() snapshot", () => {
     }
 
     // Reject invalid budget patch without mutating state
-    expect(session.updateBudget({ minWorkingHeadroom: -10 })).rejects.toThrow(
-      InvariantViolationError,
-    );
+    await expect(
+      session.updateBudget({ minWorkingHeadroom: -10 }),
+    ).rejects.toThrow(InvariantViolationError);
 
     // Lower minWorkingHeadroom explicitly -> now unblocked cleanly!
     const nextBudget = await session.updateBudget({
