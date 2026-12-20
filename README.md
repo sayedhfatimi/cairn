@@ -124,16 +124,18 @@ Against compaction-only, `cairn` uses **73.8% fewer cumulative input tokens** an
 
 ## Package Subpath Exports
 
-| Subpath                                            | Contents                                                                                                                                                                    |
-| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core` | Pure `ES2022` zero-dependency domain model, `fold()`, projection compiler, Stage-1/Stage-2 planners, `inspectSession()`, `TokenCache`, and `ContextSession`                 |
-| `@sayedhfatimi/cairn/adapters/memory`              | Deterministic in-memory `SessionStore`, `MockProviderAdapter`, `DeterministicSummarizer`, `ScriptedGovernancePort`, `InMemoryPlanMirror`, `ManualClock`                     |
-| `@sayedhfatimi/cairn/adapters/jsonl`               | Append-only JSONL `SessionStore` with schema header, `listSessions()`, opt-in truncated-tail recovery, and `.lock` write serialization                                      |
-| `@sayedhfatimi/cairn/adapters/sqlite`              | Runtime-agnostic SQLite `SessionStore` (`createSyncSqliteExecutor` compatible with `bun:sqlite`, `node:sqlite`, `better-sqlite3`) with atomic `BEGIN IMMEDIATE` concurrency |
-| `@sayedhfatimi/cairn/adapters/anthropic`           | Anthropic Messages API serializer with `cache_control: { type: "ephemeral" }` breakpoints, strict alternation, and `tool_result` ordering validator                         |
-| `@sayedhfatimi/cairn/adapters/openai`              | OpenAI Responses API serializer with stable leading `developer` prefix items and `call_id` pairing validator                                                                |
-| `@sayedhfatimi/cairn/adapters/openai-chat`         | OpenAI Chat Completions (`/v1/chat/completions`) serializer for OpenAI-compatible servers (OpenRouter, LiteLLM, Ollama, vLLM, LM Studio)                                    |
-| `@sayedhfatimi/cairn/adapters/gemini`              | Gemini GenerateContent API serializer with ordered `systemInstruction.parts` and `functionCall`/`functionResponse` validator                                                |
+| Subpath                                            | Contents                                                                                                                                                                                         |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core` | Pure `ES2022` zero-dependency domain model, `fold()`, projection compiler, Stage-1/Stage-2 planners, `inspectSession()`, `TokenCache`, and `ContextSession`                                      |
+| `@sayedhfatimi/cairn/adapters/memory`              | Deterministic in-memory `SessionStore`, `MockProviderAdapter`, `DeterministicSummarizer`, `ScriptedGovernancePort`, `InMemoryPlanMirror`, `ManualClock`                                          |
+| `@sayedhfatimi/cairn/adapters/jsonl`               | Append-only JSONL `SessionStore` with schema header, `listSessions()`, opt-in truncated-tail recovery, and `.lock` write serialization                                                           |
+| `@sayedhfatimi/cairn/adapters/sqlite`              | Driver-agnostic SQLite `SessionStore` (`createSyncSqliteExecutor` accepts `bun:sqlite`, `better-sqlite3`, or `node:sqlite` — imports no driver itself) with atomic `BEGIN IMMEDIATE` concurrency |
+| `@sayedhfatimi/cairn/adapters/anthropic`           | Anthropic Messages API serializer with `cache_control: { type: "ephemeral" }` breakpoints, strict alternation, and `tool_result` ordering validator                                              |
+| `@sayedhfatimi/cairn/adapters/openai`              | OpenAI Responses API serializer with stable leading `developer` prefix items and `call_id` pairing validator                                                                                     |
+| `@sayedhfatimi/cairn/adapters/openai-chat`         | OpenAI Chat Completions (`/v1/chat/completions`) serializer for OpenAI-compatible servers (OpenRouter, LiteLLM, Ollama, vLLM, LM Studio)                                                         |
+| `@sayedhfatimi/cairn/adapters/gemini`              | Gemini GenerateContent API serializer with ordered `systemInstruction.parts` and `functionCall`/`functionResponse` validator                                                                     |
+
+> **Runtime compatibility:** `@sayedhfatimi/cairn` targets `ES2022` and requires **Node.js `>=18.0.0`** (or Bun, Deno, or Electron). `@sayedhfatimi/cairn/adapters/sqlite` does **not** import `node:sqlite` or any SQLite driver itself — callers pass their own database handle: `better-sqlite3` works on Node 18+, `bun:sqlite` works on Bun, and Node's built-in `node:sqlite` requires **Node.js 22.5+** (unflagged by default in **Node.js 22.13+ / 23.4+**).
 
 ## Live Provider Verification
 
