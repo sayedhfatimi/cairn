@@ -148,6 +148,9 @@ export class MockProviderAdapter implements ProviderAdapter<MockWireRequest> {
                 pinId: p.pinId,
                 kind: p.kind,
                 content: p.content,
+                ...(p.authority === "model_autonomous"
+                  ? { authority: p.authority }
+                  : {}),
               })),
               activeLessons: projection.zone3Survivors.activeLessons.map(
                 (l) => ({
@@ -160,6 +163,9 @@ export class MockProviderAdapter implements ProviderAdapter<MockWireRequest> {
                 outcome: s.outcome,
                 summaryLine: s.summaryLine,
                 archiveRefs: s.archiveRefs,
+                ...(s.authority === "model_autonomous"
+                  ? { authority: s.authority }
+                  : {}),
               })),
             },
     });

@@ -31,6 +31,8 @@ import {
 import {
   formatEffectiveTurnForCounting,
   formatMaskPlaceholder,
+  formatUserTurnMaskPlaceholder,
+  type MaskableTurnClassifier,
   planStage1MaskBatch,
   type Stage1CacheEconomics,
   type Stage1MaskSkipReason,
@@ -91,6 +93,8 @@ import {
   type AtomicTurnGroup,
   CAIRN_SCHEMA_VERSION,
   type ColdCacheMode,
+  type ControllerMode,
+  type EpistemicAuthority,
   type HarnessHeader,
   type TextBlock,
   type UsageTelemetry,
@@ -123,6 +127,8 @@ export interface OpenSessionOptions<TWireRequest> {
   readonly tokenCache?: TokenCache;
   readonly approvalMode?: ApprovalMode;
   readonly coldCacheMode?: ColdCacheMode;
+  readonly controllerMode?: ControllerMode;
+  readonly maskableTurnClassifier?: MaskableTurnClassifier;
   readonly budget?: Partial<BudgetConfig>;
   readonly initialPlan?: { readonly content: string; readonly reason: string };
   readonly startInitialTask?: boolean;
@@ -145,6 +151,7 @@ export interface ResumeSessionOptions<TWireRequest> {
   readonly clock?: Clock;
   readonly idGenerator?: IdGenerator;
   readonly tokenCache?: TokenCache;
+  readonly maskableTurnClassifier?: MaskableTurnClassifier;
   /**
    * Optional automatic snapshot cadence (in committed events) when `store.saveSnapshot()` is available.
    */
@@ -154,6 +161,7 @@ export interface ResumeSessionOptions<TWireRequest> {
 export interface PrepareRequestOptions {
   readonly acknowledgeColdCache?: boolean;
   readonly autoCompact?: boolean;
+  readonly maskableTurnClassifier?: MaskableTurnClassifier;
 }
 
 export type PrepareRequestResult<TWireRequest> =
@@ -206,6 +214,7 @@ export class ContextSession<TWireRequest = unknown> {
   private readonly clock: Clock;
   private readonly idGenerator: IdGenerator;
   private readonly tokenCache: TokenCache;
+  private readonly maskableTurnClassifier: MaskableTurnClassifier | undefined;
   private readonly snapshotIntervalEvents: number | undefined;
   private lastSnapshotSeq: number;
   private opQueue: Promise<void> = Promise.resolve();
@@ -234,6 +243,7 @@ export class ContextSession<TWireRequest = unknown> {
     readonly clock: Clock;
     readonly idGenerator: IdGenerator;
     readonly tokenCache: TokenCache;
+    readonly maskableTurnClassifier?: MaskableTurnClassifier;
     readonly snapshotIntervalEvents?: number;
     readonly lastSnapshotSeq?: number;
   }) {
@@ -247,6 +257,7 @@ export class ContextSession<TWireRequest = unknown> {
     this.clock = params.clock;
     this.idGenerator = params.idGenerator;
     this.tokenCache = params.tokenCache;
+    this.maskableTurnClassifier = params.maskableTurnClassifier;
     this.snapshotIntervalEvents = params.snapshotIntervalEvents;
     this.lastSnapshotSeq = params.lastSnapshotSeq ?? 0;
   }
@@ -286,6 +297,9 @@ export class ContextSession<TWireRequest = unknown> {
         sessionId: options.sessionId,
         approvalMode: options.approvalMode ?? "strict",
         coldCacheMode: options.coldCacheMode ?? "advisory",
+        ...(options.controllerMode !== undefined
+          ? { controllerMode: options.controllerMode }
+          : {}),
         budget,
         ...(options.initialPlan !== undefined
           ? {
@@ -331,6 +345,9 @@ export class ContextSession<TWireRequest = unknown> {
       clock,
       idGenerator,
       tokenCache,
+      ...(options.maskableTurnClassifier !== undefined
+        ? { maskableTurnClassifier: options.maskableTurnClassifier }
+        : {}),
       ...(options.snapshotIntervalEvents !== undefined
         ? { snapshotIntervalEvents: options.snapshotIntervalEvents }
         : {}),
@@ -421,6 +438,9 @@ export class ContextSession<TWireRequest = unknown> {
       clock: options.clock ?? defaultClock,
       idGenerator: options.idGenerator ?? createDefaultIdGenerator(),
       tokenCache: options.tokenCache ?? new TokenCache(),
+      ...(options.maskableTurnClassifier !== undefined
+        ? { maskableTurnClassifier: options.maskableTurnClassifier }
+        : {}),
       ...(options.snapshotIntervalEvents !== undefined
         ? { snapshotIntervalEvents: options.snapshotIntervalEvents }
         : {}),
@@ -522,6 +542,20 @@ export class ContextSession<TWireRequest = unknown> {
     });
   }
 
+  async setControllerMode(controllerMode: ControllerMode): Promise<void> {
+    return this.enqueue(async () => {
+      const event: CanonicalEvent = {
+        eventId: asEventId(this.idGenerator.next("ev")),
+        seq: this.currentState.lastSeq + 1,
+        timestamp: this.clock.now(),
+        schemaVersion: CAIRN_SCHEMA_VERSION,
+        type: "PolicyUpdated",
+        controllerMode,
+      };
+      await this.commitEventsUnlocked([event]);
+    });
+  }
+
   switchProvider<TNextWire>(
     nextProvider: ProviderAdapter<TNextWire>,
   ): ContextSession<TNextWire> {
@@ -536,6 +570,9 @@ export class ContextSession<TWireRequest = unknown> {
       clock: this.clock,
       idGenerator: this.idGenerator,
       tokenCache: this.tokenCache,
+      ...(this.maskableTurnClassifier !== undefined
+        ? { maskableTurnClassifier: this.maskableTurnClassifier }
+        : {}),
       ...(this.snapshotIntervalEvents !== undefined
         ? { snapshotIntervalEvents: this.snapshotIntervalEvents }
         : {}),
@@ -596,6 +633,9 @@ export class ContextSession<TWireRequest = unknown> {
             pinId: pin.pinId,
             pinKind: pin.kind,
             content: pin.content,
+            ...(pin.authority !== undefined
+              ? { authority: pin.authority }
+              : {}),
             ...(pin.provenance.sourceTurnId !== undefined
               ? { sourceTurnId: pin.provenance.sourceTurnId }
               : {}),
@@ -619,9 +659,15 @@ export class ContextSession<TWireRequest = unknown> {
     if (state.activeTaskId !== null) {
       const activeTaskId = state.activeTaskId;
       const masksByTurn = new Map<TurnId, Map<string, string>>();
+      const userTurnMasks = new Map<TurnId, string>();
       for (const batch of state.maskBatches) {
         if (batch.taskId !== activeTaskId) continue;
         for (const target of batch.targets) {
+          if (target.targetKind === "user_turn") {
+            userTurnMasks.set(target.turnId, target.placeholder);
+            continue;
+          }
+          if (target.toolCallId === undefined) continue;
           let map = masksByTurn.get(target.turnId);
           if (map === undefined) {
             map = new Map();
@@ -636,6 +682,14 @@ export class ContextSession<TWireRequest = unknown> {
         for (const turnId of activeTask.turnIds) {
           const rec = state.turns.get(turnId);
           if (rec === undefined) continue;
+          const userPlaceholder = userTurnMasks.get(turnId);
+          if (
+            rec.turnGroup.kind === "user_turn" &&
+            userPlaceholder !== undefined
+          ) {
+            texts.push(userPlaceholder);
+            continue;
+          }
           const overlays = masksByTurn.get(turnId);
           if (
             rec.turnGroup.kind === "tool_exchange" &&
@@ -720,7 +774,9 @@ export class ContextSession<TWireRequest = unknown> {
     );
   }
 
-  private async primeForStage1Masking(): Promise<void> {
+  private async primeForStage1Masking(
+    maskableTurnClassifier?: MaskableTurnClassifier,
+  ): Promise<void> {
     const state = this.currentState;
     if (state.activeTaskId === null || state.sessionId === null) return;
     const activeTaskId = state.activeTaskId;
@@ -745,9 +801,15 @@ export class ContextSession<TWireRequest = unknown> {
     const staleTurnSet = new Set<TurnId>(visibleTurnIds.slice(0, staleCount));
 
     const existingMasksByTurn = new Map<TurnId, Map<ToolCallId, string>>();
+    const existingUserTurnMasks = new Map<TurnId, string>();
     for (const batch of state.maskBatches) {
       if (batch.taskId !== activeTaskId) continue;
       for (const target of batch.targets) {
+        if (target.targetKind === "user_turn") {
+          existingUserTurnMasks.set(target.turnId, target.placeholder);
+          continue;
+        }
+        if (target.toolCallId === undefined) continue;
         let map = existingMasksByTurn.get(target.turnId);
         if (map === undefined) {
           map = new Map();
@@ -758,25 +820,68 @@ export class ContextSession<TWireRequest = unknown> {
     }
 
     const rawContents: string[] = [];
-    const placeholderPairs: {
-      readonly turnId: TurnId;
-      readonly toolCallId: ToolCallId;
-      readonly content: string;
-    }[] = [];
+    const placeholderPairs: (
+      | {
+          readonly kind: "tool_result";
+          readonly turnId: TurnId;
+          readonly toolCallId: ToolCallId;
+          readonly content: string;
+        }
+      | {
+          readonly kind: "user_turn";
+          readonly turnId: TurnId;
+          readonly content: string;
+          readonly label?: string;
+        }
+    )[] = [];
 
     for (const turnId of visibleTurnIds) {
       const rec = state.turns.get(turnId);
       if (rec === undefined) continue;
       const overlays = existingMasksByTurn.get(turnId);
-      rawContents.push(formatEffectiveTurnForCounting(rec.turnGroup, overlays));
+      const userPlaceholder = existingUserTurnMasks.get(turnId);
+      rawContents.push(
+        formatEffectiveTurnForCounting(
+          rec.turnGroup,
+          overlays,
+          userPlaceholder,
+        ),
+      );
 
-      if (!staleTurnSet.has(turnId) || rec.turnGroup.kind !== "tool_exchange") {
+      if (!staleTurnSet.has(turnId)) {
+        continue;
+      }
+
+      if (rec.turnGroup.kind === "user_turn") {
+        if (
+          maskableTurnClassifier !== undefined &&
+          userPlaceholder === undefined
+        ) {
+          const classified = maskableTurnClassifier(rec.turnGroup);
+          if (classified) {
+            const rawText = formatTurnGroupForCounting(rec.turnGroup);
+            rawContents.push(rawText);
+            const label =
+              typeof classified === "object" ? classified.label : undefined;
+            placeholderPairs.push({
+              kind: "user_turn",
+              turnId,
+              content: rawText,
+              ...(label !== undefined ? { label } : {}),
+            });
+          }
+        }
+        continue;
+      }
+
+      if (rec.turnGroup.kind !== "tool_exchange") {
         continue;
       }
       for (const result of rec.turnGroup.toolResults) {
         if (overlays?.has(result.toolCallId)) continue;
         rawContents.push(result.content);
         placeholderPairs.push({
+          kind: "tool_result",
           turnId,
           toolCallId: result.toolCallId,
           content: result.content,
@@ -794,13 +899,20 @@ export class ContextSession<TWireRequest = unknown> {
     const placeholders: string[] = [];
     for (const item of placeholderPairs) {
       const originalTokens = lookup(item.content);
-      const ref = makeArchiveRef(
-        state.sessionId,
-        activeTaskId,
-        item.turnId,
-        item.toolCallId,
-      );
-      placeholders.push(formatMaskPlaceholder(originalTokens, ref));
+      if (item.kind === "user_turn") {
+        const ref = makeArchiveRef(state.sessionId, activeTaskId, item.turnId);
+        placeholders.push(
+          formatUserTurnMaskPlaceholder(originalTokens, ref, item.label),
+        );
+      } else {
+        const ref = makeArchiveRef(
+          state.sessionId,
+          activeTaskId,
+          item.turnId,
+          item.toolCallId,
+        );
+        placeholders.push(formatMaskPlaceholder(originalTokens, ref));
+      }
     }
 
     await this.tokenCache.prime(this.tokenCacheKey, placeholders, (t) =>
@@ -857,9 +969,14 @@ export class ContextSession<TWireRequest = unknown> {
           compiled.reason.kind === "BudgetConflict" &&
           compiled.reason.cause === "working_material_overflow";
         const ratio = this.provider.capabilities.cacheWriteToReadRatio;
+        const classifier =
+          options?.maskableTurnClassifier ?? this.maskableTurnClassifier;
         // Stage 1 first (deterministic, zero LLM tokens)
         const stage1 = await this.compactWorkingMaterialUnlocked({
           runStage2: false,
+          ...(classifier !== undefined
+            ? { maskableTurnClassifier: classifier }
+            : {}),
           ...(ratio !== undefined
             ? {
                 cacheEconomics: {
@@ -1010,6 +1127,7 @@ export class ContextSession<TWireRequest = unknown> {
     readonly kind: PinKind;
     readonly content: string;
     readonly provenance?: Partial<PinProvenance>;
+    readonly actor?: EpistemicAuthority;
   }): Promise<PinId> {
     return this.enqueue(async () => {
       const pinId = asPinId(this.idGenerator.next("pin"));
@@ -1041,6 +1159,7 @@ export class ContextSession<TWireRequest = unknown> {
             : {}),
         },
         createdTaskId,
+        ...(params.actor !== undefined ? { actor: params.actor } : {}),
       };
       await this.commitEventsUnlocked([event]);
       return pinId;
@@ -1293,7 +1412,11 @@ export class ContextSession<TWireRequest = unknown> {
     });
   }
 
-  async unpin(pinId: PinId, reason?: string): Promise<void> {
+  async unpin(
+    pinId: PinId,
+    reason?: string,
+    options?: { readonly actor?: EpistemicAuthority },
+  ): Promise<void> {
     return this.enqueue(async () => {
       const event: CanonicalEvent = {
         eventId: asEventId(this.idGenerator.next("ev")),
@@ -1303,6 +1426,7 @@ export class ContextSession<TWireRequest = unknown> {
         type: "PinUnpinned",
         pinId,
         ...(reason !== undefined ? { reason } : {}),
+        ...(options?.actor !== undefined ? { actor: options.actor } : {}),
       };
       await this.commitEventsUnlocked([event]);
     });
@@ -1315,6 +1439,7 @@ export class ContextSession<TWireRequest = unknown> {
       readonly content: string;
       readonly provenance?: Partial<PinProvenance>;
       readonly reason?: string;
+      readonly actor?: EpistemicAuthority;
     },
   ): Promise<PinId> {
     return this.enqueue(async () => {
@@ -1345,6 +1470,9 @@ export class ContextSession<TWireRequest = unknown> {
         createdTaskId,
         ...(replacement.reason !== undefined
           ? { reason: replacement.reason }
+          : {}),
+        ...(replacement.actor !== undefined
+          ? { actor: replacement.actor }
           : {}),
       };
       await this.commitEventsUnlocked([event]);
@@ -1422,6 +1550,7 @@ export class ContextSession<TWireRequest = unknown> {
     readonly exemptToolNames?: readonly string[];
     readonly allowMaskingRestoreOutputs?: boolean;
     readonly cacheEconomics?: Stage1CacheEconomics;
+    readonly maskableTurnClassifier?: MaskableTurnClassifier;
   }): Promise<CompactWorkingMaterialResult> {
     return this.enqueue(() => this.compactWorkingMaterialUnlocked(options));
   }
@@ -1432,6 +1561,7 @@ export class ContextSession<TWireRequest = unknown> {
     readonly exemptToolNames?: readonly string[];
     readonly allowMaskingRestoreOutputs?: boolean;
     readonly cacheEconomics?: Stage1CacheEconomics;
+    readonly maskableTurnClassifier?: MaskableTurnClassifier;
   }): Promise<CompactWorkingMaterialResult> {
     const runStage1 = options?.runStage1 ?? true;
     const runStage2 = options?.runStage2 ?? true;
@@ -1441,8 +1571,10 @@ export class ContextSession<TWireRequest = unknown> {
     let stage1SkipReason: Stage1MaskSkipReason | undefined;
     let stage2SpansCompacted = 0;
 
+    const effectiveClassifier =
+      options?.maskableTurnClassifier ?? this.maskableTurnClassifier;
     if (runStage1) {
-      await this.primeForStage1Masking();
+      await this.primeForStage1Masking(effectiveClassifier);
       const maskPlan = planStage1MaskBatch({
         state: this.currentState,
         countTokens: this.tokenCache.createSyncLookup(this.tokenCacheKey),
@@ -1456,6 +1588,9 @@ export class ContextSession<TWireRequest = unknown> {
           : {}),
         ...(options?.cacheEconomics !== undefined
           ? { cacheEconomics: options.cacheEconomics }
+          : {}),
+        ...(effectiveClassifier !== undefined
+          ? { maskableTurnClassifier: effectiveClassifier }
           : {}),
       });
       if (maskPlan.shouldMask) {
@@ -1503,6 +1638,7 @@ export class ContextSession<TWireRequest = unknown> {
   async closeTask(options: {
     readonly outcome: "completed" | "abandoned";
     readonly stubLine?: string;
+    readonly actor?: EpistemicAuthority;
   }): Promise<CloseTaskResult> {
     return this.enqueue(async () => {
       const planned = planCloseTask({
@@ -1511,6 +1647,7 @@ export class ContextSession<TWireRequest = unknown> {
         ...(options.stubLine !== undefined
           ? { stubLine: options.stubLine }
           : {}),
+        ...(options.actor !== undefined ? { actor: options.actor } : {}),
         idGenerator: this.idGenerator,
         now: this.clock.now(),
       });

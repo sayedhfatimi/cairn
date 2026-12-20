@@ -216,6 +216,9 @@ export function computePrefixFingerprint(
               pinId: p.pinId,
               kind: p.kind,
               content: p.content,
+              ...(p.authority === "model_autonomous"
+                ? { authority: p.authority }
+                : {}),
             })),
             activeLessons: zone3Survivors.activeLessons.map((l) => ({
               lessonId: l.lessonId,
@@ -226,6 +229,9 @@ export function computePrefixFingerprint(
               outcome: s.outcome,
               summaryLine: s.summaryLine,
               archiveRefs: s.archiveRefs,
+              ...(s.authority === "model_autonomous"
+                ? { authority: s.authority }
+                : {}),
             })),
           },
   };

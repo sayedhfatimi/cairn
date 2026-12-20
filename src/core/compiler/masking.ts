@@ -10,7 +10,11 @@ import {
   type TurnId,
 } from "../domain/ids.js";
 import type { CanonicalSessionState } from "../domain/state.js";
-import { type AtomicTurnGroup, CAIRN_SCHEMA_VERSION } from "../domain/types.js";
+import {
+  type AtomicTurnGroup,
+  CAIRN_SCHEMA_VERSION,
+  type UserTurnGroup,
+} from "../domain/types.js";
 import type { IdGenerator } from "../ports/runtime.js";
 import { formatTurnGroupForCounting } from "./compile.js";
 
@@ -22,6 +26,16 @@ export interface Stage1CacheEconomics {
   /** Set true on hard context overflow (`working_material_overflow`) to bypass cost amortization. */
   readonly forceForOverflow?: boolean;
 }
+
+/**
+ * Host-supplied classifier identifying synthetic non-human `user_turn` blocks
+ * (such as harness-injected subagent return envelopes) eligible for Stage-1 masking.
+ * Return `true` or `{ label?: string }` to mark the turn maskable; return `false`/`null`/`undefined`
+ * to leave it untouched (never mask normal human prompts).
+ */
+export type MaskableTurnClassifier = (
+  turn: UserTurnGroup,
+) => boolean | { readonly label?: string } | null | undefined;
 
 export interface PlanStage1MaskInput {
   readonly state: CanonicalSessionState;
@@ -42,6 +56,11 @@ export interface PlanStage1MaskInput {
    * after the earliest masked turn outweighs expected cache-read savings.
    */
   readonly cacheEconomics?: Stage1CacheEconomics;
+  /**
+   * Optional host-supplied classifier marking oversized synthetic `user_turn` blocks as
+   * Stage-1 maskable candidates (restorable verbatim via `cairn://<session>/<task>/<turnId>`).
+   */
+  readonly maskableTurnClassifier?: MaskableTurnClassifier;
 }
 
 export type Stage1MaskSkipReason =
@@ -90,6 +109,18 @@ export function formatMaskPlaceholder(
   return `[Masked tool output (${originalTokens} tok) — restore via ${archiveRef}]`;
 }
 
+export function formatUserTurnMaskPlaceholder(
+  originalTokens: number,
+  archiveRef: ArchiveRef,
+  label?: string,
+): string {
+  const cleanLabel =
+    typeof label === "string" && label.trim().length > 0
+      ? label.trim()
+      : "synthetic block";
+  return `[Masked ${cleanLabel} (${originalTokens} tok) — restore via ${archiveRef}]`;
+}
+
 function addToolPair(
   map: Map<TurnId, Set<ToolCallId>>,
   turnId: TurnId,
@@ -114,7 +145,11 @@ function hasToolPair(
 export function formatEffectiveTurnForCounting(
   turnGroup: AtomicTurnGroup,
   overlays: ReadonlyMap<ToolCallId, string> | undefined,
+  userTurnPlaceholder?: string,
 ): string {
+  if (turnGroup.kind === "user_turn" && userTurnPlaceholder !== undefined) {
+    return userTurnPlaceholder;
+  }
   if (
     turnGroup.kind === "tool_exchange" &&
     overlays !== undefined &&
@@ -176,12 +211,18 @@ export function planStage1MaskBatch(
   );
   const staleTurnIds = visibleTurnIds.slice(0, staleCount);
 
-  // Track already-masked tool outputs in this task (and their placeholders for suffix sizing)
+  // Track already-masked tool outputs and synthetic user turns in this task (and their placeholders for suffix sizing)
   const alreadyMasked = new Map<TurnId, Set<ToolCallId>>();
   const existingMasksByTurn = new Map<TurnId, Map<ToolCallId, string>>();
+  const existingUserTurnMasks = new Map<TurnId, string>();
   for (const batch of state.maskBatches) {
     if (batch.taskId !== activeTaskId) continue;
     for (const target of batch.targets) {
+      if (target.targetKind === "user_turn") {
+        existingUserTurnMasks.set(target.turnId, target.placeholder);
+        continue;
+      }
+      if (target.toolCallId === undefined) continue;
       addToolPair(alreadyMasked, target.turnId, target.toolCallId);
       let map = existingMasksByTurn.get(target.turnId);
       if (map === undefined) {
@@ -227,7 +268,60 @@ export function planStage1MaskBatch(
     const turnId = staleTurnIds[turnIdx];
     if (turnId === undefined || pinnedWholeTurns.has(turnId)) continue;
     const recorded = state.turns.get(turnId);
-    if (recorded === undefined || recorded.turnGroup.kind !== "tool_exchange") {
+    if (recorded === undefined) continue;
+
+    if (recorded.turnGroup.kind === "user_turn") {
+      if (
+        input.maskableTurnClassifier === undefined ||
+        existingUserTurnMasks.has(turnId)
+      ) {
+        continue;
+      }
+      const classified = input.maskableTurnClassifier(recorded.turnGroup);
+      if (!classified) {
+        continue;
+      }
+      const rawText = formatTurnGroupForCounting(recorded.turnGroup);
+      const originalTokens = countTokens(rawText);
+      if (originalTokens < state.budget.minMaskTargetTokens) {
+        continue;
+      }
+      const archiveRef = makeArchiveRef(state.sessionId, activeTaskId, turnId);
+      const label =
+        typeof classified === "object" ? classified.label : undefined;
+      const placeholder = formatUserTurnMaskPlaceholder(
+        originalTokens,
+        archiveRef,
+        label,
+      );
+      const placeholderTokens = countTokens(placeholder);
+      const reclaimedTokens = Math.max(0, originalTokens - placeholderTokens);
+      if (reclaimedTokens <= 0) {
+        continue;
+      }
+
+      if (earliestCandidateTurnIndex === -1) {
+        earliestCandidateTurnIndex = turnIdx;
+        earliestCandidateFirstResultIndex = -1;
+      }
+
+      candidates.push({
+        turnId,
+        targetKind: "user_turn",
+        archiveRef,
+        placeholder,
+        originalTokens,
+        reclaimedTokens,
+      });
+      reclaimedByTurn.set(
+        turnId,
+        (reclaimedByTurn.get(turnId) ?? 0) + reclaimedTokens,
+      );
+      totalReclaimableTokens += reclaimedTokens;
+      continue;
+    }
+
+    if (recorded.turnGroup.kind !== "tool_exchange") {
       continue;
     }
 
@@ -359,6 +453,7 @@ export function planStage1MaskBatch(
         formatEffectiveTurnForCounting(
           rec.turnGroup,
           existingMasksByTurn.get(tid),
+          existingUserTurnMasks.get(tid),
         ),
       );
       rewrittenSuffixTokens += Math.max(

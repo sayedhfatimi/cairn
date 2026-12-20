@@ -16,6 +16,20 @@ export type ApprovalMode = "strict" | "provisional";
 
 export type ColdCacheMode = "advisory" | "confirm";
 
+/**
+ * Controls which context-management operations the model may execute directly:
+ * - `"human"` (default): model may only inspect, restore, and propose; human/orchestrator closes tasks and mutates pins.
+ * - `"reversible"`: adds model-callable `cairn_close_task` and `cairn_abandon_task` (archive-backed, reversible via `cairn_restore`).
+ * - `"autonomous"`: adds `cairn_pin` (tagged `[MODEL]`), `cairn_unpin`, and `cairn_supersede_pin` scoped strictly to `[MODEL]` pins.
+ */
+export type ControllerMode = "human" | "reversible" | "autonomous";
+
+/**
+ * Epistemic authority origin for Pins, Lessons, and Task Stubs.
+ * Omitted on legacy v0.1–v0.6 records and treated identically to `"human"`.
+ */
+export type EpistemicAuthority = "human" | "model_autonomous";
+
 export interface TextBlock {
   readonly kind: "text";
   readonly text: string;

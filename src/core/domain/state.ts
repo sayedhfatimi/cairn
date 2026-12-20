@@ -46,6 +46,8 @@ import {
   type AtomicTurnGroup,
   CAIRN_SCHEMA_VERSION,
   type ColdCacheMode,
+  type ControllerMode,
+  type EpistemicAuthority,
   type UsageTelemetry,
 } from "./types.js";
 
@@ -61,6 +63,7 @@ export interface CanonicalSessionState {
   readonly sessionId: SessionId | null;
   readonly approvalMode: ApprovalMode;
   readonly coldCacheMode: ColdCacheMode;
+  readonly controllerMode: ControllerMode;
   readonly budget: BudgetConfig;
   readonly lastSeq: number;
   readonly lastEventId: EventId | null;
@@ -88,6 +91,7 @@ export function createInitialState(): CanonicalSessionState {
     sessionId: null,
     approvalMode: "strict",
     coldCacheMode: "advisory",
+    controllerMode: "human",
     budget: { ...DEFAULT_BUDGET_CONFIG },
     lastSeq: 0,
     lastEventId: null,
@@ -198,10 +202,35 @@ function applyLessonAddition(
   return nextLessons;
 }
 
+function assertValidControllerMode(mode: unknown): ControllerMode {
+  if (mode === "human" || mode === "reversible" || mode === "autonomous") {
+    return mode;
+  }
+  throw new InvariantViolationError(
+    `Invalid controllerMode "${String(mode)}" (expected "human", "reversible", or "autonomous").`,
+  );
+}
+
+function assertValidActor(actor: unknown): EpistemicAuthority {
+  if (actor === undefined) return "human";
+  if (actor === "human" || actor === "model_autonomous") {
+    return actor;
+  }
+  throw new InvariantViolationError(
+    `Invalid actor "${String(actor)}" (expected "human" or "model_autonomous").`,
+  );
+}
+
 function foldPinSuperseded(
   state: CanonicalSessionState,
   event: PinSupersededEvent,
 ): CanonicalSessionState {
+  const actor = assertValidActor(event.actor);
+  if (actor === "model_autonomous" && state.controllerMode !== "autonomous") {
+    throw new InvariantViolationError(
+      `Autonomous pin supersede is disabled in controllerMode "${state.controllerMode}" (requires "autonomous").`,
+    );
+  }
   const oldPin = state.pins.get(event.oldPinId);
   if (oldPin === undefined) {
     throw new InvariantViolationError(
@@ -211,6 +240,14 @@ function foldPinSuperseded(
   if (oldPin.status !== "active") {
     throw new InvariantViolationError(
       `Cannot supersede pin "${event.oldPinId}" with status "${oldPin.status}".`,
+    );
+  }
+  if (
+    actor === "model_autonomous" &&
+    (oldPin.authority ?? "human") !== "model_autonomous"
+  ) {
+    throw new InvariantViolationError(
+      `Autonomous actor cannot supersede human-authored pin "${event.oldPinId}". Use cairn_propose_pin to suggest an update.`,
     );
   }
   if (state.pins.has(event.newPinId)) {
@@ -240,6 +277,9 @@ function foldPinSuperseded(
     placement: oldPin.placement,
     content: event.newContent,
     epistemicStatus: "authoritative",
+    ...(actor === "model_autonomous"
+      ? { authority: "model_autonomous" as const }
+      : {}),
     provenance: deepClone(event.provenance),
     createdTaskId: event.createdTaskId,
     createdAt: event.timestamp,
@@ -398,6 +438,12 @@ function foldTaskClosed(
   state: CanonicalSessionState,
   event: TaskClosedEvent,
 ): CanonicalSessionState {
+  const actor = assertValidActor(event.actor);
+  if (actor === "model_autonomous" && state.controllerMode === "human") {
+    throw new InvariantViolationError(
+      'Autonomous task closing is disabled in controllerMode "human" (requires "reversible" or "autonomous").',
+    );
+  }
   if (state.activeTaskId !== event.taskId) {
     throw new InvariantViolationError(
       `Cannot close task "${event.taskId}": active task is "${String(state.activeTaskId)}".`,
@@ -444,6 +490,9 @@ function foldTaskClosed(
     summaryLine: event.stubLine,
     archiveRefs: [event.archiveRef],
     status: "active",
+    ...(actor === "model_autonomous"
+      ? { authority: "model_autonomous" as const }
+      : {}),
     createdAt: event.timestamp,
     createdSeq: event.seq,
   });
@@ -701,12 +750,18 @@ function foldInner(
       planHistory.push(livingPlan);
     }
 
+    const controllerMode =
+      event.controllerMode !== undefined
+        ? assertValidControllerMode(event.controllerMode)
+        : "human";
+
     return {
       ...state,
       opened: true,
       sessionId: event.sessionId,
       approvalMode: event.approvalMode,
       coldCacheMode: event.coldCacheMode,
+      controllerMode,
       budget: { ...event.budget },
       lastSeq: event.seq,
       lastEventId: event.eventId,
@@ -816,6 +871,15 @@ function foldInner(
     }
 
     case "PinCreated": {
+      const actor = assertValidActor(event.actor);
+      if (
+        actor === "model_autonomous" &&
+        state.controllerMode !== "autonomous"
+      ) {
+        throw new InvariantViolationError(
+          `Autonomous pin creation is disabled in controllerMode "${state.controllerMode}" (requires "autonomous").`,
+        );
+      }
       if (state.pins.has(event.pinId)) {
         throw new InvariantViolationError(`Duplicate PinId "${event.pinId}".`);
       }
@@ -834,6 +898,9 @@ function foldInner(
         placement: event.placement,
         content: event.content,
         epistemicStatus: "authoritative",
+        ...(actor === "model_autonomous"
+          ? { authority: "model_autonomous" as const }
+          : {}),
         provenance: deepClone(event.provenance),
         createdTaskId: event.createdTaskId,
         createdAt: event.timestamp,
@@ -850,6 +917,15 @@ function foldInner(
       return foldPinSuperseded(state, event);
 
     case "PinUnpinned": {
+      const actor = assertValidActor(event.actor);
+      if (
+        actor === "model_autonomous" &&
+        state.controllerMode !== "autonomous"
+      ) {
+        throw new InvariantViolationError(
+          `Autonomous unpinning is disabled in controllerMode "${state.controllerMode}" (requires "autonomous").`,
+        );
+      }
       const existing = state.pins.get(event.pinId);
       if (existing === undefined) {
         throw new InvariantViolationError(
@@ -859,6 +935,14 @@ function foldInner(
       if (existing.status !== "active") {
         throw new InvariantViolationError(
           `Cannot unpin pin "${event.pinId}" with status "${existing.status}".`,
+        );
+      }
+      if (
+        actor === "model_autonomous" &&
+        (existing.authority ?? "human") !== "model_autonomous"
+      ) {
+        throw new InvariantViolationError(
+          `Autonomous actor cannot unpin human-authored pin "${event.pinId}". Human action is required.`,
         );
       }
       const nextPins = new Map(state.pins);
@@ -946,14 +1030,39 @@ function foldInner(
             `MaskBatchApplied target turn "${target.turnId}" does not belong to active task "${event.taskId}".`,
           );
         }
-        if (
-          recorded.turnGroup.kind !== "tool_exchange" ||
-          !recorded.turnGroup.toolResults.some(
-            (r) => r.toolCallId === target.toolCallId,
-          )
-        ) {
+        const targetKind =
+          target.targetKind === undefined ? "tool_result" : target.targetKind;
+        if (targetKind === "user_turn") {
+          if (recorded.turnGroup.kind !== "user_turn") {
+            throw new InvariantViolationError(
+              `MaskBatchApplied user_turn target "${target.turnId}" is not a user_turn (found "${recorded.turnGroup.kind}").`,
+            );
+          }
+          if (target.toolCallId !== undefined) {
+            throw new InvariantViolationError(
+              `MaskBatchApplied user_turn target "${target.turnId}" must not specify toolCallId.`,
+            );
+          }
+          assertNonEmptyString(
+            target.placeholder,
+            `MaskBatchApplied user_turn target "${target.turnId}" placeholder`,
+          );
+        } else if (targetKind === "tool_result") {
+          if (
+            typeof target.toolCallId !== "string" ||
+            target.toolCallId.trim().length === 0 ||
+            recorded.turnGroup.kind !== "tool_exchange" ||
+            !recorded.turnGroup.toolResults.some(
+              (r) => r.toolCallId === target.toolCallId,
+            )
+          ) {
+            throw new InvariantViolationError(
+              `MaskBatchApplied target toolCall "${String(target.toolCallId)}" not found in turn "${target.turnId}".`,
+            );
+          }
+        } else {
           throw new InvariantViolationError(
-            `MaskBatchApplied target toolCall "${target.toolCallId}" not found in turn "${target.turnId}".`,
+            `MaskBatchApplied target "${target.turnId}" has invalid targetKind "${String(targetKind)}".`,
           );
         }
       }
@@ -1089,17 +1198,23 @@ function foldInner(
     case "PolicyUpdated": {
       if (
         event.approvalMode === undefined &&
-        event.coldCacheMode === undefined
+        event.coldCacheMode === undefined &&
+        event.controllerMode === undefined
       ) {
         throw new InvariantViolationError(
-          "PolicyUpdated must specify approvalMode, coldCacheMode, or both.",
+          "PolicyUpdated must specify approvalMode, coldCacheMode, controllerMode, or a combination.",
         );
       }
+      const nextControllerMode =
+        event.controllerMode !== undefined
+          ? assertValidControllerMode(event.controllerMode)
+          : state.controllerMode;
       return {
         ...state,
         lastSeq: event.seq,
         approvalMode: event.approvalMode ?? state.approvalMode,
         coldCacheMode: event.coldCacheMode ?? state.coldCacheMode,
+        controllerMode: nextControllerMode,
       };
     }
   }

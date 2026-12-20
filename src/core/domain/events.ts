@@ -29,6 +29,8 @@ import type {
   AtomicTurnGroup,
   CAIRN_SCHEMA_VERSION,
   ColdCacheMode,
+  ControllerMode,
+  EpistemicAuthority,
   UsageTelemetry,
 } from "./types.js";
 
@@ -44,6 +46,8 @@ export interface SessionOpenedEvent extends BaseCanonicalEvent {
   readonly sessionId: SessionId;
   readonly approvalMode: ApprovalMode;
   readonly coldCacheMode: ColdCacheMode;
+  /** Optional controller authority mode (defaults to `"human"` when omitted). */
+  readonly controllerMode?: ControllerMode;
   readonly budget: BudgetConfig;
   readonly initialPlan?: {
     readonly content: string;
@@ -82,6 +86,8 @@ export interface PinCreatedEvent extends BaseCanonicalEvent {
   readonly placement: PinPlacement;
   readonly provenance: PinProvenance;
   readonly createdTaskId: TaskId;
+  /** Actor that created this pin (defaults to `"human"` when omitted). */
+  readonly actor?: EpistemicAuthority;
 }
 
 export interface PinSupersededEvent extends BaseCanonicalEvent {
@@ -93,12 +99,16 @@ export interface PinSupersededEvent extends BaseCanonicalEvent {
   readonly provenance: PinProvenance;
   readonly createdTaskId: TaskId;
   readonly reason?: string;
+  /** Actor that superseded this pin (defaults to `"human"` when omitted). */
+  readonly actor?: EpistemicAuthority;
 }
 
 export interface PinUnpinnedEvent extends BaseCanonicalEvent {
   readonly type: "PinUnpinned";
   readonly pinId: PinId;
   readonly reason?: string;
+  /** Actor that unpinned this pin (defaults to `"human"` when omitted). */
+  readonly actor?: EpistemicAuthority;
 }
 
 export interface LessonAddedEvent extends BaseCanonicalEvent {
@@ -180,6 +190,8 @@ export interface TaskClosedEvent extends BaseCanonicalEvent {
   readonly stubId: StubId;
   readonly stubLine: string;
   readonly archiveRef: ArchiveRef;
+  /** Actor that closed this task (defaults to `"human"` when omitted). */
+  readonly actor?: EpistemicAuthority;
 }
 
 export interface ConsolidatedPinSpec {
@@ -238,6 +250,7 @@ export interface PolicyUpdatedEvent extends BaseCanonicalEvent {
   readonly type: "PolicyUpdated";
   readonly approvalMode?: ApprovalMode;
   readonly coldCacheMode?: ColdCacheMode;
+  readonly controllerMode?: ControllerMode;
 }
 
 export type CanonicalEvent =

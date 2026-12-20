@@ -9,7 +9,11 @@ import type {
 } from "../domain/entities.js";
 import type { SessionId, ToolCallId, TurnId } from "../domain/ids.js";
 import type { CanonicalSessionState } from "../domain/state.js";
-import type { ApprovalMode, ColdCacheMode } from "../domain/types.js";
+import type {
+  ApprovalMode,
+  ColdCacheMode,
+  ControllerMode,
+} from "../domain/types.js";
 import { formatEffectiveTurnForCounting } from "./masking.js";
 
 export interface CumulativeUsageSummary {
@@ -25,6 +29,7 @@ export interface SessionSnapshot {
   readonly sessionId: SessionId | null;
   readonly approvalMode: ApprovalMode;
   readonly coldCacheMode: ColdCacheMode;
+  readonly controllerMode: ControllerMode;
   readonly budget: BudgetConfig;
   readonly eventCount: number;
   readonly activeTask: Task | null;
@@ -105,9 +110,15 @@ export function inspectSession(state: CanonicalSessionState): SessionSnapshot {
       activeTaskEstimatedTokens += Math.ceil(comp.summaryText.length / 4);
     }
     const masksByTurn = new Map<TurnId, Map<ToolCallId, string>>();
+    const userTurnMasks = new Map<TurnId, string>();
     for (const batch of state.maskBatches) {
       if (batch.taskId !== activeTask.taskId) continue;
       for (const target of batch.targets) {
+        if (target.targetKind === "user_turn") {
+          userTurnMasks.set(target.turnId, target.placeholder);
+          continue;
+        }
+        if (target.toolCallId === undefined) continue;
         let map = masksByTurn.get(target.turnId);
         if (map === undefined) {
           map = new Map();
@@ -123,6 +134,7 @@ export function inspectSession(state: CanonicalSessionState): SessionSnapshot {
       const text = formatEffectiveTurnForCounting(
         rec.turnGroup,
         masksByTurn.get(tid),
+        userTurnMasks.get(tid),
       );
       activeTaskEstimatedTokens += Math.ceil(text.length / 4);
     }
@@ -138,6 +150,7 @@ export function inspectSession(state: CanonicalSessionState): SessionSnapshot {
     sessionId: state.sessionId,
     approvalMode: state.approvalMode,
     coldCacheMode: state.coldCacheMode,
+    controllerMode: state.controllerMode,
     budget: state.budget,
     eventCount: state.lastSeq,
     activeTask,

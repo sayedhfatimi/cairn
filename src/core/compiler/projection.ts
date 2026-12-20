@@ -18,6 +18,7 @@ import type {
 import type {
   AtomicTurnGroup,
   CAIRN_SCHEMA_VERSION,
+  EpistemicAuthority,
   HarnessHeader,
   TextBlock,
 } from "../domain/types.js";
@@ -39,11 +40,17 @@ export interface MaskedToolOverlay {
   readonly archiveRef: ArchiveRef;
 }
 
+export interface MaskedTurnOverlay {
+  readonly placeholder: string;
+  readonly archiveRef: ArchiveRef;
+}
+
 export interface TurnGroupWorkingEntry {
   readonly kind: "turn_group";
   readonly turnId: TurnId;
   readonly turnGroup: AtomicTurnGroup;
   readonly maskedToolOutputs?: readonly MaskedToolOverlay[];
+  readonly maskedUserTurn?: MaskedTurnOverlay;
 }
 
 export interface CompactionSummaryWorkingEntry {
@@ -67,6 +74,7 @@ export interface InPlacePinWorkingEntry {
   readonly pinId: PinId;
   readonly pinKind: PinKind;
   readonly content: string;
+  readonly authority?: EpistemicAuthority;
   readonly sourceTurnId?: TurnId;
 }
 

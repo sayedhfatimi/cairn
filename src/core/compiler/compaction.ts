@@ -18,7 +18,14 @@ export interface CompactionSpan {
 function applyMasksForCompaction(
   group: AtomicTurnGroup,
   maskByTool: ReadonlyMap<ToolCallId, string> | undefined,
+  userTurnPlaceholder: string | undefined,
 ): AtomicTurnGroup {
+  if (group.kind === "user_turn" && userTurnPlaceholder !== undefined) {
+    return {
+      ...group,
+      content: [{ kind: "text", text: userTurnPlaceholder }],
+    };
+  }
   if (
     group.kind !== "tool_exchange" ||
     maskByTool === undefined ||
@@ -55,11 +62,17 @@ export function planStage2CompactionSpans(
     }
   }
 
-  // Build Stage-1 mask map so summarizer receives already-masked payloads
+  // Build Stage-1 mask maps so summarizer receives already-masked payloads
   const masksByTurn = new Map<TurnId, Map<ToolCallId, string>>();
+  const userTurnMasks = new Map<TurnId, string>();
   for (const batch of state.maskBatches) {
     if (batch.taskId !== activeTaskId) continue;
     for (const target of batch.targets) {
+      if (target.targetKind === "user_turn") {
+        userTurnMasks.set(target.turnId, target.placeholder);
+        continue;
+      }
+      if (target.toolCallId === undefined) continue;
       let map = masksByTurn.get(target.turnId);
       if (map === undefined) {
         map = new Map();
@@ -156,6 +169,7 @@ export function planStage2CompactionSpans(
       applyMasksForCompaction(
         recorded.turnGroup,
         masksByTurn.get(recorded.turnGroup.turnId),
+        userTurnMasks.get(recorded.turnGroup.turnId),
       ),
     );
     prevSeq = recorded.seq;

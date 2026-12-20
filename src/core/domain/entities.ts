@@ -12,6 +12,7 @@ import type {
   ToolCallId,
   TurnId,
 } from "./ids.js";
+import type { EpistemicAuthority } from "./types.js";
 
 export interface LivingPlan {
   readonly revision: number;
@@ -50,6 +51,8 @@ export interface Pin {
   readonly placement: PinPlacement;
   readonly content: string;
   readonly epistemicStatus: "authoritative";
+  /** Epistemic origin; omitted or `"human"` for human-approved pins, `"model_autonomous"` for autonomous model pins. */
+  readonly authority?: EpistemicAuthority;
   readonly provenance: PinProvenance;
   readonly createdTaskId: TaskId;
   readonly createdAt: number;
@@ -71,6 +74,8 @@ export interface Lesson {
   readonly tokenCount: number;
   readonly status: "active" | "replaced";
   readonly epistemicStatus: "authoritative";
+  /** Epistemic origin; omitted or `"human"` for human-approved lessons. */
+  readonly authority?: EpistemicAuthority;
   readonly sourceTaskId: TaskId;
   readonly provenance?: LessonProvenance;
   readonly replacedBy?: LessonId;
@@ -101,6 +106,8 @@ export interface TaskStub {
   readonly summaryLine: string;
   readonly archiveRefs: readonly ArchiveRef[];
   readonly status: "active" | "rolled_up";
+  /** Epistemic origin; omitted or `"human"` for human-closed tasks, `"model_autonomous"` for model-closed tasks. */
+  readonly authority?: EpistemicAuthority;
   readonly rolledUpInto?: StubId;
   readonly createdAt: number;
   readonly createdSeq: number;
@@ -145,9 +152,14 @@ export interface Proposal {
   readonly resolvedSeq?: number;
 }
 
+export type MaskTargetKind = "tool_result" | "user_turn";
+
 export interface MaskTarget {
   readonly turnId: TurnId;
-  readonly toolCallId: ToolCallId;
+  /** Target kind; omitted on legacy v0.1–v0.6 records and treated as `"tool_result"`. */
+  readonly targetKind?: MaskTargetKind;
+  /** Required for `"tool_result"` targets (or omitted `targetKind`); omitted for `"user_turn"` targets. */
+  readonly toolCallId?: ToolCallId;
   readonly archiveRef: ArchiveRef;
   readonly placeholder: string;
   readonly originalTokens: number;

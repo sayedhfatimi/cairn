@@ -29,6 +29,7 @@ import {
   type AtomicTurnGroup,
   CAIRN_SCHEMA_VERSION,
   type ColdCacheMode,
+  type ControllerMode,
 } from "./types.js";
 
 export const CAIRN_SNAPSHOT_VERSION = 1 as const;
@@ -44,6 +45,8 @@ export interface SerializedCanonicalSessionState {
   readonly sessionId: SessionId | null;
   readonly approvalMode: ApprovalMode;
   readonly coldCacheMode: ColdCacheMode;
+  /** Optional on legacy v0.5/v0.6 snapshots; defaults to `"human"` on restore. */
+  readonly controllerMode?: ControllerMode;
   readonly budget: BudgetConfig;
   readonly lastSeq: number;
   readonly lastEventId: EventId | null;
@@ -213,6 +216,10 @@ function isValidRecordedTurn(
   return true;
 }
 
+function isOptionalAuthority(val: unknown): boolean {
+  return val === undefined || val === "human" || val === "model_autonomous";
+}
+
 function isValidPin(key: string, val: Record<string, unknown>): boolean {
   return (
     val.pinId === key &&
@@ -224,6 +231,7 @@ function isValidPin(key: string, val: Record<string, unknown>): boolean {
     (val.placement === "in-place" || val.placement === "consolidated") &&
     isNonEmptyString(val.content) &&
     val.epistemicStatus === "authoritative" &&
+    isOptionalAuthority(val.authority) &&
     isPlainObject(val.provenance) &&
     isNonEmptyString(val.provenance.sourceTaskId) &&
     isNonEmptyString(val.createdTaskId) &&
@@ -240,6 +248,7 @@ function isValidLesson(key: string, val: Record<string, unknown>): boolean {
     val.tokenCount >= 0 &&
     (val.status === "active" || val.status === "replaced") &&
     val.epistemicStatus === "authoritative" &&
+    isOptionalAuthority(val.authority) &&
     isNonEmptyString(val.sourceTaskId) &&
     isFiniteNumber(val.createdAt) &&
     isPositiveInt(val.createdSeq)
@@ -256,6 +265,7 @@ function isValidStub(key: string, val: Record<string, unknown>): boolean {
     isNonEmptyString(val.summaryLine) &&
     isNonEmptyStringArray(val.archiveRefs) &&
     (val.status === "active" || val.status === "rolled_up") &&
+    isOptionalAuthority(val.authority) &&
     isFiniteNumber(val.createdAt) &&
     isPositiveInt(val.createdSeq)
   );
@@ -314,16 +324,25 @@ function isValidMaskBatch(val: unknown): boolean {
   ) {
     return false;
   }
-  return val.targets.every(
-    (t) =>
-      isPlainObject(t) &&
-      isNonEmptyString(t.turnId) &&
-      isNonEmptyString(t.toolCallId) &&
-      isNonEmptyString(t.archiveRef) &&
-      typeof t.placeholder === "string" &&
-      isFiniteNumber(t.originalTokens) &&
-      isFiniteNumber(t.reclaimedTokens),
-  );
+  return val.targets.every((t) => {
+    if (
+      !isPlainObject(t) ||
+      !isNonEmptyString(t.turnId) ||
+      !isNonEmptyString(t.archiveRef) ||
+      typeof t.placeholder !== "string" ||
+      !isFiniteNumber(t.originalTokens) ||
+      !isFiniteNumber(t.reclaimedTokens)
+    ) {
+      return false;
+    }
+    if (t.targetKind === "user_turn") {
+      return t.toolCallId === undefined;
+    }
+    if (t.targetKind === undefined || t.targetKind === "tool_result") {
+      return isNonEmptyString(t.toolCallId);
+    }
+    return false;
+  });
 }
 
 function isValidCompaction(val: unknown): boolean {
@@ -390,6 +409,10 @@ export function isValidStateSnapshot(
     state.lastEventId !== snap.anchorEventId ||
     (state.approvalMode !== "strict" && state.approvalMode !== "provisional") ||
     (state.coldCacheMode !== "advisory" && state.coldCacheMode !== "confirm") ||
+    (state.controllerMode !== undefined &&
+      state.controllerMode !== "human" &&
+      state.controllerMode !== "reversible" &&
+      state.controllerMode !== "autonomous") ||
     !Array.isArray(state.planHistory) ||
     !state.planHistory.every((p) => isValidLivingPlan(p)) ||
     !isNonEmptyStringArray(state.taskOrder) ||
@@ -477,6 +500,7 @@ export function createStateSnapshot(
       sessionId: state.sessionId,
       approvalMode: state.approvalMode,
       coldCacheMode: state.coldCacheMode,
+      controllerMode: state.controllerMode,
       budget: { ...state.budget },
       lastSeq: state.lastSeq,
       lastEventId: state.lastEventId,
@@ -522,6 +546,7 @@ export function restoreStateFromSnapshot(
     sessionId: s.sessionId,
     approvalMode: s.approvalMode,
     coldCacheMode: s.coldCacheMode,
+    controllerMode: s.controllerMode ?? "human",
     budget: { ...s.budget },
     lastSeq: s.lastSeq,
     lastEventId: s.lastEventId,

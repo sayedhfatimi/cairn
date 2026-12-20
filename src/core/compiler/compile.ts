@@ -31,6 +31,7 @@ import type { ProviderCapabilities } from "../ports/provider-adapter.js";
 import { canonicalStringify, computePrefixFingerprint } from "./fingerprint.js";
 import type {
   MaskedToolOverlay,
+  MaskedTurnOverlay,
   PrimaryCacheBreakpoint,
   RequestProjection,
   WorkingMaterialEntry,
@@ -83,7 +84,8 @@ export function formatZone2ForCounting(plan: Zone2LivingPlan): string {
 }
 
 export function formatPinForCounting(pin: Pin): string {
-  return `[Pin ${pin.pinId} (${pin.kind})]: ${pin.content}`;
+  const authorityTag = pin.authority === "model_autonomous" ? ", MODEL" : "";
+  return `[Pin ${pin.pinId} (${pin.kind}${authorityTag})]: ${pin.content}`;
 }
 
 export function formatLessonForCounting(lesson: Lesson): string {
@@ -92,7 +94,8 @@ export function formatLessonForCounting(lesson: Lesson): string {
 
 export function formatStubForCounting(stub: TaskStub): string {
   const refs = stub.archiveRefs.join(", ");
-  return `[Task Stub ${stub.stubId} (${stub.outcome})]: ${stub.summaryLine} (archive: ${refs})`;
+  const authorityTag = stub.authority === "model_autonomous" ? ", MODEL" : "";
+  return `[Task Stub ${stub.stubId} (${stub.outcome}${authorityTag})]: ${stub.summaryLine} (archive: ${refs})`;
 }
 
 export function formatTurnGroupForCounting(group: AtomicTurnGroup): string {
@@ -126,8 +129,11 @@ export function formatWorkingEntryForCounting(
       return `[Mid-Task Summary (derived, unpinned) ${entry.compactionId}]: ${entry.summaryText}`;
     case "restored_span":
       return `[Restored Archive ${entry.archiveRef}]: ${entry.content}`;
-    case "in_place_pin":
-      return `[Pinned (${entry.pinKind}) ${entry.pinId}]: ${entry.content}`;
+    case "in_place_pin": {
+      const authorityTag =
+        entry.authority === "model_autonomous" ? ", MODEL" : "";
+      return `[Pinned (${entry.pinKind}${authorityTag}) ${entry.pinId}]: ${entry.content}`;
+    }
     case "provisional_proposal":
       return `${entry.marker} [${entry.proposalKind} ${entry.proposalId}]: ${entry.content}`;
     case "pending_input":
@@ -148,22 +154,35 @@ function formatProposalContent(payload: ProposalPayload): string {
 
 function applyMaskOverlayToTurnGroup(
   group: AtomicTurnGroup,
-  overlays: ReadonlyMap<ToolCallId, MaskedToolOverlay> | undefined,
+  toolOverlays: ReadonlyMap<ToolCallId, MaskedToolOverlay> | undefined,
+  userTurnOverlay: MaskedTurnOverlay | undefined,
 ): {
   readonly turnGroup: AtomicTurnGroup;
   readonly appliedOverlays: readonly MaskedToolOverlay[];
+  readonly appliedUserTurnOverlay?: MaskedTurnOverlay;
 } {
+  if (group.kind === "user_turn" && userTurnOverlay !== undefined) {
+    return {
+      turnGroup: {
+        ...group,
+        content: [{ kind: "text", text: userTurnOverlay.placeholder }],
+      },
+      appliedOverlays: [],
+      appliedUserTurnOverlay: userTurnOverlay,
+    };
+  }
+
   if (
     group.kind !== "tool_exchange" ||
-    overlays === undefined ||
-    overlays.size === 0
+    toolOverlays === undefined ||
+    toolOverlays.size === 0
   ) {
     return { turnGroup: group, appliedOverlays: [] };
   }
 
   const applied: MaskedToolOverlay[] = [];
   const nextResults = group.toolResults.map((result) => {
-    const overlay = overlays.get(result.toolCallId);
+    const overlay = toolOverlays.get(result.toolCallId);
     if (overlay === undefined) {
       return result;
     }
@@ -224,9 +243,18 @@ function buildZone4(
   if (activeTaskId !== null) {
     const activeTask = state.tasks.get(activeTaskId);
     const masksByTurn = new Map<TurnId, Map<ToolCallId, MaskedToolOverlay>>();
+    const userTurnMasks = new Map<TurnId, MaskedTurnOverlay>();
     for (const batch of state.maskBatches) {
       if (batch.taskId !== activeTaskId) continue;
       for (const target of batch.targets) {
+        if (target.targetKind === "user_turn") {
+          userTurnMasks.set(target.turnId, {
+            placeholder: target.placeholder,
+            archiveRef: target.archiveRef,
+          });
+          continue;
+        }
+        if (target.toolCallId === undefined) continue;
         let turnMasks = masksByTurn.get(target.turnId);
         if (turnMasks === undefined) {
           turnMasks = new Map();
@@ -272,10 +300,12 @@ function buildZone4(
         if (replacedTurnIds.has(turnId)) continue;
         const recorded = state.turns.get(turnId);
         if (recorded === undefined) continue;
-        const { turnGroup, appliedOverlays } = applyMaskOverlayToTurnGroup(
-          recorded.turnGroup,
-          masksByTurn.get(turnId),
-        );
+        const { turnGroup, appliedOverlays, appliedUserTurnOverlay } =
+          applyMaskOverlayToTurnGroup(
+            recorded.turnGroup,
+            masksByTurn.get(turnId),
+            userTurnMasks.get(turnId),
+          );
         validateAtomicTurnGroup(turnGroup);
         entries.push({
           sortSeq: recorded.seq,
@@ -285,6 +315,9 @@ function buildZone4(
             turnGroup,
             ...(appliedOverlays.length > 0
               ? { maskedToolOutputs: appliedOverlays }
+              : {}),
+            ...(appliedUserTurnOverlay !== undefined
+              ? { maskedUserTurn: appliedUserTurnOverlay }
               : {}),
           },
         });
@@ -304,6 +337,9 @@ function buildZone4(
             pinId: pin.pinId,
             pinKind: pin.kind,
             content: pin.content,
+            ...(pin.authority !== undefined
+              ? { authority: pin.authority }
+              : {}),
             ...(pin.provenance.sourceTurnId !== undefined
               ? { sourceTurnId: pin.provenance.sourceTurnId }
               : {}),

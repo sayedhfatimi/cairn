@@ -23,7 +23,11 @@ import {
   type TurnId,
 } from "../domain/ids.js";
 import type { CanonicalSessionState } from "../domain/state.js";
-import { type AtomicTurnGroup, CAIRN_SCHEMA_VERSION } from "../domain/types.js";
+import {
+  type AtomicTurnGroup,
+  CAIRN_SCHEMA_VERSION,
+  type EpistemicAuthority,
+} from "../domain/types.js";
 import type { ConsolidationDiff } from "../ports/governance.js";
 import type { IdGenerator } from "../ports/runtime.js";
 import type { ConsolidationDraft } from "../ports/summarization.js";
@@ -35,6 +39,7 @@ export interface PlanCloseTaskInput {
   readonly state: CanonicalSessionState;
   readonly outcome: "completed" | "abandoned";
   readonly stubLine?: string;
+  readonly actor?: EpistemicAuthority;
   readonly idGenerator: IdGenerator;
   readonly now: number;
 }
@@ -93,6 +98,7 @@ export function planCloseTask(input: PlanCloseTaskInput): PlanCloseTaskResult {
     stubId: asStubId(idGenerator.next("stub")),
     stubLine,
     archiveRef: makeArchiveRef(state.sessionId, activeTaskId),
+    ...(input.actor !== undefined ? { actor: input.actor } : {}),
   };
 
   return { event, promotedPinIds, pendingProposals };
