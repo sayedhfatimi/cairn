@@ -45,7 +45,7 @@ import { DeterministicSummarizer } from "@sayedhfatimi/cairn/adapters/memory";
 
 const store = new JsonlSessionStore({ directory: "./.cairn-sessions" });
 const provider = new AnthropicMessagesAdapter({
-  modelId: "claude-sonnet-4-6",
+  modelId: "claude-sonnet-5-5",
   maxTokens: 8_192,
 });
 // Replace with your real cheap/fast model summarizer for Stage-2 compaction & consolidation:
@@ -115,8 +115,8 @@ Against compaction-only, `cairn` uses **73.8% fewer cumulative input tokens** an
 
 ## Core Design Guarantees
 
-- **Two data planes:** Pruning never deletes canonical history; archived tasks, turns, and masked tool outputs stay restorable via `ArchiveRef` (`cairn://<session>/<task>[/<turn>[/<toolCall>]]`).
-- **Two kinds of forgetting:** Mid-task pressure relief runs deterministic Stage-1 batch observation masking (pin-safe, recency-aware, gated by `minReclaimTokens`) before Stage-2 pin/tool-safe LLM compaction; `closeTask` performs zero-summarization boundary pruning.
+- **Two data planes:** Pruning never deletes canonical history; archived tasks, turns, and masked tool outputs stay restorable via `ArchiveRef` (`cairn://<session>/<task>[/<turn>[/<toolCall>]]`), including pure read-only filtered lookups via `session.readArchive(ref, { query, contextLines, maxChars })`.
+- **Two kinds of forgetting:** Mid-task pressure relief runs deterministic, cache-economics-aware Stage-1 batch observation masking (pin-safe, recency-aware, gated by `minReclaimTokens` and provider `cacheWriteToReadRatio` amortization) before Stage-2 pin/tool-safe LLM compaction; `closeTask` performs zero-summarization boundary pruning.
 - **Epistemic authority:** Model proposals (`proposePin`, `proposeDistilledPin`, `proposeLesson`, `proposePlanUpdate`, `ingestHandoff`) stay `derived` and never silently promote in either `strict` or `provisional` (`[PROVISIONAL — UNAPPROVED]`) mode.
 - **Overflow & cold-cache safety:** Protected zones breaching `minWorkingHeadroom` always return `BudgetConflict` (never silently evicting Pins or Lessons); resuming after `idleTime > cacheTTL` emits a non-blocking `ColdCacheAdvisory` by default or blocks with `ColdCacheConfirmation` when `coldCacheMode: "confirm"` is enabled.
 - **Runtime controls, observability & fast resume:** Adjust `updateBudget(...)`, `setApprovalMode(...)`, `setColdCacheMode(...)`, or `switchProvider(...)` mid-session, inspect full state via `session.inspect()`, and enable optional `SessionStore` snapshot checkpoints (`snapshotIntervalEvents` / `session.saveSnapshot()`) for O(delta) `resume()` with automatic fallback to canonical event replay.
@@ -142,7 +142,7 @@ Against compaction-only, `cairn` uses **73.8% fewer cumulative input tokens** an
 
 Every wire adapter, inbound `parseResponse()` parser, and fetch-backed `SummarizationPort` summarizer has been verified live against real endpoints across a 6-turn coding loop (baseline cache seed → paired `tool_use`/`tool_result` + mid-task in-place Pin → Stage-1 batch masking + archive restore → **real LLM Stage-2 mid-task compaction** → `closeTask` pruning + Zone 3 pin survival → **real LLM `consolidatePins`** over Zone 3 pins and task stubs). See [docs/verified-live.md](docs/verified-live.md) for full per-turn tables, reproduction steps, and provider-specific cache/schema findings:
 
-- **Anthropic Messages (`claude-sonnet-4-6`):** 6/6 HTTP 200; **100% prefix cache hit (`5,070 / 5,070` cache-read tokens)** across tool exchange, mid-task pin, Stage-1 masking, archive restore, and real LLM Stage-2 compaction (`2` spans); Zones 1–2 remained 100% cache-warm (`4,046` cache-read) across both `closeTask` and real LLM `consolidatePins` (`pins 3→2, stubs 2→1`).
+- **Anthropic Messages (`claude-sonnet-5-5`):** 6/6 HTTP 200; **100% prefix cache hit (`8,291 / 8,291` cache-read tokens)** across tool exchange, mid-task pin, Stage-1 masking, archive restore, and real LLM Stage-2 compaction (`2` spans); Zones 1–2 remained 100% cache-warm (`6,522` cache-read) across both `closeTask` and real LLM `consolidatePins` (`pins 3→2, stubs 2→1`).
 - **OpenAI Responses (`gpt-4o-mini` + `promptCacheKey`):** 6/6 HTTP 200; **`3,968`–`4,096` cached tokens read** across Turns 1–5 (including real LLM Stage-2 compaction) and `2,816` cached tokens after real LLM `consolidatePins` reduced total prompt size (`4,210 → 3,828`).
 - **OpenAI Chat Completions (`gpt-4o-mini`):** 6/6 HTTP 200; **`3,968`–`4,096` cached tokens read** on all 6 turns including real LLM Stage-2 compaction and real LLM `consolidatePins`.
 - **Gemini GenerateContent (`gemini-3.5-flash-lite`):** 6/6 HTTP 200 (with Gemini 3.x `thoughtSignature` round-trip); **`2,158`–`2,375` cached tokens read** across Turns 1–3 & `2,280` on Turn 5, plus clean real LLM Stage-2 compaction and `consolidatePins` recall.
@@ -157,8 +157,8 @@ Embedding `cairn` directly into a custom agent loop? See [examples/sdk/README.md
 
 ## Harness Integrations
 
-- **[`@sayedhfatimi/pi-cairn`](https://github.com/sayedhfatimi/pi-cairn)** — Official [Pi](https://pi.dev) coding agent package (`pi install npm:@sayedhfatimi/pi-cairn`). Persists `cairn` state branch-natively on Pi's JSONL session tree (`/fork`, `/clone`, `/tree`, `/resume`) with universal Zone 1 cache immutability, `/cairn` tab autocomplete, footer HUD, 5 epistemic tools, and serialized RPC control. Live-benchmarked on `pi v1.10.0` across an 8-task real coding sprint (`read → edit → bun test`): Anthropic **`−76.7%` input / `−46.9%` cost**, OpenAI **`−69.1%` input / `−35.7%` cost**, and Gemini **`−64.4%` input / `−3.7%` cost** (`3/3` green `bun test` + `cairn_propose_pin`).
-- **[`@sayedhfatimi/opencode-cairn`](https://github.com/sayedhfatimi/opencode-cairn)** — Official OpenCode V2 plugin (`opencode plugin add @sayedhfatimi/opencode-cairn`; also works inside T3 Code via OpenCode). Live-benchmarked on `opencode v2.6.4` across an 8-task real coding sprint (`−62.5%` input / `−31.2%` cost on Anthropic, `−58.5%` / `−42.6%` on OpenAI, `−51.1%` input on Gemini) and 6-task multi-file sessions (`−69.8%` Anthropic, `−51.3%` OpenAI, `−72.2%` / `−18.4%` cost on Gemini) with `6/6` recall and lossless `cairn_restore` recovery.
+- **[`@sayedhfatimi/pi-cairn`](https://github.com/sayedhfatimi/pi-cairn)** — Official [Pi](https://pi.dev) coding agent package (`pi install npm:@sayedhfatimi/pi-cairn`). Persists `cairn` state branch-natively on Pi's JSONL session tree (`/fork`, `/clone`, `/tree`, `/resume`) with universal Zone 1 cache immutability, `/cairn` tab autocomplete, footer HUD, 5 epistemic tools, and serialized RPC control. Live-benchmarked on `pi v1.10.0` across Anthropic (`claude-sonnet-5-5`: **`−71.1%` input / `−16.5%` USD cost** at **100/100** deterministic output quality on the 10-task adversarial Policy Engine suite; **`−66.9%` input / `−4.1%` cost** on Bench A), OpenAI (`gpt-5.4-mini`: **`−69.1%` input / `−35.7%` cost** on Bench B), and Gemini (`gemini-3.5-flash-lite`: **`−64.4%` input / `−3.7%` cost** on Bench B).
+- **[`@sayedhfatimi/opencode-cairn`](https://github.com/sayedhfatimi/opencode-cairn)** — Official OpenCode V2 plugin (`opencode plugin add @sayedhfatimi/opencode-cairn`; also works inside T3 Code via OpenCode). Live-benchmarked on `opencode v2.6.4` across Anthropic (`claude-sonnet-5-5`: **`−69.5%` input / `−12.6%` USD cost / `−4.4%` latency** at **100/100** deterministic output quality on the 10-task adversarial Policy Engine suite; **`−69.8%` input / `−15.5%` cost** on Bench A; **`−46.1%` input / `−7.7%` cost** on Bench B), OpenAI (`−58.5%` / `−42.6%` on Bench B), and Gemini (`−72.2%` / `−18.4%` on Bench A) with `6/6` recall and lossless `cairn_restore` recovery.
 
 ## Development & Reference CLI
 
@@ -173,7 +173,7 @@ bun run cli:demo   # Interactive terminal demo in mock mode (/plan, /pin, /sleep
 The reference CLI (`examples/cli.ts`) also supports all four live providers plus local OpenAI-compatible servers (Ollama, vLLM, LM Studio, OpenRouter, LiteLLM) using `parseResponse()` and the real fetch-backed summarizers:
 
 ```bash
-bun run examples/cli.ts --provider=anthropic --model=claude-sonnet-4-6
+bun run examples/cli.ts --provider=anthropic --model=claude-sonnet-5-5
 bun run examples/cli.ts --provider=openai --model=gpt-4o-mini
 bun run examples/cli.ts --provider=gemini --model=gemini-3.5-flash-lite
 bun run examples/cli.ts --provider=openai-chat --base-url=http://localhost:11434/v1 --model=qwen2.5-coder:7b

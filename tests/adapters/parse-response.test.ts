@@ -31,12 +31,12 @@ import {
 describe("wire adapter pure parseResponse helpers", () => {
   test("Anthropic: parses text replies, tool_use + toToolExchange, and cache usage telemetry", () => {
     const adapter = new AnthropicMessagesAdapter({
-      modelId: "claude-sonnet-4-6",
+      modelId: "claude-sonnet-5-5",
     });
 
     const textReply = adapter.parseResponse(
       {
-        model: "claude-sonnet-4-6",
+        model: "claude-sonnet-5-5",
         stop_reason: "end_turn",
         content: [{ type: "text", text: "All tests pass." }],
         usage: {
@@ -62,7 +62,7 @@ describe("wire adapter pure parseResponse helpers", () => {
       outputTokens: 28,
       cacheReadTokens: 5_055,
       cacheWriteTokens: 0,
-      modelId: "claude-sonnet-4-6",
+      modelId: "claude-sonnet-5-5",
     });
 
     const toolReply = parseAnthropicResponse(

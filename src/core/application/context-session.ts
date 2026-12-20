@@ -24,8 +24,17 @@ import {
   planCloseTask,
   planConsolidationCommit,
   planRestore,
+  type ResolvedArchiveContent,
+  type RestoreOptions,
+  resolveArchiveContent,
 } from "../compiler/lifecycle.js";
-import { planStage1MaskBatch } from "../compiler/masking.js";
+import {
+  formatEffectiveTurnForCounting,
+  formatMaskPlaceholder,
+  planStage1MaskBatch,
+  type Stage1CacheEconomics,
+  type Stage1MaskSkipReason,
+} from "../compiler/masking.js";
 import type { RequestProjection } from "../compiler/projection.js";
 import {
   type BudgetConfig,
@@ -62,6 +71,7 @@ import {
   type SessionId,
   type StubId,
   type TaskId,
+  type ToolCallId,
   type TurnId,
 } from "../domain/ids.js";
 import {
@@ -170,6 +180,7 @@ export interface CloseTaskResult {
 export interface CompactWorkingMaterialResult {
   readonly stage1MaskedCount: number;
   readonly stage1ReclaimedTokens: number;
+  readonly stage1SkipReason?: Stage1MaskSkipReason;
   readonly stage2SpansCompacted: number;
 }
 
@@ -712,20 +723,58 @@ export class ContextSession<TWireRequest = unknown> {
   private async primeForStage1Masking(): Promise<void> {
     const state = this.currentState;
     if (state.activeTaskId === null || state.sessionId === null) return;
-    const activeTask = state.tasks.get(state.activeTaskId);
+    const activeTaskId = state.activeTaskId;
+    const activeTask = state.tasks.get(activeTaskId);
     if (activeTask === undefined) return;
+
+    const compactedTurnIds = new Set<TurnId>();
+    for (const comp of state.compactions) {
+      if (comp.taskId !== activeTaskId) continue;
+      for (const tid of comp.replacedTurnIds) {
+        compactedTurnIds.add(tid);
+      }
+    }
+
+    const visibleTurnIds = activeTask.turnIds.filter(
+      (tid) => !compactedTurnIds.has(tid),
+    );
+    const staleCount = Math.max(
+      0,
+      visibleTurnIds.length - state.budget.maskRecencyTurns,
+    );
+    const staleTurnSet = new Set<TurnId>(visibleTurnIds.slice(0, staleCount));
+
+    const existingMasksByTurn = new Map<TurnId, Map<ToolCallId, string>>();
+    for (const batch of state.maskBatches) {
+      if (batch.taskId !== activeTaskId) continue;
+      for (const target of batch.targets) {
+        let map = existingMasksByTurn.get(target.turnId);
+        if (map === undefined) {
+          map = new Map();
+          existingMasksByTurn.set(target.turnId, map);
+        }
+        map.set(target.toolCallId, target.placeholder);
+      }
+    }
 
     const rawContents: string[] = [];
     const placeholderPairs: {
       readonly turnId: TurnId;
-      readonly toolCallId: string;
+      readonly toolCallId: ToolCallId;
       readonly content: string;
     }[] = [];
 
-    for (const turnId of activeTask.turnIds) {
+    for (const turnId of visibleTurnIds) {
       const rec = state.turns.get(turnId);
-      if (rec === undefined || rec.turnGroup.kind !== "tool_exchange") continue;
+      if (rec === undefined) continue;
+      const overlays = existingMasksByTurn.get(turnId);
+      rawContents.push(formatEffectiveTurnForCounting(rec.turnGroup, overlays));
+
+      if (!staleTurnSet.has(turnId) || rec.turnGroup.kind !== "tool_exchange") {
+        continue;
+      }
       for (const result of rec.turnGroup.toolResults) {
+        if (overlays?.has(result.toolCallId)) continue;
         rawContents.push(result.content);
         placeholderPairs.push({
           turnId,
@@ -739,19 +788,19 @@ export class ContextSession<TWireRequest = unknown> {
       this.provider.countTokens(t),
     );
 
+    if (placeholderPairs.length === 0) return;
+
     const lookup = this.tokenCache.createSyncLookup(this.tokenCacheKey);
     const placeholders: string[] = [];
     for (const item of placeholderPairs) {
       const originalTokens = lookup(item.content);
       const ref = makeArchiveRef(
         state.sessionId,
-        state.activeTaskId,
+        activeTaskId,
         item.turnId,
-        item.toolCallId as never,
+        item.toolCallId,
       );
-      placeholders.push(
-        `[Masked tool output (${originalTokens} tok) — restore via ${ref}]`,
-      );
+      placeholders.push(formatMaskPlaceholder(originalTokens, ref));
     }
 
     await this.tokenCache.prime(this.tokenCacheKey, placeholders, (t) =>
@@ -803,9 +852,22 @@ export class ContextSession<TWireRequest = unknown> {
             compiled.reason.cause === "working_material_overflow"));
 
       if (shouldAutoRelieve) {
+        const isHardOverflow =
+          compiled.status === "blocked" &&
+          compiled.reason.kind === "BudgetConflict" &&
+          compiled.reason.cause === "working_material_overflow";
+        const ratio = this.provider.capabilities.cacheWriteToReadRatio;
         // Stage 1 first (deterministic, zero LLM tokens)
         const stage1 = await this.compactWorkingMaterialUnlocked({
           runStage2: false,
+          ...(ratio !== undefined
+            ? {
+                cacheEconomics: {
+                  cacheWriteToReadRatio: ratio,
+                  forceForOverflow: isHardOverflow,
+                },
+              }
+            : {}),
         });
         if (stage1.stage1MaskedCount > 0) {
           now = this.clock.now();
@@ -819,7 +881,9 @@ export class ContextSession<TWireRequest = unknown> {
         }
 
         const stillNeedsStage2 =
-          (compiled.status === "ready" && compiled.needsCompaction) ||
+          (compiled.status === "ready" &&
+            compiled.needsCompaction &&
+            stage1.stage1SkipReason !== "cache_write_unamortized") ||
           (compiled.status === "blocked" &&
             compiled.reason.kind === "BudgetConflict" &&
             compiled.reason.cause === "working_material_overflow");
@@ -1355,6 +1419,9 @@ export class ContextSession<TWireRequest = unknown> {
   async compactWorkingMaterial(options?: {
     readonly runStage1?: boolean;
     readonly runStage2?: boolean;
+    readonly exemptToolNames?: readonly string[];
+    readonly allowMaskingRestoreOutputs?: boolean;
+    readonly cacheEconomics?: Stage1CacheEconomics;
   }): Promise<CompactWorkingMaterialResult> {
     return this.enqueue(() => this.compactWorkingMaterialUnlocked(options));
   }
@@ -1362,12 +1429,16 @@ export class ContextSession<TWireRequest = unknown> {
   private async compactWorkingMaterialUnlocked(options?: {
     readonly runStage1?: boolean;
     readonly runStage2?: boolean;
+    readonly exemptToolNames?: readonly string[];
+    readonly allowMaskingRestoreOutputs?: boolean;
+    readonly cacheEconomics?: Stage1CacheEconomics;
   }): Promise<CompactWorkingMaterialResult> {
     const runStage1 = options?.runStage1 ?? true;
     const runStage2 = options?.runStage2 ?? true;
 
     let stage1MaskedCount = 0;
     let stage1ReclaimedTokens = 0;
+    let stage1SkipReason: Stage1MaskSkipReason | undefined;
     let stage2SpansCompacted = 0;
 
     if (runStage1) {
@@ -1377,11 +1448,22 @@ export class ContextSession<TWireRequest = unknown> {
         countTokens: this.tokenCache.createSyncLookup(this.tokenCacheKey),
         idGenerator: this.idGenerator,
         now: this.clock.now(),
+        ...(options?.exemptToolNames !== undefined
+          ? { exemptToolNames: options.exemptToolNames }
+          : {}),
+        ...(options?.allowMaskingRestoreOutputs !== undefined
+          ? { allowMaskingRestoreOutputs: options.allowMaskingRestoreOutputs }
+          : {}),
+        ...(options?.cacheEconomics !== undefined
+          ? { cacheEconomics: options.cacheEconomics }
+          : {}),
       });
       if (maskPlan.shouldMask) {
         await this.commitEventsUnlocked([maskPlan.event]);
         stage1MaskedCount = maskPlan.event.targets.length;
         stage1ReclaimedTokens = maskPlan.totalReclaimableTokens;
+      } else {
+        stage1SkipReason = maskPlan.reason;
       }
     }
 
@@ -1413,6 +1495,7 @@ export class ContextSession<TWireRequest = unknown> {
     return {
       stage1MaskedCount,
       stage1ReclaimedTokens,
+      ...(stage1SkipReason !== undefined ? { stage1SkipReason } : {}),
       stage2SpansCompacted,
     };
   }
@@ -1440,13 +1523,29 @@ export class ContextSession<TWireRequest = unknown> {
     });
   }
 
-  async restore(archiveRef: ArchiveRef): Promise<RestoreId> {
+  /**
+   * Pure read-only archive lookup against canonical session state (no event appended,
+   * no moving Zone 4 restored span injected). Ideal for model-callable restore tools
+   * whose tool-result already delivers the restored text at the immutable turn position.
+   */
+  readArchive(
+    archiveRef: ArchiveRef,
+    options?: RestoreOptions,
+  ): ResolvedArchiveContent {
+    return resolveArchiveContent(this.currentState, archiveRef, options);
+  }
+
+  async restore(
+    archiveRef: ArchiveRef,
+    options?: RestoreOptions,
+  ): Promise<RestoreId> {
     return this.enqueue(async () => {
       const event = planRestore({
         state: this.currentState,
         archiveRef,
         idGenerator: this.idGenerator,
         now: this.clock.now(),
+        ...(options !== undefined ? { options } : {}),
       });
       await this.commitEventsUnlocked([event]);
       return event.restoreId;

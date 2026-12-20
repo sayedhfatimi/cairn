@@ -7,9 +7,10 @@ import type {
   Task,
   TaskStub,
 } from "../domain/entities.js";
-import type { SessionId } from "../domain/ids.js";
+import type { SessionId, ToolCallId, TurnId } from "../domain/ids.js";
 import type { CanonicalSessionState } from "../domain/state.js";
 import type { ApprovalMode, ColdCacheMode } from "../domain/types.js";
+import { formatEffectiveTurnForCounting } from "./masking.js";
 
 export interface CumulativeUsageSummary {
   readonly inputTokens: number;
@@ -27,6 +28,8 @@ export interface SessionSnapshot {
   readonly budget: BudgetConfig;
   readonly eventCount: number;
   readonly activeTask: Task | null;
+  /** Approximate active-task working tokens (visible uncompacted turns after Stage-1 masks, chars/4 estimate). */
+  readonly activeTaskEstimatedTokens: number;
   readonly taskCount: number;
   readonly livingPlan: LivingPlan | null;
   readonly consolidatedPins: readonly Pin[];
@@ -93,6 +96,43 @@ export function inspectSession(state: CanonicalSessionState): SessionSnapshot {
     }
   }
 
+  let activeTaskEstimatedTokens = 0;
+  if (activeTask !== null) {
+    const compactedTurnIds = new Set<TurnId>();
+    for (const comp of state.compactions) {
+      if (comp.taskId !== activeTask.taskId) continue;
+      for (const tid of comp.replacedTurnIds) compactedTurnIds.add(tid);
+      activeTaskEstimatedTokens += Math.ceil(comp.summaryText.length / 4);
+    }
+    const masksByTurn = new Map<TurnId, Map<ToolCallId, string>>();
+    for (const batch of state.maskBatches) {
+      if (batch.taskId !== activeTask.taskId) continue;
+      for (const target of batch.targets) {
+        let map = masksByTurn.get(target.turnId);
+        if (map === undefined) {
+          map = new Map();
+          masksByTurn.set(target.turnId, map);
+        }
+        map.set(target.toolCallId, target.placeholder);
+      }
+    }
+    for (const tid of activeTask.turnIds) {
+      if (compactedTurnIds.has(tid)) continue;
+      const rec = state.turns.get(tid);
+      if (rec === undefined) continue;
+      const text = formatEffectiveTurnForCounting(
+        rec.turnGroup,
+        masksByTurn.get(tid),
+      );
+      activeTaskEstimatedTokens += Math.ceil(text.length / 4);
+    }
+    for (const span of state.restoredSpans) {
+      if (span.taskId === activeTask.taskId) {
+        activeTaskEstimatedTokens += Math.ceil(span.content.length / 4);
+      }
+    }
+  }
+
   return {
     opened: state.opened,
     sessionId: state.sessionId,
@@ -101,6 +141,7 @@ export function inspectSession(state: CanonicalSessionState): SessionSnapshot {
     budget: state.budget,
     eventCount: state.lastSeq,
     activeTask,
+    activeTaskEstimatedTokens,
     taskCount: state.tasks.size,
     livingPlan: state.livingPlan,
     consolidatedPins,

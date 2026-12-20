@@ -653,11 +653,11 @@ const reports: AdapterLiveReport[] = [];
 
 const anthropicKey = process.env.ANTHROPIC_API_KEY;
 if (anthropicKey) {
-  const model = process.env.CAIRN_ANTHROPIC_MODEL ?? "claude-sonnet-4-6";
+  const model = process.env.CAIRN_ANTHROPIC_MODEL ?? "claude-sonnet-5-5";
   reports.push(
     await runLiveScenario({
       label: "Anthropic Messages",
-      adapter: new AnthropicMessagesAdapter({ modelId: model, maxTokens: 96 }),
+      adapter: new AnthropicMessagesAdapter({ modelId: model, maxTokens: 256 }),
       summarizer: createAnthropicSummarizer({
         apiKey: anthropicKey,
         modelId: model,

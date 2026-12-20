@@ -14,6 +14,12 @@ export interface ProviderCapabilities {
   readonly maxContextWindow: number;
   readonly cacheTTLMs: number;
   readonly supportsExplicitCacheBreakpoints: boolean;
+  /**
+   * Optional ratio of cache-write token cost to cache-read token cost
+   * (e.g. 25 for Anthropic Claude 5.x, 12.5 for Anthropic Claude 4.x, 1 when cache writes are free).
+   * Used by Stage-1 masking to avoid mid-task prefix cache busts that cannot amortize.
+   */
+  readonly cacheWriteToReadRatio?: number;
 }
 
 export interface ParseResponseOptions {

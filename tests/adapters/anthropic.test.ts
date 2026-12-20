@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { AnthropicMessagesAdapter } from "../../src/adapters/anthropic/index.js";
+import {
+  AnthropicMessagesAdapter,
+  inferAnthropicCacheWriteToReadRatio,
+} from "../../src/adapters/anthropic/index.js";
 import {
   DeterministicSummarizer,
   InMemorySessionStore,
@@ -173,5 +176,45 @@ describe("AnthropicMessagesAdapter (cairn/adapters/anthropic)", () => {
       ],
     });
     expect(errors.length).toBeGreaterThanOrEqual(3);
+  });
+
+  test("inferAnthropicCacheWriteToReadRatio detects Claude 5.x (including haiku, Vertex, Bedrock, reversed) and validates overrides", () => {
+    expect(inferAnthropicCacheWriteToReadRatio("claude-sonnet-5-5")).toBe(25);
+    expect(inferAnthropicCacheWriteToReadRatio("claude-opus-5")).toBe(25);
+    expect(inferAnthropicCacheWriteToReadRatio("claude-haiku-5-20260514")).toBe(
+      25,
+    );
+    expect(
+      inferAnthropicCacheWriteToReadRatio(
+        "publishers/anthropic/models/claude-sonnet-5@20260514",
+      ),
+    ).toBe(25);
+    expect(
+      inferAnthropicCacheWriteToReadRatio("anthropic.claude-opus-5:0"),
+    ).toBe(25);
+    expect(inferAnthropicCacheWriteToReadRatio("claude-5-sonnet")).toBe(25);
+    expect(inferAnthropicCacheWriteToReadRatio("claude-sonnet-4-6")).toBe(12.5);
+    expect(inferAnthropicCacheWriteToReadRatio("claude-3-7-sonnet")).toBe(12.5);
+
+    const custom = new AnthropicMessagesAdapter({
+      modelId: "claude-sonnet-5-5",
+      cacheWriteToReadRatio: 0,
+    });
+    expect(custom.capabilities.cacheWriteToReadRatio).toBe(0);
+
+    expect(
+      () =>
+        new AnthropicMessagesAdapter({
+          modelId: "claude-sonnet-5-5",
+          cacheWriteToReadRatio: -1,
+        }),
+    ).toThrow();
+    expect(
+      () =>
+        new AnthropicMessagesAdapter({
+          modelId: "claude-sonnet-5-5",
+          cacheWriteToReadRatio: Number.NaN,
+        }),
+    ).toThrow();
   });
 });

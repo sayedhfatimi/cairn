@@ -73,7 +73,7 @@ const VALID_PROVIDERS: readonly CliProviderName[] = [
 
 const DEFAULT_MODELS: Record<CliProviderName, string> = {
   mock: "mock-demo-v1",
-  anthropic: "claude-sonnet-4-6",
+  anthropic: "claude-sonnet-5-5",
   openai: "gpt-4o-mini",
   "openai-chat": "gpt-4o-mini",
   gemini: "gemini-3.5-flash-lite",

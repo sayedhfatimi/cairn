@@ -33,26 +33,26 @@ Optional model overrides: `CAIRN_ANTHROPIC_MODEL`, `CAIRN_OPENAI_MODEL`, `CAIRN_
 
 | Adapter                 | Model                   | HTTP 200 | Turns 2–4 Prefix Cache Read (incl. Stage-2) | Real LLM Stage-2 | Real LLM `consolidatePins` | Post-Consolidation Recall (`3` & `250ms`) |
 | ----------------------- | ----------------------- | -------: | ------------------------------------------: | ---------------: | -------------------------: | ----------------------------------------: |
-| Anthropic Messages      | `claude-sonnet-4-6`     |      6/6 |                    **5,070 / 5,070 (100%)** |        `2` spans |      `pins 3→2, stubs 2→1` |                                       yes |
+| Anthropic Messages      | `claude-sonnet-5-5`     |      6/6 |                    **8,291 / 8,291 (100%)** |        `2` spans |      `pins 3→2, stubs 2→1` |                                       yes |
 | OpenAI Responses        | `gpt-4o-mini`           |      6/6 |                           **3,968 / 3,968** |        `2` spans |      `pins 3→2, stubs 2→1` |                                       yes |
 | OpenAI Chat Completions | `gpt-4o-mini`           |      6/6 |                     **3,968–4,096 / 4,096** |        `2` spans |      `pins 3→2, stubs 2→1` |                                       yes |
 | Gemini GenerateContent  | `gemini-3.5-flash-lite` |      6/6 |                     **2,158–2,375** (T1–T3) |        `2` spans |      `pins 3→2, stubs 2→1` |                                       yes |
 
 ## Per-Adapter Measurements
 
-### Anthropic Messages (`claude-sonnet-4-6`) — PASS (6/6 HTTP 200)
+### Anthropic Messages (`claude-sonnet-5-5`) — PASS (6/6 HTTP 200)
 
 | Turn                                                    | HTTP | Prefix FP      |  Same Prefix? | Input Tok | Cache Read | Cache Write | Output Tok |
 | ------------------------------------------------------- | ---: | -------------- | ------------: | --------: | ---------: | ----------: | ---------: |
-| 1. Baseline (cold seed run)                             |  200 | `039be6d2367f` |           yes |       341 |          0 |       5,070 |         23 |
-| 2. Tool exchange + mid-task Pin                         |  200 | `039be6d2367f` |           yes |     1,252 |  **5,070** |           0 |         13 |
-| 3. Stage-1 mask + archive restore                       |  200 | `039be6d2367f` |           yes |       598 |  **5,070** |           0 |         15 |
-| 4. Real LLM Stage-2 compact (`2` spans)                 |  200 | `039be6d2367f` |           yes |       533 |  **5,070** |           0 |         22 |
-| 5. Post-`closeTask` (cold Zone 3 rebuild)               |  200 | `37f2d12c3811` | no (expected) |       349 |  **4,046** |       1,151 |         22 |
-| 6. Real LLM `consolidatePins` (`3→2` pins, `2→1` stubs) |  200 | `fbb5d95753d8` | no (expected) |       351 |  **4,046** |       1,120 |         18 |
+| 1. Baseline (cold seed run)                             |  200 | `039be6d2367f` |           yes |       103 |          0 |       8,291 |         28 |
+| 2. Tool exchange + mid-task Pin                         |  200 | `039be6d2367f` |           yes |     1,352 |  **8,291** |           0 |         88 |
+| 3. Stage-1 mask + archive restore                       |  200 | `039be6d2367f` |           yes |       421 |  **8,291** |           0 |         96 |
+| 4. Real LLM Stage-2 compact (`2` spans)                 |  200 | `039be6d2367f` |           yes |       840 |  **8,291** |           0 |         68 |
+| 5. Post-`closeTask` (cold Zone 3 rebuild)               |  200 | `37f2d12c3811` | no (expected) |       114 |  **6,522** |       1,952 |         15 |
+| 6. Real LLM `consolidatePins` (`3→2` pins, `2→1` stubs) |  200 | `6e385cdf4c1b` | no (expected) |       115 |  **6,522** |       1,993 |         39 |
 
-- **100% prefix cache hit (`5,070 / 5,070`, `0` cache write)** across Turn 2 (tool exchange + mid-task pin), Turn 3 (Stage-1 masking + archive restore), **and Turn 4 (real LLM Stage-2 mid-task compaction)**, while active Zone 4 input dropped from `598` to `533` tokens.
-- On both Turn 5 (`closeTask`) and Turn 6 (real LLM `consolidatePins`), Zones 1–2 remained **100% cache-warm (`4,046` cache read)** while only the compacted Zone 3 block rewrote (`1,151 → 1,120` cache write).
+- **100% prefix cache hit (`8,291 / 8,291`, `0` cache write)** across Turn 2 (tool exchange + mid-task pin), Turn 3 (Stage-1 masking + archive restore), **and Turn 4 (real LLM Stage-2 mid-task compaction)**.
+- On both Turn 5 (`closeTask`) and Turn 6 (real LLM `consolidatePins`), Zones 1–2 remained **100% cache-warm (`6,522` cache read)** while only the compacted Zone 3 block rewrote (`1,952` / `1,993` cache write). _(Re-verified on 2026-12-20 on `claude-sonnet-5-5` after `claude-sonnet-4-6` was deprecated; `claude-sonnet-4-6` previously passed 6/6 with `5,070 / 5,070` cache-read tokens and `4,046` Zones 1–2 cache-read.)_
 
 ### OpenAI Responses (`gpt-4o-mini` with `promptCacheKey`) — PASS (6/6 HTTP 200)
 
@@ -89,10 +89,10 @@ Optional model overrides: `CAIRN_ANTHROPIC_MODEL`, `CAIRN_OPENAI_MODEL`, `CAIRN_
 
 ## Live Engineering Findings
 
-1. **Anthropic dual-breakpoint isolation works across both `closeTask` and `consolidatePins`:** Placing `cache_control: { type: "ephemeral" }` breakpoints at Zone 2 and Zone 3 allowed both Turn 5 (`closeTask`) and Turn 6 (`consolidatePins`) to rewrite Zone 3 (`1,151` / `1,120` tokens) without invalidating Zones 1–2 (`4,046` tokens read directly from cache), while mid-task Stage-2 compaction stayed **100% cache-hit (`5,070 / 5,070`)**.
+1. **Anthropic dual-breakpoint isolation works across both `closeTask` and `consolidatePins`:** Placing `cache_control: { type: "ephemeral" }` breakpoints at Zone 2 and Zone 3 allowed both Turn 5 (`closeTask`) and Turn 6 (`consolidatePins`) to rewrite Zone 3 (`1,952` / `1,993` tokens on `claude-sonnet-5-5`) without invalidating Zones 1–2 (`6,522` tokens read directly from cache), while mid-task Stage-2 compaction stayed **100% cache-hit (`8,291 / 8,291`)**.
 2. **OpenAI Responses benefits materially from `prompt_cache_key`:** Without `prompt_cache_key`, Turn 2 and Turn 3 on `gpt-4o-mini` routed to cold shards (`0` cached tokens read) despite byte-identical prefixes. Passing `promptCacheKey` on `OpenAIResponsesAdapter` produced sticky `3,968`–`4,096` cache hits across Turns 1–5 and preserved `2,816` cached prefix tokens after Zone 3 consolidation reduced total prompt size (`4,210 → 3,828`).
 3. **Gemini 3.x requires `thoughtSignature` on `functionCall` parts:** Live execution against `gemini-3.5-flash-lite` rejected replayed `functionCall` parts that lacked `thoughtSignature` (HTTP 400). `ToolUseBlock` supports vendor-agnostic `providerMetadata?: Readonly<Record<string, unknown>>`, `parseGeminiResponse` captures inbound `thoughtSignature` automatically, and `GeminiGenerateContentAdapter` round-trips it with Google's documented `"skip_thought_signature_validator"` fallback (configurable via `defaultThoughtSignature`).
-4. **Zero-dependency `LlmSummarizer` JSON sanitization is rock-solid across all 4 providers:** Every tested model (`claude-sonnet-4-6`, `gpt-4o-mini`, `gemini-3.5-flash-lite`) produced valid consolidation drafts merging the two overlapping retry-policy pins (`pins 3→2`) and rolling up the two completed task stubs (`stubs 2→1`) without losing either numeric constraint (`3` retries, `250ms` initial backoff).
+4. **Zero-dependency `LlmSummarizer` JSON sanitization is rock-solid across all 4 providers:** Every tested model (`claude-sonnet-5-5`, `gpt-4o-mini`, `gemini-3.5-flash-lite`) produced valid consolidation drafts merging the two overlapping retry-policy pins (`pins 3→2`) and rolling up the two completed task stubs (`stubs 2→1`) without losing either numeric constraint (`3` retries, `250ms` initial backoff).
 
 ## Scope & What Was Not Tested Live
 

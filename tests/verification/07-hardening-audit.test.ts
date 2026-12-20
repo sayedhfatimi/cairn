@@ -778,7 +778,7 @@ describe("Audit hardening regressions (core, persistence, wire, summarizers, CLI
     // 5. Fetch summarizer handles non-JSON 502 HTML error cleanly without SyntaxError
     const badGatewaySumm = createAnthropicSummarizer({
       apiKey: "k",
-      modelId: "claude-sonnet-4-6",
+      modelId: "claude-sonnet-5-5",
       fetch: async () => ({
         ok: false,
         status: 502,

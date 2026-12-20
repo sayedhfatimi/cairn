@@ -124,7 +124,7 @@ describe("Host SDK integration examples (examples/sdk/*)", () => {
       sessionId: asSessionId("sdk-ant"),
       store: new InMemorySessionStore(),
       provider: new AnthropicMessagesAdapter({
-        modelId: "claude-sonnet-4-6",
+        modelId: "claude-sonnet-5-5",
         maxTokens: 256,
       }),
       summarizer: new DeterministicSummarizer(),
@@ -291,7 +291,7 @@ describe("Host SDK integration examples (examples/sdk/*)", () => {
     const session = await ContextSession.open({
       sessionId: asSessionId("sdk-vercel"),
       store: new InMemorySessionStore(),
-      provider: new VercelAiProjectionAdapter({ modelId: "claude-sonnet-4-6" }),
+      provider: new VercelAiProjectionAdapter({ modelId: "claude-sonnet-5-5" }),
       summarizer: new DeterministicSummarizer(),
     });
     await session.updatePlan("Build SDK examples", "Initial plan");
@@ -375,7 +375,7 @@ describe("Host SDK integration examples (examples/sdk/*)", () => {
       sessionId: asSessionId("sdk-max-ant"),
       store: new InMemorySessionStore(),
       provider: new AnthropicMessagesAdapter({
-        modelId: "claude-sonnet-4-6",
+        modelId: "claude-sonnet-5-5",
         maxTokens: 128,
       }),
       summarizer: new DeterministicSummarizer(),
@@ -536,7 +536,7 @@ describe("Host SDK integration examples (examples/sdk/*)", () => {
     const v5Session = await ContextSession.open({
       sessionId: asSessionId("sdk-vercel-v5"),
       store: new InMemorySessionStore(),
-      provider: new VercelAiProjectionAdapter({ modelId: "claude-sonnet-4-6" }),
+      provider: new VercelAiProjectionAdapter({ modelId: "claude-sonnet-5-5" }),
       summarizer: new DeterministicSummarizer(),
     });
     const v5Out = await runVercelAiSdkTurn({

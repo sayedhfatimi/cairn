@@ -325,4 +325,200 @@ describe("ContextSession driving interface", () => {
       ).rejects.toThrow();
     }
   });
+
+  test("readArchive performs pure read-only lookup (zero events appended, works without active task)", async () => {
+    const store = new InMemorySessionStore();
+    const provider = new MockProviderAdapter();
+    const summarizer = new DeterministicSummarizer();
+    const clock = new ManualClock(1_000);
+    const sessionId = asSessionId("sess-readonly");
+
+    const session = await ContextSession.open({
+      sessionId,
+      store,
+      provider,
+      summarizer,
+      clock,
+      idGenerator: createSequentialIdGenerator(),
+    });
+    const taskId = session.state.activeTaskId;
+    if (taskId === null) throw new Error("expected active task");
+
+    await session.recordResponse({
+      kind: "assistant_turn",
+      turnId: asTurnId("t1"),
+      content: [{ kind: "text", text: "ALPHA_KEY=42\nBETA_KEY=99" }],
+      timestamp: clock.advance(100),
+    });
+    await session.closeTask({
+      outcome: "completed",
+      stubLine: "Finished alpha/beta",
+    });
+
+    // No active task right now, and eventCount must not change on readArchive
+    expect(session.state.activeTaskId).toBeNull();
+    const seqBefore = session.state.lastSeq;
+    const resolved = session.readArchive(makeArchiveRef(sessionId, taskId), {
+      query: "BETA_KEY",
+    });
+    expect(resolved.content).toContain("BETA_KEY=99");
+    expect(session.state.lastSeq).toBe(seqBefore);
+    expect(session.inspect().restoredSpanCount).toBe(0);
+  });
+
+  test("prepareRequest does not escalate to Stage-2 LLM compaction when Stage-1 skips solely for cache_write_unamortized (with async countTokens)", async () => {
+    const store = new InMemorySessionStore();
+    const summarizer = new DeterministicSummarizer();
+    const baseProvider = new MockProviderAdapter({
+      maxContextWindow: 40_000,
+    });
+    const async25xProvider: typeof baseProvider = Object.assign(
+      Object.create(Object.getPrototypeOf(baseProvider)),
+      baseProvider,
+      {
+        capabilities: {
+          ...baseProvider.capabilities,
+          cacheWriteToReadRatio: 25,
+        },
+        async countTokens(text: string): Promise<number> {
+          await Promise.resolve();
+          return Math.ceil(text.length / 4);
+        },
+      },
+    );
+    const clock = new ManualClock(1_000);
+    const session = await ContextSession.open({
+      sessionId: asSessionId("sess-no-stage2-escalation"),
+      store,
+      provider: async25xProvider,
+      summarizer,
+      clock,
+      idGenerator: createSequentialIdGenerator(),
+      budget: {
+        ...DEFAULT_BUDGET_CONFIG,
+        compactionThreshold: 6_000,
+        maskRecencyTurns: 1,
+        minMaskTargetTokens: 200,
+        minReclaimTokens: 500,
+        compactionKeepRecentTurns: 1,
+      },
+    });
+
+    // Turn 1 (stale): 4,000 tok reclaimable
+    await session.recordResponse({
+      kind: "tool_exchange",
+      turnId: asTurnId("t1"),
+      toolUses: [
+        {
+          kind: "tool_use",
+          toolCallId: asToolCallId("c1"),
+          name: "read_file",
+          input: { path: "a.ts" },
+        },
+      ],
+      toolResults: [
+        {
+          kind: "tool_result",
+          toolCallId: asToolCallId("c1"),
+          content: "A".repeat(16_000),
+        },
+      ],
+      timestamp: clock.advance(100),
+    });
+    // Turn 2 (recency suffix): 3,000 tok -> 3,000 * 24 = 72,000 > 4,000 * 4 = 16,000 -> Stage-1 unamortized!
+    // Total working = ~7,000 tok > 0.3 * 20,000 (6,000) triggers voluntary compaction (NOT hard overflow)
+    await session.recordResponse({
+      kind: "tool_exchange",
+      turnId: asTurnId("t2"),
+      toolUses: [
+        {
+          kind: "tool_use",
+          toolCallId: asToolCallId("c2"),
+          name: "read_file",
+          input: { path: "b.ts" },
+        },
+      ],
+      toolResults: [
+        {
+          kind: "tool_result",
+          toolCallId: asToolCallId("c2"),
+          content: "B".repeat(12_000),
+        },
+      ],
+      timestamp: clock.advance(100),
+    });
+
+    const prepared = await session.prepareRequest(HEADER, undefined, {
+      autoCompact: true,
+    });
+    expect(prepared.status).toBe("ready");
+    // Neither Stage-1 nor Stage-2 should have fired!
+    expect(session.inspect().maskBatchCount).toBe(0);
+    expect(session.inspect().compactionCount).toBe(0);
+    expect(summarizer.calls.length).toBe(0);
+  });
+
+  test("prepareRequest does not invoke Stage-2 LLM compaction when forced Stage-1 completely resolves hard working_material_overflow", async () => {
+    const store = new InMemorySessionStore();
+    const summarizer = new DeterministicSummarizer();
+    const provider = new MockProviderAdapter({
+      maxContextWindow: 12_000,
+    });
+    const clock = new ManualClock(1_000);
+    const session = await ContextSession.open({
+      sessionId: asSessionId("sess-stage1-resolves-hard-overflow"),
+      store,
+      provider,
+      summarizer,
+      clock,
+      idGenerator: createSequentialIdGenerator(),
+      budget: {
+        ...DEFAULT_BUDGET_CONFIG,
+        compactionThreshold: 5_000,
+        minWorkingHeadroom: 1_000,
+        maskRecencyTurns: 1,
+        minMaskTargetTokens: 200,
+        minReclaimTokens: 500,
+        compactionKeepRecentTurns: 1,
+      },
+    });
+
+    // Turn 1 (stale): huge 14,000-tok tool result -> exceeds 12,000 window (hard working_material_overflow)
+    await session.recordResponse({
+      kind: "tool_exchange",
+      turnId: asTurnId("t1"),
+      toolUses: [
+        {
+          kind: "tool_use",
+          toolCallId: asToolCallId("c1"),
+          name: "read_file",
+          input: { path: "giant.log" },
+        },
+      ],
+      toolResults: [
+        {
+          kind: "tool_result",
+          toolCallId: asToolCallId("c1"),
+          content: "L".repeat(56_000),
+        },
+      ],
+      timestamp: clock.advance(100),
+    });
+    // Turn 2 (recency): small 500-tok turn so after masking Turn 1, working tokens are well below compactionThreshold (5,000)
+    await session.recordResponse({
+      kind: "assistant_turn",
+      turnId: asTurnId("t2"),
+      content: [{ kind: "text", text: "Analyzed log." }],
+      timestamp: clock.advance(100),
+    });
+
+    const prepared = await session.prepareRequest(HEADER, undefined, {
+      autoCompact: true,
+    });
+    expect(prepared.status).toBe("ready");
+    // Stage-1 resolved the hard overflow cleanly — Stage-2 must NOT fire!
+    expect(session.inspect().maskBatchCount).toBe(1);
+    expect(session.inspect().compactionCount).toBe(0);
+    expect(summarizer.calls.length).toBe(0);
+  });
 });

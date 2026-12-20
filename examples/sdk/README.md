@@ -23,12 +23,12 @@ const session = await ContextSession.open({
   sessionId: asSessionId("ant-agent"),
   store: new JsonlSessionStore({ directory: "./.cairn-sessions" }),
   provider: new AnthropicMessagesAdapter({
-    modelId: "claude-sonnet-4-6",
+    modelId: "claude-sonnet-5-5",
     maxTokens: 4_096,
   }),
   summarizer: createAnthropicSummarizer({
     apiKey: process.env.ANTHROPIC_API_KEY ?? "",
-    modelId: "claude-sonnet-4-6",
+    modelId: "claude-sonnet-5-5",
   }),
   snapshotIntervalEvents: 50,
 });
@@ -98,13 +98,13 @@ import {
 const session = await ContextSession.open({
   sessionId: asSessionId("vercel-ai-agent"),
   store: new JsonlSessionStore({ directory: "./.cairn-sessions" }),
-  provider: new VercelAiProjectionAdapter({ modelId: "claude-sonnet-4-6" }),
+  provider: new VercelAiProjectionAdapter({ modelId: "claude-sonnet-5-5" }),
   summarizer: new DeterministicSummarizer(),
 });
 
 const out = await runVercelAiSdkTurn({
   sdk: { generateText, streamText },
-  model: anthropic("claude-sonnet-4-6"),
+  model: anthropic("claude-sonnet-5-5"),
   session,
   header: { systemPrompt: "You are a concise coding assistant." },
   userMessage: "Summarize the active plan.",

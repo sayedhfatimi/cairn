@@ -152,7 +152,24 @@ export interface AnthropicAdapterOptions {
   readonly maxTokens?: number;
   readonly maxContextWindow?: number;
   readonly cacheTTLMs?: number;
+  readonly cacheWriteToReadRatio?: number;
   readonly countTokens?: (text: string) => number | Promise<number>;
+}
+
+/**
+ * Infers Anthropic's cache-write to cache-read pricing ratio for a model ID:
+ * Claude 5.x models (e.g. claude-sonnet-5-5) use a 25:1 ratio ($2.50/M write vs $0.10/M read);
+ * Claude 4.x models use 12.5:1 (1.25x base write vs 0.10x base read).
+ */
+export function inferAnthropicCacheWriteToReadRatio(modelId: string): number {
+  if (
+    /claude-(?:(?:sonnet|opus|haiku|fable)-5|5(?:[.-]\d+)?-(?:sonnet|opus|haiku|fable))(?:[.\-:@]|$)/i.test(
+      modelId,
+    )
+  ) {
+    return 25;
+  }
+  return 12.5;
 }
 
 function formatZone3Section(survivors: Zone3Survivors): string {
@@ -233,12 +250,24 @@ export class AnthropicMessagesAdapter
   private readonly counter: (text: string) => number | Promise<number>;
 
   constructor(options: AnthropicAdapterOptions) {
+    if (
+      options.cacheWriteToReadRatio !== undefined &&
+      (Number.isNaN(options.cacheWriteToReadRatio) ||
+        options.cacheWriteToReadRatio < 0)
+    ) {
+      throw new Error(
+        `AnthropicMessagesAdapter: cacheWriteToReadRatio must be a non-negative number (received ${String(options.cacheWriteToReadRatio)}).`,
+      );
+    }
     this.modelId = options.modelId;
     this.maxTokens = options.maxTokens ?? 8_192;
     this.capabilities = {
       maxContextWindow: options.maxContextWindow ?? 200_000,
       cacheTTLMs: options.cacheTTLMs ?? 5 * 60 * 1_000,
       supportsExplicitCacheBreakpoints: true,
+      cacheWriteToReadRatio:
+        options.cacheWriteToReadRatio ??
+        inferAnthropicCacheWriteToReadRatio(options.modelId),
     };
     this.counter =
       options.countTokens ?? ((text: string) => Math.ceil(text.length / 4));

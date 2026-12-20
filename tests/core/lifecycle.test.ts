@@ -5,6 +5,7 @@ import {
   planCloseTask,
   planConsolidationCommit,
   planRestore,
+  resolveArchiveContent,
 } from "../../src/core/compiler/lifecycle.js";
 import { DEFAULT_BUDGET_CONFIG } from "../../src/core/domain/budget.js";
 import {
@@ -482,5 +483,281 @@ describe("Task-boundary pruning (closeTask), restore, and consolidation planners
         now: 3_000,
       }),
     ).toThrow(InvariantViolationError);
+  });
+
+  test("planRestore supports surgical query filtering, includeToolOutputs: false, nested cairn_restore exclusion, and maxChars truncation", () => {
+    const bigLog = [
+      ...Array.from({ length: 100 }, (_, i) => `INFO line ${i} normal traffic`),
+      "ERROR INC-2026-1142 AUTH_DRIFT token=SIG-ALPHA-99",
+      ...Array.from({ length: 100 }, (_, i) => `INFO tail ${i} ok`),
+      "WARN MIG-2026-8812 LEDGER_SEAL hash=DEADBEEF",
+    ].join("\n");
+
+    const state = foldAll([
+      {
+        eventId: asEventId("ev-1"),
+        seq: 1,
+        timestamp: 1_000,
+        schemaVersion: 1,
+        type: "SessionOpened",
+        sessionId: SESSION,
+        approvalMode: "strict",
+        coldCacheMode: "advisory",
+        budget: DEFAULT_BUDGET_CONFIG,
+      },
+      {
+        eventId: asEventId("ev-2"),
+        seq: 2,
+        timestamp: 2_000,
+        schemaVersion: 1,
+        type: "TaskStarted",
+        taskId: TASK_1,
+      },
+      {
+        eventId: asEventId("ev-3"),
+        seq: 3,
+        timestamp: 3_000,
+        schemaVersion: 1,
+        type: "TurnRecorded",
+        taskId: TASK_1,
+        turnGroup: {
+          kind: "tool_exchange",
+          turnId: asTurnId("t1"),
+          toolUses: [
+            {
+              kind: "tool_use",
+              toolCallId: asToolCallId("c-read"),
+              name: "read",
+              input: { path: "prod.log" },
+            },
+            {
+              kind: "tool_use",
+              toolCallId: asToolCallId("c-nested"),
+              name: "cairn_restore",
+              input: { archiveRef: "cairn://sess-life/task-0" },
+            },
+          ],
+          toolResults: [
+            {
+              kind: "tool_result",
+              toolCallId: asToolCallId("c-read"),
+              content: bigLog,
+            },
+            {
+              kind: "tool_result",
+              toolCallId: asToolCallId("c-nested"),
+              content: "NESTED_RESTORE_NOISE ".repeat(300),
+            },
+          ],
+          timestamp: 3_000,
+        },
+      },
+      {
+        eventId: asEventId("ev-4"),
+        seq: 4,
+        timestamp: 4_000,
+        schemaVersion: 1,
+        type: "TurnRecorded",
+        taskId: TASK_1,
+        turnGroup: {
+          kind: "assistant_turn",
+          turnId: asTurnId("t2"),
+          content: [
+            { kind: "text", text: "Analyzed prod.log and wrote spec." },
+          ],
+          timestamp: 4_000,
+        },
+      },
+      {
+        eventId: asEventId("ev-5"),
+        seq: 5,
+        timestamp: 5_000,
+        schemaVersion: 1,
+        type: "TaskClosed",
+        taskId: TASK_1,
+        outcome: "completed",
+        stubId: asStubId("stub-1"),
+        stubLine: "Task 1 done",
+        archiveRef: makeArchiveRef(SESSION, TASK_1),
+      },
+      {
+        eventId: asEventId("ev-6"),
+        seq: 6,
+        timestamp: 6_000,
+        schemaVersion: 1,
+        type: "TaskStarted",
+        taskId: TASK_2,
+      },
+    ]);
+
+    const taskRef = makeArchiveRef(SESSION, TASK_1);
+    const ids = createSequentialIdGenerator();
+
+    // 1. Surgical query with pipe-separated OR terms pulls only matching lines + context
+    const queried = planRestore({
+      state,
+      archiveRef: taskRef,
+      idGenerator: ids,
+      now: 7_000,
+      options: { query: "INC-2026-1142|MIG-2026-8812", contextLines: 1 },
+    });
+    expect(queried.content).toContain("SIG-ALPHA-99");
+    expect(queried.content).toContain("DEADBEEF");
+    expect(queried.content.length).toBeLessThan(800);
+
+    // 2. Unmatched query returns helpful hint instead of dumping raw archive
+    const miss = planRestore({
+      state,
+      archiveRef: taskRef,
+      idGenerator: ids,
+      now: 7_100,
+      options: { query: "NONEXISTENT_MARKER_XYZ" },
+    });
+    expect(miss.content).toContain("No lines matched query");
+
+    // 3. includeToolOutputs: false omits large raw outputs while keeping replies & tool calls
+    const compact = planRestore({
+      state,
+      archiveRef: taskRef,
+      idGenerator: ids,
+      now: 7_200,
+      options: { includeToolOutputs: false },
+    });
+    expect(compact.content).toContain("Analyzed prod.log and wrote spec.");
+    expect(compact.content).toContain("tool output omitted");
+    expect(compact.content).not.toContain("INFO line 50");
+
+    // 4. Whole-task default restore excludes nested cairn_restore noise
+    const full = planRestore({
+      state,
+      archiveRef: taskRef,
+      idGenerator: ids,
+      now: 7_300,
+    });
+    expect(full.content).toContain("nested cairn_restore output omitted");
+    expect(full.content).not.toContain("NESTED_RESTORE_NOISE");
+
+    // 5. maxChars truncates cleanly without exceeding maxChars or inflating short payloads
+    const capped = planRestore({
+      state,
+      archiveRef: taskRef,
+      idGenerator: ids,
+      now: 7_400,
+      options: { maxChars: 250 },
+    });
+    expect(capped.content).toContain("Truncated");
+    expect(capped.content).toContain('query="term1|term2"');
+    expect(capped.content.length).toBeLessThanOrEqual(250);
+  });
+
+  test("resolveArchiveContent handles codemode nested restores, huge single-line JSON queries, NaN contextLines, pipe-only queries, surrogate pairs, and turn-level options", () => {
+    const hugeMinifiedJson = `{"pad":"${"x".repeat(60_000)}","needle":"SECRET_TOKEN_9981","tail":"${"y".repeat(20_000)}"}`;
+    const emojiLine = `header ${"🔥".repeat(80)} tail`;
+    const state = foldAll([
+      {
+        eventId: asEventId("ev-1"),
+        seq: 1,
+        timestamp: 1_000,
+        schemaVersion: CAIRN_SCHEMA_VERSION,
+        type: "SessionOpened",
+        sessionId: SESSION,
+        approvalMode: "strict",
+        coldCacheMode: "advisory",
+        budget: DEFAULT_BUDGET_CONFIG,
+      },
+      {
+        eventId: asEventId("ev-2"),
+        seq: 2,
+        timestamp: 2_000,
+        schemaVersion: 1,
+        type: "TaskStarted",
+        taskId: TASK_1,
+      },
+      {
+        eventId: asEventId("ev-3"),
+        seq: 3,
+        timestamp: 3_000,
+        schemaVersion: 1,
+        type: "TurnRecorded",
+        taskId: TASK_1,
+        turnGroup: {
+          kind: "tool_exchange",
+          turnId: asTurnId("t1"),
+          toolUses: [
+            {
+              kind: "tool_use",
+              toolCallId: asToolCallId("c-json"),
+              name: "read_file",
+              input: { path: "bundle.json" },
+            },
+            {
+              kind: "tool_use",
+              toolCallId: asToolCallId("c-codemode"),
+              name: "execute",
+              input: { code: "tools.cairn_restore(...)" },
+            },
+          ],
+          toolResults: [
+            {
+              kind: "tool_result",
+              toolCallId: asToolCallId("c-json"),
+              content: `${emojiLine}\r\n${hugeMinifiedJson}\r\nregex.*[a](b)`,
+            },
+            {
+              kind: "tool_result",
+              toolCallId: asToolCallId("c-codemode"),
+              content:
+                "Restored cairn://sess-life/task-0 (read-only):\nCODEMODE_NESTED_PAYLOAD",
+            },
+          ],
+          timestamp: 3_000,
+        },
+      },
+    ]);
+
+    const taskRef = makeArchiveRef(SESSION, TASK_1);
+    const turnRef = makeArchiveRef(SESSION, TASK_1, asTurnId("t1"));
+
+    // Codemode-wrapped nested restore omitted on whole-task restore and when explicitly requested on turn-level ref
+    const taskResolved = resolveArchiveContent(state, taskRef);
+    expect(taskResolved.content).toContain("nested execute output omitted");
+    expect(taskResolved.content).not.toContain("CODEMODE_NESTED_PAYLOAD");
+
+    const turnExcluded = resolveArchiveContent(state, turnRef, {
+      excludeNestedRestores: true,
+    });
+    expect(turnExcluded.content).not.toContain("CODEMODE_NESTED_PAYLOAD");
+
+    // Huge single-line JSON match at byte 60,000 is preserved horizontally even under tight maxChars
+    const jsonHit = resolveArchiveContent(state, taskRef, {
+      query: "SECRET_TOKEN_9981",
+      contextLines: Number.NaN, // must default to 2 instead of returning 0 lines
+      maxChars: 2_500,
+    });
+    expect(jsonHit.content).toContain("SECRET_TOKEN_9981");
+    expect(jsonHit.content.length).toBeLessThanOrEqual(2_500);
+
+    // Regex metacharacters matched literally (not interpreted as regex)
+    const literalHit = resolveArchiveContent(state, taskRef, {
+      query: ".*[a](b)",
+      contextLines: 0,
+    });
+    expect(literalHit.content).toContain("regex.*[a](b)");
+
+    // Pipe-only query returns a helpful message instead of dumping unfiltered archive
+    const emptyPipe = resolveArchiveContent(state, taskRef, { query: " | | " });
+    expect(emptyPipe.content).toContain("No valid search terms");
+
+    // UTF-16 surrogate pair boundary never splits an emoji when capping maxChars
+    const toolRef = makeArchiveRef(
+      SESSION,
+      TASK_1,
+      asTurnId("t1"),
+      asToolCallId("c-json"),
+    );
+    const emojiCap = resolveArchiveContent(state, toolRef, { maxChars: 12 });
+    expect(emojiCap.content.length).toBeLessThanOrEqual(12);
+    const lastCode = emojiCap.content.charCodeAt(emojiCap.content.length - 1);
+    expect(lastCode >= 0xd800 && lastCode <= 0xdbff).toBe(false);
   });
 });
