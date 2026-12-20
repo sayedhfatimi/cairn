@@ -148,7 +148,8 @@ Every wire adapter has been verified live against real endpoints across a 4-turn
 
 ## Harness Integrations
 
-- **[`@sayedhfatimi/opencode-cairn`](https://github.com/sayedhfatimi/opencode-cairn)** — Official OpenCode V2 plugin (`opencode plugin add @sayedhfatimi/opencode-cairn`; also works inside T3 Code via OpenCode). Live-benchmarked on `opencode v2.6.4` across Anthropic (`−69.8%` input tokens / `−24.7%` cost), OpenAI (`−51.3%` input / `−46.9%` cost), and Gemini (`−72.2%` input / `−18.4%` cost) on 6-task multi-file sessions with `6/6` recall and lossless `cairn_restore` recovery.
+- **[`@sayedhfatimi/pi-cairn`](https://github.com/sayedhfatimi/pi-cairn)** — Official [Pi](https://shittycodingagent.ai) coding agent package (`pi install npm:@sayedhfatimi/pi-cairn`). Persists `cairn` state branch-natively on Pi's JSONL session tree (`/fork`, `/clone`, `/tree`, `/resume`) with universal Zone 1 cache immutability, `/cairn` tab autocomplete, footer HUD, 5 epistemic tools, and serialized RPC control. Live-benchmarked on `pi v1.10.0` across an 8-task real coding sprint (`read → edit → bun test`): Anthropic **`−76.7%` input / `−46.9%` cost**, OpenAI **`−69.1%` input / `−35.7%` cost**, and Gemini **`−64.4%` input / `−3.7%` cost** (`3/3` green `bun test` + `cairn_propose_pin`).
+- **[`@sayedhfatimi/opencode-cairn`](https://github.com/sayedhfatimi/opencode-cairn)** — Official OpenCode V2 plugin (`opencode plugin add @sayedhfatimi/opencode-cairn`; also works inside T3 Code via OpenCode). Live-benchmarked on `opencode v2.6.4` across an 8-task real coding sprint (`−62.5%` input / `−31.2%` cost on Anthropic, `−58.5%` / `−42.6%` on OpenAI, `−51.1%` input on Gemini) and 6-task multi-file sessions (`−69.8%` Anthropic, `−51.3%` OpenAI, `−72.2%` / `−18.4%` cost on Gemini) with `6/6` recall and lossless `cairn_restore` recovery.
 
 ## Development & Reference CLI
 
