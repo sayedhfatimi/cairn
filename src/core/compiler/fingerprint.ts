@@ -1,3 +1,4 @@
+import { InvariantViolationError } from "../domain/errors.js";
 import type { HarnessHeader } from "../domain/types.js";
 import type { Zone2LivingPlan, Zone3Survivors } from "./projection.js";
 
@@ -134,23 +135,69 @@ export function sha256Hex(input: string): string {
     .join("");
 }
 
-export function canonicalStringify(value: unknown): string {
-  if (value === null || typeof value !== "object") {
-    return JSON.stringify(value);
+function isNonJsonValue(value: unknown): boolean {
+  return (
+    value === undefined ||
+    typeof value === "function" ||
+    typeof value === "symbol"
+  );
+}
+
+function canonicalStringifyInner(
+  value: unknown,
+  seen: WeakSet<object>,
+): string {
+  if (value === null || isNonJsonValue(value)) {
+    return "null";
   }
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => canonicalStringify(item)).join(",")}]`;
+  if (typeof value === "bigint") {
+    return JSON.stringify(value.toString());
   }
-  const record = value as Record<string, unknown>;
-  const keys = Object.keys(record).sort();
-  const entries: string[] = [];
-  for (const key of keys) {
-    const val = record[key];
-    if (val !== undefined) {
-      entries.push(`${JSON.stringify(key)}:${canonicalStringify(val)}`);
+  if (typeof value !== "object") {
+    return JSON.stringify(value) ?? "null";
+  }
+
+  const obj = value as object;
+  if (seen.has(obj)) {
+    throw new InvariantViolationError(
+      "Cannot canonically stringify a circular object reference.",
+    );
+  }
+
+  seen.add(obj);
+  try {
+    if (typeof (value as { toJSON?: unknown }).toJSON === "function") {
+      const jsonVal = (value as { toJSON: () => unknown }).toJSON();
+      if (jsonVal !== value) {
+        return canonicalStringifyInner(jsonVal, seen);
+      }
     }
+    if (Array.isArray(value)) {
+      return `[${value
+        .map((item) =>
+          isNonJsonValue(item) ? "null" : canonicalStringifyInner(item, seen),
+        )
+        .join(",")}]`;
+    }
+    const record = value as Record<string, unknown>;
+    const keys = Object.keys(record).sort();
+    const entries: string[] = [];
+    for (const key of keys) {
+      const val = record[key];
+      if (!isNonJsonValue(val)) {
+        entries.push(
+          `${JSON.stringify(key)}:${canonicalStringifyInner(val, seen)}`,
+        );
+      }
+    }
+    return `{${entries.join(",")}}`;
+  } finally {
+    seen.delete(obj);
   }
-  return `{${entries.join(",")}}`;
+}
+
+export function canonicalStringify(value: unknown): string {
+  return canonicalStringifyInner(value, new WeakSet<object>());
 }
 
 export function computePrefixFingerprint(

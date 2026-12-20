@@ -35,8 +35,25 @@ export type Stage1MaskPlan =
       readonly candidates: readonly MaskTarget[];
     };
 
-function toolKey(turnId: TurnId, toolCallId: ToolCallId): string {
-  return `${turnId}::${toolCallId}`;
+function addToolPair(
+  map: Map<TurnId, Set<ToolCallId>>,
+  turnId: TurnId,
+  toolCallId: ToolCallId,
+): void {
+  let set = map.get(turnId);
+  if (set === undefined) {
+    set = new Set();
+    map.set(turnId, set);
+  }
+  set.add(toolCallId);
+}
+
+function hasToolPair(
+  map: ReadonlyMap<TurnId, ReadonlySet<ToolCallId>>,
+  turnId: TurnId,
+  toolCallId: ToolCallId,
+): boolean {
+  return map.get(turnId)?.has(toolCallId) ?? false;
 }
 
 export function planStage1MaskBatch(
@@ -82,17 +99,17 @@ export function planStage1MaskBatch(
   const staleTurnIds = visibleTurnIds.slice(0, staleCount);
 
   // Track already-masked tool outputs in this task
-  const alreadyMasked = new Set<string>();
+  const alreadyMasked = new Map<TurnId, Set<ToolCallId>>();
   for (const batch of state.maskBatches) {
     if (batch.taskId !== activeTaskId) continue;
     for (const target of batch.targets) {
-      alreadyMasked.add(toolKey(target.turnId, target.toolCallId));
+      addToolPair(alreadyMasked, target.turnId, target.toolCallId);
     }
   }
 
   // Track pin-protected turns and specific tool outputs (active in-place pins)
   const pinnedWholeTurns = new Set<TurnId>();
-  const pinnedToolOutputs = new Set<string>();
+  const pinnedToolOutputs = new Map<TurnId, Set<ToolCallId>>();
   for (const pin of state.pins.values()) {
     if (
       pin.status !== "active" ||
@@ -104,7 +121,7 @@ export function planStage1MaskBatch(
     const { sourceTurnId, toolCallId } = pin.provenance;
     if (sourceTurnId !== undefined) {
       if (toolCallId !== undefined) {
-        pinnedToolOutputs.add(toolKey(sourceTurnId, toolCallId));
+        addToolPair(pinnedToolOutputs, sourceTurnId, toolCallId);
       } else {
         pinnedWholeTurns.add(sourceTurnId);
       }
@@ -122,8 +139,10 @@ export function planStage1MaskBatch(
     }
 
     for (const result of recorded.turnGroup.toolResults) {
-      const key = toolKey(turnId, result.toolCallId);
-      if (alreadyMasked.has(key) || pinnedToolOutputs.has(key)) {
+      if (
+        hasToolPair(alreadyMasked, turnId, result.toolCallId) ||
+        hasToolPair(pinnedToolOutputs, turnId, result.toolCallId)
+      ) {
         continue;
       }
       const originalTokens = countTokens(result.content);

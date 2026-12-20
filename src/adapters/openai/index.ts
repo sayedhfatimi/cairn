@@ -85,8 +85,8 @@ export interface OpenAIResponsesRequest {
 
 export interface OpenAIResponsesResponse {
   readonly id?: string;
-  readonly model?: string;
-  readonly status?: string;
+  readonly model?: string | null;
+  readonly status?: string | null;
   readonly output_text?: string;
   readonly output?: readonly (
     | {
@@ -108,8 +108,10 @@ export interface OpenAIResponsesResponse {
   readonly usage?: {
     readonly input_tokens?: number;
     readonly output_tokens?: number;
-    readonly input_tokens_details?: { readonly cached_tokens?: number };
-  };
+    readonly input_tokens_details?: {
+      readonly cached_tokens?: number | null;
+    } | null;
+  } | null;
 }
 
 function safeParseJsonArguments(raw: unknown): unknown {
@@ -174,18 +176,18 @@ export function parseOpenAIResponsesResponse(
     textBlocks.push({ kind: "text", text: response.output_text });
   }
 
+  const cachedTokens = response.usage?.input_tokens_details?.cached_tokens;
   const usage: UsageTelemetry | null =
-    response.usage !== undefined
+    response.usage != null
       ? {
           inputTokens: response.usage.input_tokens ?? 0,
           outputTokens: response.usage.output_tokens ?? 0,
-          ...(response.usage.input_tokens_details?.cached_tokens !== undefined
-            ? {
-                cacheReadTokens:
-                  response.usage.input_tokens_details.cached_tokens,
-              }
+          ...(typeof cachedTokens === "number" && Number.isFinite(cachedTokens)
+            ? { cacheReadTokens: cachedTokens }
             : {}),
-          ...(response.model !== undefined ? { modelId: response.model } : {}),
+          ...(typeof response.model === "string" && response.model.length > 0
+            ? { modelId: response.model }
+            : {}),
         }
       : null;
 
@@ -338,7 +340,7 @@ export class OpenAIResponsesAdapter
                 type: "function_call",
                 call_id: use.toolCallId,
                 name: use.name,
-                arguments: canonicalStringify(use.input),
+                arguments: canonicalStringify(use.input ?? {}),
               });
             }
             for (const result of group.toolResults) {

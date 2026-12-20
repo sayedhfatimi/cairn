@@ -3,7 +3,10 @@ import {
   type CanonicalEvent,
   ConcurrencyConflictError,
   InvariantViolationError,
+  isValidStateSnapshot,
+  type LoadEventsOptions,
   type SessionId,
+  type SessionStateSnapshot,
   type SessionStore,
 } from "../../core/index.js";
 
@@ -78,67 +81,165 @@ CREATE TABLE IF NOT EXISTS cairn_events (
   payload_json TEXT NOT NULL,
   PRIMARY KEY (session_id, seq)
 );
+
+CREATE TABLE IF NOT EXISTS cairn_snapshots (
+  session_id TEXT PRIMARY KEY NOT NULL,
+  seq INTEGER NOT NULL,
+  snapshot_version INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  payload_json TEXT NOT NULL
+);
 `;
 
 export class SqliteSessionStore implements SessionStore {
   private readonly executor: SqliteExecutor;
-  private initialized = false;
+  private initPromise: Promise<void> | null = null;
+  private writeQueue: Promise<void> = Promise.resolve();
 
   constructor(options: SqliteSessionStoreOptions) {
     this.executor = options.executor;
   }
 
+  private enqueueWrite<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.writeQueue.then(fn, fn);
+    this.writeQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
   private async ensureSchema(): Promise<void> {
-    if (this.initialized) return;
-    await this.executor.exec(INIT_SCHEMA_SQL);
-    this.initialized = true;
+    if (this.initPromise !== null) {
+      return this.initPromise;
+    }
+    const promise = (async () => {
+      await this.executor.exec(INIT_SCHEMA_SQL);
+    })();
+    this.initPromise = promise;
+    try {
+      await promise;
+    } catch (err) {
+      if (this.initPromise === promise) {
+        this.initPromise = null;
+      }
+      throw err;
+    }
   }
 
   async listSessions(): Promise<readonly SessionId[]> {
-    await this.ensureSchema();
-    const rows = await this.executor.all<{ readonly session_id: string }>(
-      "SELECT session_id FROM cairn_sessions ORDER BY session_id ASC",
-    );
-    return rows.map((r) => asSessionId(r.session_id));
+    return this.enqueueWrite(async () => {
+      await this.ensureSchema();
+      const rows = await this.executor.all<{ readonly session_id: string }>(
+        "SELECT session_id FROM cairn_sessions ORDER BY session_id ASC",
+      );
+      return rows.map((r) => asSessionId(r.session_id));
+    });
   }
 
   async exists(sessionId: SessionId): Promise<boolean> {
-    await this.ensureSchema();
-    const rows = await this.executor.all<{ readonly cnt: number }>(
-      "SELECT COUNT(*) AS cnt FROM cairn_sessions WHERE session_id = ?",
-      [sessionId],
-    );
-    return Number(rows[0]?.cnt ?? 0) > 0;
+    return this.enqueueWrite(async () => {
+      await this.ensureSchema();
+      const rows = await this.executor.all<{ readonly cnt: number }>(
+        "SELECT COUNT(*) AS cnt FROM cairn_sessions WHERE session_id = ?",
+        [sessionId],
+      );
+      return Number(rows[0]?.cnt ?? 0) > 0;
+    });
   }
 
-  async loadEvents(sessionId: SessionId): Promise<readonly CanonicalEvent[]> {
-    await this.ensureSchema();
-    const rows = await this.executor.all<{
-      readonly seq: number;
-      readonly payload_json: string;
-    }>(
-      "SELECT seq, payload_json FROM cairn_events WHERE session_id = ? ORDER BY seq ASC",
-      [sessionId],
-    );
+  async loadEvents(
+    sessionId: SessionId,
+    options?: LoadEventsOptions,
+  ): Promise<readonly CanonicalEvent[]> {
+    return this.enqueueWrite(async () => {
+      await this.ensureSchema();
+      const afterSeq = options?.afterSeq;
+      const rows =
+        afterSeq !== undefined
+          ? await this.executor.all<{
+              readonly seq: number;
+              readonly payload_json: string;
+            }>(
+              "SELECT seq, payload_json FROM cairn_events WHERE session_id = ? AND seq > ? ORDER BY seq ASC",
+              [sessionId, afterSeq],
+            )
+          : await this.executor.all<{
+              readonly seq: number;
+              readonly payload_json: string;
+            }>(
+              "SELECT seq, payload_json FROM cairn_events WHERE session_id = ? ORDER BY seq ASC",
+              [sessionId],
+            );
 
-    const events: CanonicalEvent[] = [];
-    for (const row of rows) {
-      let parsed: unknown;
+      const events: CanonicalEvent[] = [];
+      for (const row of rows) {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(row.payload_json);
+        } catch {
+          throw new InvariantViolationError(
+            `Corrupt SQLite event JSON for session "${sessionId}" at seq ${row.seq}.`,
+          );
+        }
+        if (
+          typeof parsed !== "object" ||
+          parsed === null ||
+          Array.isArray(parsed)
+        ) {
+          throw new InvariantViolationError(
+            `Expected JSON object for session "${sessionId}" at seq ${row.seq}.`,
+          );
+        }
+        events.push(parsed as CanonicalEvent);
+      }
+      return events;
+    });
+  }
+
+  async loadSnapshot(
+    sessionId: SessionId,
+  ): Promise<SessionStateSnapshot | null> {
+    return this.enqueueWrite(async () => {
+      await this.ensureSchema();
+      const rows = await this.executor.all<{ readonly payload_json: string }>(
+        "SELECT payload_json FROM cairn_snapshots WHERE session_id = ?",
+        [sessionId],
+      );
+      const raw = rows[0]?.payload_json;
+      if (typeof raw !== "string") {
+        return null;
+      }
       try {
-        parsed = JSON.parse(row.payload_json);
+        const parsed: unknown = JSON.parse(raw);
+        return isValidStateSnapshot(parsed, sessionId) ? parsed : null;
       } catch {
-        throw new InvariantViolationError(
-          `Corrupt SQLite event JSON for session "${sessionId}" at seq ${row.seq}.`,
-        );
+        return null;
       }
-      if (typeof parsed !== "object" || parsed === null) {
-        throw new InvariantViolationError(
-          `Expected JSON object for session "${sessionId}" at seq ${row.seq}.`,
-        );
-      }
-      events.push(parsed as CanonicalEvent);
-    }
-    return events;
+    });
+  }
+
+  async saveSnapshot(snapshot: SessionStateSnapshot): Promise<void> {
+    return this.enqueueWrite(async () => {
+      await this.ensureSchema();
+      await this.executor.run(
+        `INSERT INTO cairn_snapshots (session_id, seq, snapshot_version, created_at, payload_json)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(session_id) DO UPDATE SET
+           seq = excluded.seq,
+           snapshot_version = excluded.snapshot_version,
+           created_at = excluded.created_at,
+           payload_json = excluded.payload_json
+         WHERE excluded.seq >= cairn_snapshots.seq`,
+        [
+          snapshot.sessionId,
+          snapshot.seq,
+          snapshot.snapshotVersion,
+          snapshot.createdAt,
+          JSON.stringify(snapshot),
+        ],
+      );
+    });
   }
 
   async appendEvents(
@@ -146,54 +247,58 @@ export class SqliteSessionStore implements SessionStore {
     expectedSeq: number,
     events: readonly CanonicalEvent[],
   ): Promise<void> {
-    await this.ensureSchema();
+    return this.enqueueWrite(async () => {
+      await this.ensureSchema();
 
-    await this.executor.exec("BEGIN IMMEDIATE");
-    try {
-      const rows = await this.executor.all<{ readonly max_seq: number | null }>(
-        "SELECT MAX(seq) AS max_seq FROM cairn_events WHERE session_id = ?",
-        [sessionId],
-      );
-      const actualSeq = Number(rows[0]?.max_seq ?? 0);
-      if (actualSeq !== expectedSeq) {
-        throw new ConcurrencyConflictError(sessionId, expectedSeq, actualSeq);
-      }
-
-      if (events.length > 0) {
-        const firstTs = events[0]?.timestamp ?? 0;
-        const lastTs = events[events.length - 1]?.timestamp ?? firstTs;
-
-        await this.executor.run(
-          `INSERT INTO cairn_sessions (session_id, created_at, updated_at)
-           VALUES (?, ?, ?)
-           ON CONFLICT(session_id) DO UPDATE SET updated_at = excluded.updated_at`,
-          [sessionId, firstTs, lastTs],
-        );
-
-        for (const event of events) {
-          await this.executor.run(
-            `INSERT INTO cairn_events (session_id, seq, event_id, event_type, timestamp, payload_json)
-             VALUES (?, ?, ?, ?, ?, ?)`,
-            [
-              sessionId,
-              event.seq,
-              event.eventId,
-              event.type,
-              event.timestamp,
-              JSON.stringify(event),
-            ],
-          );
-        }
-      }
-
-      await this.executor.exec("COMMIT");
-    } catch (err) {
+      await this.executor.exec("BEGIN IMMEDIATE");
       try {
-        await this.executor.exec("ROLLBACK");
-      } catch {
-        // Ignore rollback failure when no transaction is active
+        const rows = await this.executor.all<{
+          readonly max_seq: number | null;
+        }>(
+          "SELECT MAX(seq) AS max_seq FROM cairn_events WHERE session_id = ?",
+          [sessionId],
+        );
+        const actualSeq = Number(rows[0]?.max_seq ?? 0);
+        if (actualSeq !== expectedSeq) {
+          throw new ConcurrencyConflictError(sessionId, expectedSeq, actualSeq);
+        }
+
+        if (events.length > 0) {
+          const firstTs = events[0]?.timestamp ?? 0;
+          const lastTs = events[events.length - 1]?.timestamp ?? firstTs;
+
+          await this.executor.run(
+            `INSERT INTO cairn_sessions (session_id, created_at, updated_at)
+             VALUES (?, ?, ?)
+             ON CONFLICT(session_id) DO UPDATE SET updated_at = excluded.updated_at`,
+            [sessionId, firstTs, lastTs],
+          );
+
+          for (const event of events) {
+            await this.executor.run(
+              `INSERT INTO cairn_events (session_id, seq, event_id, event_type, timestamp, payload_json)
+               VALUES (?, ?, ?, ?, ?, ?)`,
+              [
+                sessionId,
+                event.seq,
+                event.eventId,
+                event.type,
+                event.timestamp,
+                JSON.stringify(event),
+              ],
+            );
+          }
+        }
+
+        await this.executor.exec("COMMIT");
+      } catch (err) {
+        try {
+          await this.executor.exec("ROLLBACK");
+        } catch {
+          // Ignore rollback failure when no transaction is active
+        }
+        throw err;
       }
-      throw err;
-    }
+    });
   }
 }

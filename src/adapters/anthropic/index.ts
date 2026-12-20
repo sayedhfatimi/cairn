@@ -65,7 +65,7 @@ export interface AnthropicMessagesRequest {
 
 export interface AnthropicMessagesResponse {
   readonly id?: string;
-  readonly model?: string;
+  readonly model?: string | null;
   readonly stop_reason?: string | null;
   readonly content?: readonly (
     | { readonly type: "text"; readonly text?: string }
@@ -80,9 +80,9 @@ export interface AnthropicMessagesResponse {
   readonly usage?: {
     readonly input_tokens?: number;
     readonly output_tokens?: number;
-    readonly cache_read_input_tokens?: number;
-    readonly cache_creation_input_tokens?: number;
-  };
+    readonly cache_read_input_tokens?: number | null;
+    readonly cache_creation_input_tokens?: number | null;
+  } | null;
 }
 
 /** Pure inbound parser mapping an Anthropic Messages JSON reply into cairn canonical turns + telemetry. */
@@ -117,17 +117,21 @@ export function parseAnthropicResponse(
   }
 
   const usage: UsageTelemetry | null =
-    response.usage !== undefined
+    response.usage != null
       ? {
           inputTokens: response.usage.input_tokens ?? 0,
           outputTokens: response.usage.output_tokens ?? 0,
-          ...(response.usage.cache_read_input_tokens !== undefined
+          ...(typeof response.usage.cache_read_input_tokens === "number" &&
+          Number.isFinite(response.usage.cache_read_input_tokens)
             ? { cacheReadTokens: response.usage.cache_read_input_tokens }
             : {}),
-          ...(response.usage.cache_creation_input_tokens !== undefined
+          ...(typeof response.usage.cache_creation_input_tokens === "number" &&
+          Number.isFinite(response.usage.cache_creation_input_tokens)
             ? { cacheWriteTokens: response.usage.cache_creation_input_tokens }
             : {}),
-          ...(response.model !== undefined ? { modelId: response.model } : {}),
+          ...(typeof response.model === "string" && response.model.length > 0
+            ? { modelId: response.model }
+            : {}),
         }
       : null;
 
@@ -169,6 +173,16 @@ function formatZone3Section(survivors: Zone3Survivors): string {
     );
   }
   return sections.join("\n\n");
+}
+
+function normalizeToolInput(input: unknown): Record<string, unknown> {
+  if (typeof input === "object" && input !== null && !Array.isArray(input)) {
+    return input as Record<string, unknown>;
+  }
+  if (input === undefined) {
+    return {};
+  }
+  return { value: input };
 }
 
 function appendOrCoalesce(
@@ -283,19 +297,25 @@ export class AnthropicMessagesAdapter
             appendOrCoalesce(
               rawMessages,
               "user",
-              group.content.map((b) => ({ type: "text", text: b.text })),
+              group.content
+                .filter((b) => b.text.length > 0)
+                .map((b) => ({ type: "text", text: b.text })),
             );
           } else if (group.kind === "assistant_turn") {
             appendOrCoalesce(
               rawMessages,
               "assistant",
-              group.content.map((b) => ({ type: "text", text: b.text })),
+              group.content
+                .filter((b) => b.text.length > 0)
+                .map((b) => ({ type: "text", text: b.text })),
             );
           } else {
             const assistantBlocks: AnthropicContentBlock[] = [];
             if (group.assistantPreamble !== undefined) {
               for (const b of group.assistantPreamble) {
-                assistantBlocks.push({ type: "text", text: b.text });
+                if (b.text.length > 0) {
+                  assistantBlocks.push({ type: "text", text: b.text });
+                }
               }
             }
             for (const use of group.toolUses) {
@@ -303,7 +323,7 @@ export class AnthropicMessagesAdapter
                 type: "tool_use",
                 id: use.toolCallId,
                 name: use.name,
-                input: use.input,
+                input: normalizeToolInput(use.input),
               });
             }
             appendOrCoalesce(rawMessages, "assistant", assistantBlocks);
@@ -324,7 +344,9 @@ export class AnthropicMessagesAdapter
           appendOrCoalesce(
             rawMessages,
             "user",
-            entry.content.map((b) => ({ type: "text", text: b.text })),
+            entry.content
+              .filter((b) => b.text.length > 0)
+              .map((b) => ({ type: "text", text: b.text })),
           );
           break;
         case "compaction_summary":
@@ -384,6 +406,7 @@ export class AnthropicMessagesAdapter
 
       if (msg.role === "user") {
         let seenNonToolResult = false;
+        const userResultIds = new Set<string>();
         for (const block of msg.content) {
           if (block.type === "tool_result") {
             if (seenNonToolResult) {
@@ -391,8 +414,31 @@ export class AnthropicMessagesAdapter
                 `Message ${i}: tool_result "${block.tool_use_id}" appears after non-tool_result content.`,
               );
             }
+            if (userResultIds.has(block.tool_use_id)) {
+              errors.push(
+                `Message ${i}: duplicate tool_result "${block.tool_use_id}".`,
+              );
+            }
+            userResultIds.add(block.tool_use_id);
           } else {
             seenNonToolResult = true;
+          }
+        }
+        if (userResultIds.size > 0) {
+          const prevToolUseIds = new Set<string>();
+          if (prev !== undefined && prev.role === "assistant") {
+            for (const b of prev.content) {
+              if (b.type === "tool_use") {
+                prevToolUseIds.add(b.id);
+              }
+            }
+          }
+          if (prevToolUseIds.size === 0) {
+            for (const id of userResultIds) {
+              errors.push(
+                `Message ${i}: orphaned tool_result "${id}" has no preceding assistant tool_use.`,
+              );
+            }
           }
         }
       }
@@ -401,6 +447,9 @@ export class AnthropicMessagesAdapter
         const toolUseIds = new Set<string>();
         for (const block of msg.content) {
           if (block.type === "tool_use") {
+            if (toolUseIds.has(block.id)) {
+              errors.push(`Message ${i}: duplicate tool_use "${block.id}".`);
+            }
             toolUseIds.add(block.id);
           }
         }

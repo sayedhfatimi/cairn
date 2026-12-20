@@ -65,6 +65,12 @@ import {
   type TurnId,
 } from "../domain/ids.js";
 import {
+  createStateSnapshot,
+  isValidStateSnapshot,
+  restoreStateFromSnapshot,
+  type SessionStateSnapshot,
+} from "../domain/snapshot.js";
+import {
   type CanonicalSessionState,
   createInitialState,
   fold,
@@ -89,7 +95,10 @@ import {
   type IdGenerator,
 } from "../ports/runtime.js";
 import type { SessionStore } from "../ports/session-store.js";
-import type { SummarizationPort } from "../ports/summarization.js";
+import type {
+  ConsolidationDraft,
+  SummarizationPort,
+} from "../ports/summarization.js";
 import { TokenCache } from "./token-cache.js";
 
 export interface OpenSessionOptions<TWireRequest> {
@@ -108,6 +117,12 @@ export interface OpenSessionOptions<TWireRequest> {
   readonly initialPlan?: { readonly content: string; readonly reason: string };
   readonly startInitialTask?: boolean;
   readonly initialTaskTitle?: string;
+  /**
+   * Optional automatic snapshot cadence (in committed events). When set to a positive integer
+   * and the underlying `SessionStore` implements `saveSnapshot()`, `ContextSession` persists
+   * a folded state checkpoint every N events without mutating the canonical event log.
+   */
+  readonly snapshotIntervalEvents?: number;
 }
 
 export interface ResumeSessionOptions<TWireRequest> {
@@ -120,6 +135,10 @@ export interface ResumeSessionOptions<TWireRequest> {
   readonly clock?: Clock;
   readonly idGenerator?: IdGenerator;
   readonly tokenCache?: TokenCache;
+  /**
+   * Optional automatic snapshot cadence (in committed events) when `store.saveSnapshot()` is available.
+   */
+  readonly snapshotIntervalEvents?: number;
 }
 
 export interface PrepareRequestOptions {
@@ -176,6 +195,22 @@ export class ContextSession<TWireRequest = unknown> {
   private readonly clock: Clock;
   private readonly idGenerator: IdGenerator;
   private readonly tokenCache: TokenCache;
+  private readonly snapshotIntervalEvents: number | undefined;
+  private lastSnapshotSeq: number;
+  private opQueue: Promise<void> = Promise.resolve();
+
+  private enqueue<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.opQueue.then(fn, fn);
+    this.opQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private get tokenCacheKey(): string {
+    return `${this.provider.id}:${this.provider.modelId}`;
+  }
 
   private constructor(params: {
     readonly state: CanonicalSessionState;
@@ -188,6 +223,8 @@ export class ContextSession<TWireRequest = unknown> {
     readonly clock: Clock;
     readonly idGenerator: IdGenerator;
     readonly tokenCache: TokenCache;
+    readonly snapshotIntervalEvents?: number;
+    readonly lastSnapshotSeq?: number;
   }) {
     this.currentState = params.state;
     this.sessionId = params.sessionId;
@@ -199,11 +236,22 @@ export class ContextSession<TWireRequest = unknown> {
     this.clock = params.clock;
     this.idGenerator = params.idGenerator;
     this.tokenCache = params.tokenCache;
+    this.snapshotIntervalEvents = params.snapshotIntervalEvents;
+    this.lastSnapshotSeq = params.lastSnapshotSeq ?? 0;
+  }
+
+  private static validateSnapshotInterval(value: number | undefined): void {
+    if (value !== undefined && (!Number.isInteger(value) || value < 0)) {
+      throw new InvariantViolationError(
+        `snapshotIntervalEvents must be a non-negative integer (got ${String(value)}).`,
+      );
+    }
   }
 
   static async open<TWireRequest>(
     options: OpenSessionOptions<TWireRequest>,
   ): Promise<ContextSession<TWireRequest>> {
+    ContextSession.validateSnapshotInterval(options.snapshotIntervalEvents);
     const clock = options.clock ?? defaultClock;
     const idGenerator = options.idGenerator ?? createDefaultIdGenerator();
     const tokenCache = options.tokenCache ?? new TokenCache();
@@ -213,7 +261,9 @@ export class ContextSession<TWireRequest = unknown> {
     };
     const now = clock.now();
     const startInitialTask = options.startInitialTask ?? true;
-    const initialTaskId = asTaskId(idGenerator.next("task"));
+    const initialTaskId = startInitialTask
+      ? asTaskId(idGenerator.next("task"))
+      : asTaskId("session");
 
     const events: CanonicalEvent[] = [
       {
@@ -255,7 +305,7 @@ export class ContextSession<TWireRequest = unknown> {
     const state = foldAll(events, createInitialState());
     await options.store.appendEvents(options.sessionId, 0, events);
 
-    return new ContextSession({
+    const session = new ContextSession({
       state,
       sessionId: options.sessionId,
       store: options.store,
@@ -270,19 +320,81 @@ export class ContextSession<TWireRequest = unknown> {
       clock,
       idGenerator,
       tokenCache,
+      ...(options.snapshotIntervalEvents !== undefined
+        ? { snapshotIntervalEvents: options.snapshotIntervalEvents }
+        : {}),
+      lastSnapshotSeq: 0,
     });
+    await session.maybeAutoSnapshotUnlocked();
+    if (options.planMirror !== undefined && state.livingPlan !== null) {
+      await options.planMirror.write(state.livingPlan);
+    }
+    return session;
   }
 
   static async resume<TWireRequest>(
     options: ResumeSessionOptions<TWireRequest>,
   ): Promise<ContextSession<TWireRequest>> {
-    const events = await options.store.loadEvents(options.sessionId);
-    if (events.length === 0) {
-      throw new InvariantViolationError(
-        `Cannot resume session "${options.sessionId}": no events found in SessionStore.`,
-      );
+    ContextSession.validateSnapshotInterval(options.snapshotIntervalEvents);
+    let state: CanonicalSessionState | null = null;
+    let lastSnapshotSeq = 0;
+
+    if (
+      options.store.loadSnapshot !== undefined &&
+      (await options.store.exists(options.sessionId))
+    ) {
+      let rawSnapshot: SessionStateSnapshot | null = null;
+      try {
+        rawSnapshot = await options.store.loadSnapshot(options.sessionId);
+      } catch {
+        rawSnapshot = null;
+      }
+
+      if (isValidStateSnapshot(rawSnapshot, options.sessionId)) {
+        try {
+          const baseState = restoreStateFromSnapshot(rawSnapshot);
+          // Load from seq - 1 so we verify the snapshot's anchor event (seq AND eventId)
+          // still exists in the canonical event log (detecting truncated/rolled-back or
+          // recreated session streams).
+          const tailEvents = await options.store.loadEvents(options.sessionId, {
+            afterSeq: rawSnapshot.seq - 1,
+          });
+          const hasAnchor = tailEvents.some(
+            (e) =>
+              e.seq === rawSnapshot.seq &&
+              e.eventId === rawSnapshot.anchorEventId,
+          );
+          if (hasAnchor) {
+            const delta = tailEvents.filter((e) => e.seq > rawSnapshot.seq);
+            state = foldAll(delta, baseState);
+            lastSnapshotSeq = rawSnapshot.seq;
+          } else {
+            state = null;
+            lastSnapshotSeq = 0;
+          }
+        } catch {
+          // Canonical event log is authoritative; fall back cleanly to full replay on mismatch.
+          state = null;
+          lastSnapshotSeq = 0;
+        }
+      }
     }
-    const state = foldAll(events, createInitialState());
+
+    if (state === null) {
+      const events = await options.store.loadEvents(options.sessionId);
+      if (events.length === 0) {
+        throw new InvariantViolationError(
+          `Cannot resume session "${options.sessionId}": no events found in SessionStore.`,
+        );
+      }
+      state = foldAll(events, createInitialState());
+      if (state.sessionId !== options.sessionId) {
+        throw new InvariantViolationError(
+          `SessionStore returned events for session "${String(state.sessionId)}" when resuming "${options.sessionId}".`,
+        );
+      }
+    }
+
     return new ContextSession({
       state,
       sessionId: options.sessionId,
@@ -298,7 +410,50 @@ export class ContextSession<TWireRequest = unknown> {
       clock: options.clock ?? defaultClock,
       idGenerator: options.idGenerator ?? createDefaultIdGenerator(),
       tokenCache: options.tokenCache ?? new TokenCache(),
+      ...(options.snapshotIntervalEvents !== undefined
+        ? { snapshotIntervalEvents: options.snapshotIntervalEvents }
+        : {}),
+      lastSnapshotSeq,
     });
+  }
+
+  /**
+   * Explicitly persists a folded `SessionStateSnapshot` checkpoint if the underlying
+   * `SessionStore` implements `saveSnapshot()`. Returns `null` when unsupported.
+   */
+  async saveSnapshot(): Promise<SessionStateSnapshot | null> {
+    return this.enqueue(() => this.saveSnapshotUnlocked());
+  }
+
+  private async saveSnapshotUnlocked(): Promise<SessionStateSnapshot | null> {
+    if (this.store.saveSnapshot === undefined) {
+      return null;
+    }
+    const snapshot = createStateSnapshot(this.currentState, this.clock.now());
+    await this.store.saveSnapshot(snapshot);
+    this.lastSnapshotSeq = Math.max(this.lastSnapshotSeq, snapshot.seq);
+    return snapshot;
+  }
+
+  private async maybeAutoSnapshotUnlocked(): Promise<void> {
+    if (
+      this.snapshotIntervalEvents === undefined ||
+      !Number.isInteger(this.snapshotIntervalEvents) ||
+      this.snapshotIntervalEvents <= 0 ||
+      this.store.saveSnapshot === undefined
+    ) {
+      return;
+    }
+    if (
+      this.currentState.lastSeq - this.lastSnapshotSeq >=
+      this.snapshotIntervalEvents
+    ) {
+      try {
+        await this.saveSnapshotUnlocked();
+      } catch {
+        // Auto-checkpointing is best-effort; canonical events are already persisted.
+      }
+    }
   }
 
   get state(): CanonicalSessionState {
@@ -310,44 +465,50 @@ export class ContextSession<TWireRequest = unknown> {
   }
 
   async updateBudget(patch: Partial<BudgetConfig>): Promise<BudgetConfig> {
-    const nextBudget: BudgetConfig = {
-      ...this.currentState.budget,
-      ...patch,
-    };
-    const event: CanonicalEvent = {
-      eventId: asEventId(this.idGenerator.next("ev")),
-      seq: this.currentState.lastSeq + 1,
-      timestamp: this.clock.now(),
-      schemaVersion: CAIRN_SCHEMA_VERSION,
-      type: "BudgetUpdated",
-      budget: nextBudget,
-    };
-    await this.commitEvents([event]);
-    return this.currentState.budget;
+    return this.enqueue(async () => {
+      const nextBudget: BudgetConfig = {
+        ...this.currentState.budget,
+        ...patch,
+      };
+      const event: CanonicalEvent = {
+        eventId: asEventId(this.idGenerator.next("ev")),
+        seq: this.currentState.lastSeq + 1,
+        timestamp: this.clock.now(),
+        schemaVersion: CAIRN_SCHEMA_VERSION,
+        type: "BudgetUpdated",
+        budget: nextBudget,
+      };
+      await this.commitEventsUnlocked([event]);
+      return this.currentState.budget;
+    });
   }
 
   async setApprovalMode(approvalMode: ApprovalMode): Promise<void> {
-    const event: CanonicalEvent = {
-      eventId: asEventId(this.idGenerator.next("ev")),
-      seq: this.currentState.lastSeq + 1,
-      timestamp: this.clock.now(),
-      schemaVersion: CAIRN_SCHEMA_VERSION,
-      type: "PolicyUpdated",
-      approvalMode,
-    };
-    await this.commitEvents([event]);
+    return this.enqueue(async () => {
+      const event: CanonicalEvent = {
+        eventId: asEventId(this.idGenerator.next("ev")),
+        seq: this.currentState.lastSeq + 1,
+        timestamp: this.clock.now(),
+        schemaVersion: CAIRN_SCHEMA_VERSION,
+        type: "PolicyUpdated",
+        approvalMode,
+      };
+      await this.commitEventsUnlocked([event]);
+    });
   }
 
   async setColdCacheMode(coldCacheMode: ColdCacheMode): Promise<void> {
-    const event: CanonicalEvent = {
-      eventId: asEventId(this.idGenerator.next("ev")),
-      seq: this.currentState.lastSeq + 1,
-      timestamp: this.clock.now(),
-      schemaVersion: CAIRN_SCHEMA_VERSION,
-      type: "PolicyUpdated",
-      coldCacheMode,
-    };
-    await this.commitEvents([event]);
+    return this.enqueue(async () => {
+      const event: CanonicalEvent = {
+        eventId: asEventId(this.idGenerator.next("ev")),
+        seq: this.currentState.lastSeq + 1,
+        timestamp: this.clock.now(),
+        schemaVersion: CAIRN_SCHEMA_VERSION,
+        type: "PolicyUpdated",
+        coldCacheMode,
+      };
+      await this.commitEventsUnlocked([event]);
+    });
   }
 
   switchProvider<TNextWire>(
@@ -364,22 +525,29 @@ export class ContextSession<TWireRequest = unknown> {
       clock: this.clock,
       idGenerator: this.idGenerator,
       tokenCache: this.tokenCache,
+      ...(this.snapshotIntervalEvents !== undefined
+        ? { snapshotIntervalEvents: this.snapshotIntervalEvents }
+        : {}),
+      lastSnapshotSeq: this.lastSnapshotSeq,
     });
   }
 
-  private async commitEvents(events: readonly CanonicalEvent[]): Promise<void> {
+  private async commitEventsUnlocked(
+    events: readonly CanonicalEvent[],
+  ): Promise<void> {
     if (events.length === 0) return;
     const expectedSeq = this.currentState.lastSeq;
     const nextState = foldAll(events, this.currentState);
     await this.store.appendEvents(this.sessionId, expectedSeq, events);
     this.currentState = nextState;
+    await this.maybeAutoSnapshotUnlocked();
   }
 
-  private async ensureActiveTask(): Promise<TaskId> {
+  private async ensureActiveTaskUnlocked(): Promise<TaskId> {
     if (this.currentState.activeTaskId !== null) {
       return this.currentState.activeTaskId;
     }
-    return this.startTask();
+    return this.startTaskUnlocked();
   }
 
   private currentSourceTaskId(): TaskId {
@@ -536,7 +704,7 @@ export class ContextSession<TWireRequest = unknown> {
       );
     }
 
-    await this.tokenCache.prime(this.provider.modelId, texts, (t) =>
+    await this.tokenCache.prime(this.tokenCacheKey, texts, (t) =>
       this.provider.countTokens(t),
     );
   }
@@ -567,11 +735,11 @@ export class ContextSession<TWireRequest = unknown> {
       }
     }
 
-    await this.tokenCache.prime(this.provider.modelId, rawContents, (t) =>
+    await this.tokenCache.prime(this.tokenCacheKey, rawContents, (t) =>
       this.provider.countTokens(t),
     );
 
-    const lookup = this.tokenCache.createSyncLookup(this.provider.modelId);
+    const lookup = this.tokenCache.createSyncLookup(this.tokenCacheKey);
     const placeholders: string[] = [];
     for (const item of placeholderPairs) {
       const originalTokens = lookup(item.content);
@@ -586,7 +754,7 @@ export class ContextSession<TWireRequest = unknown> {
       );
     }
 
-    await this.tokenCache.prime(this.provider.modelId, placeholders, (t) =>
+    await this.tokenCache.prime(this.tokenCacheKey, placeholders, (t) =>
       this.provider.countTokens(t),
     );
   }
@@ -604,7 +772,7 @@ export class ContextSession<TWireRequest = unknown> {
       capabilities: this.provider.capabilities,
       modelId: this.provider.modelId,
       now,
-      countTokens: this.tokenCache.createSyncLookup(this.provider.modelId),
+      countTokens: this.tokenCache.createSyncLookup(this.tokenCacheKey),
       acknowledgeColdCache,
     });
   }
@@ -614,50 +782,33 @@ export class ContextSession<TWireRequest = unknown> {
     pendingInput?: readonly TextBlock[],
     options: PrepareRequestOptions = {},
   ): Promise<PrepareRequestResult<TWireRequest>> {
-    const now = this.clock.now();
-    const acknowledgeColdCache = options.acknowledgeColdCache ?? false;
-    const autoCompact = options.autoCompact ?? true;
+    return this.enqueue(async () => {
+      let now = this.clock.now();
+      const acknowledgeColdCache = options.acknowledgeColdCache ?? false;
+      const autoCompact = options.autoCompact ?? true;
 
-    await this.primeForCompilation(harnessHeader, pendingInput);
-    let compiled = this.compileSync(
-      harnessHeader,
-      pendingInput,
-      now,
-      acknowledgeColdCache,
-    );
+      await this.primeForCompilation(harnessHeader, pendingInput);
+      let compiled = this.compileSync(
+        harnessHeader,
+        pendingInput,
+        now,
+        acknowledgeColdCache,
+      );
 
-    const shouldAutoRelieve =
-      autoCompact &&
-      ((compiled.status === "ready" && compiled.needsCompaction) ||
-        (compiled.status === "blocked" &&
-          compiled.reason.kind === "BudgetConflict" &&
-          compiled.reason.cause === "working_material_overflow"));
+      const shouldAutoRelieve =
+        autoCompact &&
+        ((compiled.status === "ready" && compiled.needsCompaction) ||
+          (compiled.status === "blocked" &&
+            compiled.reason.kind === "BudgetConflict" &&
+            compiled.reason.cause === "working_material_overflow"));
 
-    if (shouldAutoRelieve) {
-      // Stage 1 first (deterministic, zero LLM tokens)
-      const stage1 = await this.compactWorkingMaterial({ runStage2: false });
-      if (stage1.stage1MaskedCount > 0) {
-        await this.primeForCompilation(harnessHeader, pendingInput);
-        compiled = this.compileSync(
-          harnessHeader,
-          pendingInput,
-          now,
-          acknowledgeColdCache,
-        );
-      }
-
-      const stillNeedsStage2 =
-        (compiled.status === "ready" && compiled.needsCompaction) ||
-        (compiled.status === "blocked" &&
-          compiled.reason.kind === "BudgetConflict" &&
-          compiled.reason.cause === "working_material_overflow");
-
-      if (stillNeedsStage2) {
-        const stage2 = await this.compactWorkingMaterial({
-          runStage1: false,
-          runStage2: true,
+      if (shouldAutoRelieve) {
+        // Stage 1 first (deterministic, zero LLM tokens)
+        const stage1 = await this.compactWorkingMaterialUnlocked({
+          runStage2: false,
         });
-        if (stage2.stage2SpansCompacted > 0) {
+        if (stage1.stage1MaskedCount > 0) {
+          now = this.clock.now();
           await this.primeForCompilation(harnessHeader, pendingInput);
           compiled = this.compileSync(
             harnessHeader,
@@ -666,53 +817,81 @@ export class ContextSession<TWireRequest = unknown> {
             acknowledgeColdCache,
           );
         }
-      }
-    }
 
-    if (compiled.status === "blocked") {
-      if (compiled.reason.kind === "BudgetConflict") {
-        await this.governance?.presentBudgetConflict?.(compiled.reason);
+        const stillNeedsStage2 =
+          (compiled.status === "ready" && compiled.needsCompaction) ||
+          (compiled.status === "blocked" &&
+            compiled.reason.kind === "BudgetConflict" &&
+            compiled.reason.cause === "working_material_overflow");
+
+        if (stillNeedsStage2) {
+          const stage2 = await this.compactWorkingMaterialUnlocked({
+            runStage1: false,
+            runStage2: true,
+          });
+          if (stage2.stage2SpansCompacted > 0) {
+            now = this.clock.now();
+            await this.primeForCompilation(harnessHeader, pendingInput);
+            compiled = this.compileSync(
+              harnessHeader,
+              pendingInput,
+              now,
+              acknowledgeColdCache,
+            );
+          }
+        }
       }
+
+      if (compiled.status === "blocked") {
+        if (compiled.reason.kind === "BudgetConflict") {
+          await this.governance?.presentBudgetConflict?.(compiled.reason);
+        }
+        return {
+          status: "blocked",
+          reason: compiled.reason,
+          telemetry: compiled.telemetry,
+          advisories: compiled.advisories,
+        };
+      }
+
+      const serialized = this.provider.serialize(compiled.projection);
+      if (this.provider.validateWireRequest !== undefined) {
+        const errors = this.provider.validateWireRequest(serialized);
+        if (errors.length > 0) {
+          throw new InvariantViolationError(
+            `ProviderAdapter "${this.provider.id}" wire validation failed: ${errors.join("; ")}`,
+          );
+        }
+      }
+
+      const telemetryNow = this.clock.now();
+      const telemetryEvent: CanonicalEvent = {
+        eventId: asEventId(this.idGenerator.next("ev")),
+        seq: this.currentState.lastSeq + 1,
+        timestamp: telemetryNow,
+        schemaVersion: CAIRN_SCHEMA_VERSION,
+        type: "RequestPreparedTelemetry",
+        requestId: asRequestId(this.idGenerator.next("req")),
+        modelId: this.provider.modelId,
+        prefixFingerprint: compiled.projection.prefixFingerprint,
+      };
+      await this.commitEventsUnlocked([telemetryEvent]);
+
       return {
-        status: "blocked",
-        reason: compiled.reason,
+        status: "ready",
+        projection: compiled.projection,
+        serialized,
         telemetry: compiled.telemetry,
         advisories: compiled.advisories,
       };
-    }
-
-    const serialized = this.provider.serialize(compiled.projection);
-    if (this.provider.validateWireRequest !== undefined) {
-      const errors = this.provider.validateWireRequest(serialized);
-      if (errors.length > 0) {
-        throw new InvariantViolationError(
-          `ProviderAdapter "${this.provider.id}" wire validation failed: ${errors.join("; ")}`,
-        );
-      }
-    }
-
-    const telemetryEvent: CanonicalEvent = {
-      eventId: asEventId(this.idGenerator.next("ev")),
-      seq: this.currentState.lastSeq + 1,
-      timestamp: now,
-      schemaVersion: CAIRN_SCHEMA_VERSION,
-      type: "RequestPreparedTelemetry",
-      requestId: asRequestId(this.idGenerator.next("req")),
-      modelId: this.provider.modelId,
-      prefixFingerprint: compiled.projection.prefixFingerprint,
-    };
-    await this.commitEvents([telemetryEvent]);
-
-    return {
-      status: "ready",
-      projection: compiled.projection,
-      serialized,
-      telemetry: compiled.telemetry,
-      advisories: compiled.advisories,
-    };
+    });
   }
 
   async startTask(title?: string): Promise<TaskId> {
+    return this.enqueue(() => this.startTaskUnlocked(title));
+  }
+
+  private async startTaskUnlocked(title?: string): Promise<TaskId> {
     const taskId = asTaskId(this.idGenerator.next("task"));
     const event: CanonicalEvent = {
       eventId: asEventId(this.idGenerator.next("ev")),
@@ -723,7 +902,7 @@ export class ContextSession<TWireRequest = unknown> {
       taskId,
       ...(title !== undefined ? { title } : {}),
     };
-    await this.commitEvents([event]);
+    await this.commitEventsUnlocked([event]);
     return taskId;
   }
 
@@ -731,7 +910,16 @@ export class ContextSession<TWireRequest = unknown> {
     turnGroup: AtomicTurnGroup,
     usageTelemetry?: UsageTelemetry,
   ): Promise<void> {
-    const taskId = await this.ensureActiveTask();
+    return this.enqueue(() =>
+      this.recordTurnUnlocked(turnGroup, usageTelemetry),
+    );
+  }
+
+  private async recordTurnUnlocked(
+    turnGroup: AtomicTurnGroup,
+    usageTelemetry?: UsageTelemetry,
+  ): Promise<void> {
+    const taskId = await this.ensureActiveTaskUnlocked();
     const event: CanonicalEvent = {
       eventId: asEventId(this.idGenerator.next("ev")),
       seq: this.currentState.lastSeq + 1,
@@ -742,14 +930,16 @@ export class ContextSession<TWireRequest = unknown> {
       turnGroup,
       ...(usageTelemetry !== undefined ? { usageTelemetry } : {}),
     };
-    await this.commitEvents([event]);
+    await this.commitEventsUnlocked([event]);
   }
 
   async recordResponse(
     assistantTurn: AtomicTurnGroup,
     usageTelemetry?: UsageTelemetry,
   ): Promise<void> {
-    return this.recordTurn(assistantTurn, usageTelemetry);
+    return this.enqueue(() =>
+      this.recordTurnUnlocked(assistantTurn, usageTelemetry),
+    );
   }
 
   async pin(params: {
@@ -757,38 +947,40 @@ export class ContextSession<TWireRequest = unknown> {
     readonly content: string;
     readonly provenance?: Partial<PinProvenance>;
   }): Promise<PinId> {
-    const pinId = asPinId(this.idGenerator.next("pin"));
-    const sourceTaskId =
-      params.provenance?.sourceTaskId ?? this.currentSourceTaskId();
-    const placement =
-      this.currentState.activeTaskId !== null ? "in-place" : "consolidated";
+    return this.enqueue(async () => {
+      const pinId = asPinId(this.idGenerator.next("pin"));
+      const createdTaskId = this.currentSourceTaskId();
+      const sourceTaskId = params.provenance?.sourceTaskId ?? createdTaskId;
+      const placement =
+        this.currentState.activeTaskId !== null ? "in-place" : "consolidated";
 
-    const event: CanonicalEvent = {
-      eventId: asEventId(this.idGenerator.next("ev")),
-      seq: this.currentState.lastSeq + 1,
-      timestamp: this.clock.now(),
-      schemaVersion: CAIRN_SCHEMA_VERSION,
-      type: "PinCreated",
-      pinId,
-      kind: params.kind,
-      content: params.content,
-      placement,
-      provenance: {
-        sourceTaskId,
-        ...(params.provenance?.sourceTurnId !== undefined
-          ? { sourceTurnId: params.provenance.sourceTurnId }
-          : {}),
-        ...(params.provenance?.toolCallId !== undefined
-          ? { toolCallId: params.provenance.toolCallId }
-          : {}),
-        ...(params.provenance?.excerptRange !== undefined
-          ? { excerptRange: params.provenance.excerptRange }
-          : {}),
-      },
-      createdTaskId: sourceTaskId,
-    };
-    await this.commitEvents([event]);
-    return pinId;
+      const event: CanonicalEvent = {
+        eventId: asEventId(this.idGenerator.next("ev")),
+        seq: this.currentState.lastSeq + 1,
+        timestamp: this.clock.now(),
+        schemaVersion: CAIRN_SCHEMA_VERSION,
+        type: "PinCreated",
+        pinId,
+        kind: params.kind,
+        content: params.content,
+        placement,
+        provenance: {
+          sourceTaskId,
+          ...(params.provenance?.sourceTurnId !== undefined
+            ? { sourceTurnId: params.provenance.sourceTurnId }
+            : {}),
+          ...(params.provenance?.toolCallId !== undefined
+            ? { toolCallId: params.provenance.toolCallId }
+            : {}),
+          ...(params.provenance?.excerptRange !== undefined
+            ? { excerptRange: params.provenance.excerptRange }
+            : {}),
+        },
+        createdTaskId,
+      };
+      await this.commitEventsUnlocked([event]);
+      return pinId;
+    });
   }
 
   async proposePin(params: {
@@ -796,9 +988,17 @@ export class ContextSession<TWireRequest = unknown> {
     readonly content: string;
     readonly provenance?: Partial<PinProvenance>;
   }): Promise<ProposalId> {
+    return this.enqueue(() => this.proposePinUnlocked(params));
+  }
+
+  private async proposePinUnlocked(params: {
+    readonly kind: PinKind;
+    readonly content: string;
+    readonly provenance?: Partial<PinProvenance>;
+  }): Promise<ProposalId> {
     const proposalId = asProposalId(this.idGenerator.next("prop"));
-    const sourceTaskId =
-      params.provenance?.sourceTaskId ?? this.currentSourceTaskId();
+    const createdTaskId = this.currentSourceTaskId();
+    const sourceTaskId = params.provenance?.sourceTaskId ?? createdTaskId;
 
     const event: CanonicalEvent = {
       eventId: asEventId(this.idGenerator.next("ev")),
@@ -824,9 +1024,9 @@ export class ContextSession<TWireRequest = unknown> {
           ? { excerptRange: params.provenance.excerptRange }
           : {}),
       },
-      createdTaskId: sourceTaskId,
+      createdTaskId,
     };
-    await this.commitEvents([event]);
+    await this.commitEventsUnlocked([event]);
     return proposalId;
   }
 
@@ -835,16 +1035,18 @@ export class ContextSession<TWireRequest = unknown> {
     readonly guidance?: string;
     readonly provenance?: Partial<PinProvenance>;
   }): Promise<ProposalId> {
-    const distilled = await this.summarizer.distillPin({
-      sourceText: params.sourceText,
-      ...(params.guidance !== undefined ? { guidance: params.guidance } : {}),
-    });
-    return this.proposePin({
-      kind: "distilled",
-      content: distilled.content,
-      ...(params.provenance !== undefined
-        ? { provenance: params.provenance }
-        : {}),
+    return this.enqueue(async () => {
+      const distilled = await this.summarizer.distillPin({
+        sourceText: params.sourceText,
+        ...(params.guidance !== undefined ? { guidance: params.guidance } : {}),
+      });
+      return this.proposePinUnlocked({
+        kind: "distilled",
+        content: distilled.content,
+        ...(params.provenance !== undefined
+          ? { provenance: params.provenance }
+          : {}),
+      });
     });
   }
 
@@ -855,34 +1057,36 @@ export class ContextSession<TWireRequest = unknown> {
       readonly provenance?: Partial<PinProvenance>;
     },
   ): Promise<ProposalId> {
-    const proposalId = asProposalId(this.idGenerator.next("prop"));
-    const sourceTaskId =
-      options?.provenance?.sourceTaskId ?? this.currentSourceTaskId();
+    return this.enqueue(async () => {
+      const proposalId = asProposalId(this.idGenerator.next("prop"));
+      const createdTaskId = this.currentSourceTaskId();
+      const sourceTaskId = options?.provenance?.sourceTaskId ?? createdTaskId;
 
-    const event: CanonicalEvent = {
-      eventId: asEventId(this.idGenerator.next("ev")),
-      seq: this.currentState.lastSeq + 1,
-      timestamp: this.clock.now(),
-      schemaVersion: CAIRN_SCHEMA_VERSION,
-      type: "ProposalCreated",
-      proposalId,
-      payload: {
-        kind: "lesson",
-        content,
-        ...(options?.replacesLessonIds !== undefined
-          ? { replacesLessonIds: options.replacesLessonIds }
-          : {}),
-      },
-      provenance: {
-        sourceTaskId,
-        ...(options?.provenance?.sourceTurnId !== undefined
-          ? { sourceTurnId: options.provenance.sourceTurnId }
-          : {}),
-      },
-      createdTaskId: sourceTaskId,
-    };
-    await this.commitEvents([event]);
-    return proposalId;
+      const event: CanonicalEvent = {
+        eventId: asEventId(this.idGenerator.next("ev")),
+        seq: this.currentState.lastSeq + 1,
+        timestamp: this.clock.now(),
+        schemaVersion: CAIRN_SCHEMA_VERSION,
+        type: "ProposalCreated",
+        proposalId,
+        payload: {
+          kind: "lesson",
+          content,
+          ...(options?.replacesLessonIds !== undefined
+            ? { replacesLessonIds: options.replacesLessonIds }
+            : {}),
+        },
+        provenance: {
+          sourceTaskId,
+          ...(options?.provenance?.sourceTurnId !== undefined
+            ? { sourceTurnId: options.provenance.sourceTurnId }
+            : {}),
+        },
+        createdTaskId,
+      };
+      await this.commitEventsUnlocked([event]);
+      return proposalId;
+    });
   }
 
   async proposePlanUpdate(
@@ -890,31 +1094,34 @@ export class ContextSession<TWireRequest = unknown> {
     reason: string,
     provenance?: Partial<PinProvenance>,
   ): Promise<ProposalId> {
-    const proposalId = asProposalId(this.idGenerator.next("prop"));
-    const sourceTaskId = provenance?.sourceTaskId ?? this.currentSourceTaskId();
+    return this.enqueue(async () => {
+      const proposalId = asProposalId(this.idGenerator.next("prop"));
+      const createdTaskId = this.currentSourceTaskId();
+      const sourceTaskId = provenance?.sourceTaskId ?? createdTaskId;
 
-    const event: CanonicalEvent = {
-      eventId: asEventId(this.idGenerator.next("ev")),
-      seq: this.currentState.lastSeq + 1,
-      timestamp: this.clock.now(),
-      schemaVersion: CAIRN_SCHEMA_VERSION,
-      type: "ProposalCreated",
-      proposalId,
-      payload: {
-        kind: "plan",
-        content,
-        reason,
-      },
-      provenance: {
-        sourceTaskId,
-        ...(provenance?.sourceTurnId !== undefined
-          ? { sourceTurnId: provenance.sourceTurnId }
-          : {}),
-      },
-      createdTaskId: sourceTaskId,
-    };
-    await this.commitEvents([event]);
-    return proposalId;
+      const event: CanonicalEvent = {
+        eventId: asEventId(this.idGenerator.next("ev")),
+        seq: this.currentState.lastSeq + 1,
+        timestamp: this.clock.now(),
+        schemaVersion: CAIRN_SCHEMA_VERSION,
+        type: "ProposalCreated",
+        proposalId,
+        payload: {
+          kind: "plan",
+          content,
+          reason,
+        },
+        provenance: {
+          sourceTaskId,
+          ...(provenance?.sourceTurnId !== undefined
+            ? { sourceTurnId: provenance.sourceTurnId }
+            : {}),
+        },
+        createdTaskId,
+      };
+      await this.commitEventsUnlocked([event]);
+      return proposalId;
+    });
   }
 
   async approveProposal(
@@ -926,104 +1133,115 @@ export class ContextSession<TWireRequest = unknown> {
       readonly replacesLessonIds?: readonly LessonId[];
     },
   ): Promise<void> {
-    const proposal = this.currentState.proposals.get(proposalId);
-    if (proposal === undefined) {
-      throw new InvariantViolationError(`Unknown proposal "${proposalId}".`);
-    }
+    return this.enqueue(async () => {
+      const proposal = this.currentState.proposals.get(proposalId);
+      if (proposal === undefined) {
+        throw new InvariantViolationError(`Unknown proposal "${proposalId}".`);
+      }
+      if (proposal.status !== "proposed") {
+        throw new InvariantViolationError(
+          `Proposal "${proposalId}" is already resolved (${proposal.status}).`,
+        );
+      }
 
-    let appliedArtifact: AppliedProposalArtifact;
-    if (proposal.payload.kind === "pin") {
-      const placement =
-        this.currentState.activeTaskId !== null &&
-        proposal.createdTaskId === this.currentState.activeTaskId
-          ? "in-place"
-          : "consolidated";
-      appliedArtifact = {
-        kind: "pin",
-        pinId: asPinId(this.idGenerator.next("pin")),
-        placement,
-        ...(edits?.editedContent !== undefined
-          ? { editedContent: edits.editedContent }
-          : {}),
-        ...(edits?.editedPinKind !== undefined
-          ? { editedPinKind: edits.editedPinKind }
-          : {}),
-      };
-    } else if (proposal.payload.kind === "lesson") {
-      const content = edits?.editedContent ?? proposal.payload.content;
-      const tokenCount = await this.tokenCache.count(
-        this.provider.modelId,
-        content,
-        (t) => this.provider.countTokens(t),
-      );
-      const replacesLessonIds =
-        edits?.replacesLessonIds ?? proposal.payload.replacesLessonIds;
-      appliedArtifact = {
-        kind: "lesson",
-        lessonId: asLessonId(this.idGenerator.next("lesson")),
-        tokenCount,
-        ...(edits?.editedContent !== undefined
-          ? { editedContent: edits.editedContent }
-          : {}),
-        ...(replacesLessonIds !== undefined ? { replacesLessonIds } : {}),
-      };
-    } else {
-      appliedArtifact = {
-        kind: "plan",
-        ...(edits?.editedContent !== undefined
-          ? { editedContent: edits.editedContent }
-          : {}),
-        ...(edits?.editedReason !== undefined
-          ? { editedReason: edits.editedReason }
-          : {}),
-      };
-    }
+      let appliedArtifact: AppliedProposalArtifact;
+      if (proposal.payload.kind === "pin") {
+        const placement =
+          this.currentState.activeTaskId !== null &&
+          proposal.createdTaskId === this.currentState.activeTaskId
+            ? "in-place"
+            : "consolidated";
+        appliedArtifact = {
+          kind: "pin",
+          pinId: asPinId(this.idGenerator.next("pin")),
+          placement,
+          ...(edits?.editedContent !== undefined
+            ? { editedContent: edits.editedContent }
+            : {}),
+          ...(edits?.editedPinKind !== undefined
+            ? { editedPinKind: edits.editedPinKind }
+            : {}),
+        };
+      } else if (proposal.payload.kind === "lesson") {
+        const content = edits?.editedContent ?? proposal.payload.content;
+        const tokenCount = await this.tokenCache.count(
+          this.tokenCacheKey,
+          content,
+          (t) => this.provider.countTokens(t),
+        );
+        const replacesLessonIds =
+          edits?.replacesLessonIds ?? proposal.payload.replacesLessonIds;
+        appliedArtifact = {
+          kind: "lesson",
+          lessonId: asLessonId(this.idGenerator.next("lesson")),
+          tokenCount,
+          ...(edits?.editedContent !== undefined
+            ? { editedContent: edits.editedContent }
+            : {}),
+          ...(replacesLessonIds !== undefined ? { replacesLessonIds } : {}),
+        };
+      } else {
+        appliedArtifact = {
+          kind: "plan",
+          ...(edits?.editedContent !== undefined
+            ? { editedContent: edits.editedContent }
+            : {}),
+          ...(edits?.editedReason !== undefined
+            ? { editedReason: edits.editedReason }
+            : {}),
+        };
+      }
 
-    const event: CanonicalEvent = {
-      eventId: asEventId(this.idGenerator.next("ev")),
-      seq: this.currentState.lastSeq + 1,
-      timestamp: this.clock.now(),
-      schemaVersion: CAIRN_SCHEMA_VERSION,
-      type: "ProposalResolved",
-      proposalId,
-      decision: "approved",
-      appliedArtifact,
-    };
-    await this.commitEvents([event]);
+      const event: CanonicalEvent = {
+        eventId: asEventId(this.idGenerator.next("ev")),
+        seq: this.currentState.lastSeq + 1,
+        timestamp: this.clock.now(),
+        schemaVersion: CAIRN_SCHEMA_VERSION,
+        type: "ProposalResolved",
+        proposalId,
+        decision: "approved",
+        appliedArtifact,
+      };
+      await this.commitEventsUnlocked([event]);
 
-    if (
-      proposal.payload.kind === "plan" &&
-      this.planMirror !== undefined &&
-      this.currentState.livingPlan !== null
-    ) {
-      await this.planMirror.write(this.currentState.livingPlan);
-    }
+      if (
+        proposal.payload.kind === "plan" &&
+        this.planMirror !== undefined &&
+        this.currentState.livingPlan !== null
+      ) {
+        await this.planMirror.write(this.currentState.livingPlan);
+      }
+    });
   }
 
   async rejectProposal(proposalId: ProposalId): Promise<void> {
-    const event: CanonicalEvent = {
-      eventId: asEventId(this.idGenerator.next("ev")),
-      seq: this.currentState.lastSeq + 1,
-      timestamp: this.clock.now(),
-      schemaVersion: CAIRN_SCHEMA_VERSION,
-      type: "ProposalResolved",
-      proposalId,
-      decision: "rejected",
-    };
-    await this.commitEvents([event]);
+    return this.enqueue(async () => {
+      const event: CanonicalEvent = {
+        eventId: asEventId(this.idGenerator.next("ev")),
+        seq: this.currentState.lastSeq + 1,
+        timestamp: this.clock.now(),
+        schemaVersion: CAIRN_SCHEMA_VERSION,
+        type: "ProposalResolved",
+        proposalId,
+        decision: "rejected",
+      };
+      await this.commitEventsUnlocked([event]);
+    });
   }
 
   async unpin(pinId: PinId, reason?: string): Promise<void> {
-    const event: CanonicalEvent = {
-      eventId: asEventId(this.idGenerator.next("ev")),
-      seq: this.currentState.lastSeq + 1,
-      timestamp: this.clock.now(),
-      schemaVersion: CAIRN_SCHEMA_VERSION,
-      type: "PinUnpinned",
-      pinId,
-      ...(reason !== undefined ? { reason } : {}),
-    };
-    await this.commitEvents([event]);
+    return this.enqueue(async () => {
+      const event: CanonicalEvent = {
+        eventId: asEventId(this.idGenerator.next("ev")),
+        seq: this.currentState.lastSeq + 1,
+        timestamp: this.clock.now(),
+        schemaVersion: CAIRN_SCHEMA_VERSION,
+        type: "PinUnpinned",
+        pinId,
+        ...(reason !== undefined ? { reason } : {}),
+      };
+      await this.commitEventsUnlocked([event]);
+    });
   }
 
   async supersedePin(
@@ -1035,36 +1253,39 @@ export class ContextSession<TWireRequest = unknown> {
       readonly reason?: string;
     },
   ): Promise<PinId> {
-    const newPinId = asPinId(this.idGenerator.next("pin"));
-    const sourceTaskId =
-      replacement.provenance?.sourceTaskId ?? this.currentSourceTaskId();
+    return this.enqueue(async () => {
+      const newPinId = asPinId(this.idGenerator.next("pin"));
+      const createdTaskId = this.currentSourceTaskId();
+      const sourceTaskId =
+        replacement.provenance?.sourceTaskId ?? createdTaskId;
 
-    const event: CanonicalEvent = {
-      eventId: asEventId(this.idGenerator.next("ev")),
-      seq: this.currentState.lastSeq + 1,
-      timestamp: this.clock.now(),
-      schemaVersion: CAIRN_SCHEMA_VERSION,
-      type: "PinSuperseded",
-      oldPinId,
-      newPinId,
-      newPinKind: replacement.kind,
-      newContent: replacement.content,
-      provenance: {
-        sourceTaskId,
-        ...(replacement.provenance?.sourceTurnId !== undefined
-          ? { sourceTurnId: replacement.provenance.sourceTurnId }
+      const event: CanonicalEvent = {
+        eventId: asEventId(this.idGenerator.next("ev")),
+        seq: this.currentState.lastSeq + 1,
+        timestamp: this.clock.now(),
+        schemaVersion: CAIRN_SCHEMA_VERSION,
+        type: "PinSuperseded",
+        oldPinId,
+        newPinId,
+        newPinKind: replacement.kind,
+        newContent: replacement.content,
+        provenance: {
+          sourceTaskId,
+          ...(replacement.provenance?.sourceTurnId !== undefined
+            ? { sourceTurnId: replacement.provenance.sourceTurnId }
+            : {}),
+          ...(replacement.provenance?.toolCallId !== undefined
+            ? { toolCallId: replacement.provenance.toolCallId }
+            : {}),
+        },
+        createdTaskId,
+        ...(replacement.reason !== undefined
+          ? { reason: replacement.reason }
           : {}),
-        ...(replacement.provenance?.toolCallId !== undefined
-          ? { toolCallId: replacement.provenance.toolCallId }
-          : {}),
-      },
-      createdTaskId: sourceTaskId,
-      ...(replacement.reason !== undefined
-        ? { reason: replacement.reason }
-        : {}),
-    };
-    await this.commitEvents([event]);
-    return newPinId;
+      };
+      await this.commitEventsUnlocked([event]);
+      return newPinId;
+    });
   }
 
   async updatePlan(
@@ -1072,25 +1293,27 @@ export class ContextSession<TWireRequest = unknown> {
     reason: string,
     sourceTurnId?: TurnId,
   ): Promise<void> {
-    const event: CanonicalEvent = {
-      eventId: asEventId(this.idGenerator.next("ev")),
-      seq: this.currentState.lastSeq + 1,
-      timestamp: this.clock.now(),
-      schemaVersion: CAIRN_SCHEMA_VERSION,
-      type: "PlanUpdated",
-      content,
-      reason,
-      sourceTaskId: this.currentSourceTaskId(),
-      ...(sourceTurnId !== undefined ? { sourceTurnId } : {}),
-      ...(this.planMirror !== undefined ? { mirrorSynced: true } : {}),
-    };
-    await this.commitEvents([event]);
-    if (
-      this.planMirror !== undefined &&
-      this.currentState.livingPlan !== null
-    ) {
-      await this.planMirror.write(this.currentState.livingPlan);
-    }
+    return this.enqueue(async () => {
+      const event: CanonicalEvent = {
+        eventId: asEventId(this.idGenerator.next("ev")),
+        seq: this.currentState.lastSeq + 1,
+        timestamp: this.clock.now(),
+        schemaVersion: CAIRN_SCHEMA_VERSION,
+        type: "PlanUpdated",
+        content,
+        reason,
+        sourceTaskId: this.currentSourceTaskId(),
+        ...(sourceTurnId !== undefined ? { sourceTurnId } : {}),
+        ...(this.planMirror !== undefined ? { mirrorSynced: true } : {}),
+      };
+      await this.commitEventsUnlocked([event]);
+      if (
+        this.planMirror !== undefined &&
+        this.currentState.livingPlan !== null
+      ) {
+        await this.planMirror.write(this.currentState.livingPlan);
+      }
+    });
   }
 
   async addLesson(
@@ -1100,34 +1323,43 @@ export class ContextSession<TWireRequest = unknown> {
       readonly provenance?: LessonProvenance;
     },
   ): Promise<LessonId> {
-    const lessonId = asLessonId(this.idGenerator.next("lesson"));
-    const tokenCount = await this.tokenCache.count(
-      this.provider.modelId,
-      content,
-      (t) => this.provider.countTokens(t),
-    );
-    const event: CanonicalEvent = {
-      eventId: asEventId(this.idGenerator.next("ev")),
-      seq: this.currentState.lastSeq + 1,
-      timestamp: this.clock.now(),
-      schemaVersion: CAIRN_SCHEMA_VERSION,
-      type: "LessonAdded",
-      lessonId,
-      content,
-      tokenCount,
-      sourceTaskId: this.currentSourceTaskId(),
-      ...(options?.provenance !== undefined
-        ? { provenance: options.provenance }
-        : {}),
-      ...(options?.replacesLessonIds !== undefined
-        ? { replacesLessonIds: options.replacesLessonIds }
-        : {}),
-    };
-    await this.commitEvents([event]);
-    return lessonId;
+    return this.enqueue(async () => {
+      const lessonId = asLessonId(this.idGenerator.next("lesson"));
+      const tokenCount = await this.tokenCache.count(
+        this.tokenCacheKey,
+        content,
+        (t) => this.provider.countTokens(t),
+      );
+      const event: CanonicalEvent = {
+        eventId: asEventId(this.idGenerator.next("ev")),
+        seq: this.currentState.lastSeq + 1,
+        timestamp: this.clock.now(),
+        schemaVersion: CAIRN_SCHEMA_VERSION,
+        type: "LessonAdded",
+        lessonId,
+        content,
+        tokenCount,
+        sourceTaskId: this.currentSourceTaskId(),
+        ...(options?.provenance !== undefined
+          ? { provenance: options.provenance }
+          : {}),
+        ...(options?.replacesLessonIds !== undefined
+          ? { replacesLessonIds: options.replacesLessonIds }
+          : {}),
+      };
+      await this.commitEventsUnlocked([event]);
+      return lessonId;
+    });
   }
 
   async compactWorkingMaterial(options?: {
+    readonly runStage1?: boolean;
+    readonly runStage2?: boolean;
+  }): Promise<CompactWorkingMaterialResult> {
+    return this.enqueue(() => this.compactWorkingMaterialUnlocked(options));
+  }
+
+  private async compactWorkingMaterialUnlocked(options?: {
     readonly runStage1?: boolean;
     readonly runStage2?: boolean;
   }): Promise<CompactWorkingMaterialResult> {
@@ -1142,12 +1374,12 @@ export class ContextSession<TWireRequest = unknown> {
       await this.primeForStage1Masking();
       const maskPlan = planStage1MaskBatch({
         state: this.currentState,
-        countTokens: this.tokenCache.createSyncLookup(this.provider.modelId),
+        countTokens: this.tokenCache.createSyncLookup(this.tokenCacheKey),
         idGenerator: this.idGenerator,
         now: this.clock.now(),
       });
       if (maskPlan.shouldMask) {
-        await this.commitEvents([maskPlan.event]);
+        await this.commitEventsUnlocked([maskPlan.event]);
         stage1MaskedCount = maskPlan.event.targets.length;
         stage1ReclaimedTokens = maskPlan.totalReclaimableTokens;
       }
@@ -1173,7 +1405,7 @@ export class ContextSession<TWireRequest = unknown> {
           workingState = fold(workingState, ev);
           events.push(ev);
         }
-        await this.commitEvents(events);
+        await this.commitEventsUnlocked(events);
         stage2SpansCompacted = events.length;
       }
     }
@@ -1189,85 +1421,96 @@ export class ContextSession<TWireRequest = unknown> {
     readonly outcome: "completed" | "abandoned";
     readonly stubLine?: string;
   }): Promise<CloseTaskResult> {
-    const planned = planCloseTask({
-      state: this.currentState,
-      outcome: options.outcome,
-      ...(options.stubLine !== undefined ? { stubLine: options.stubLine } : {}),
-      idGenerator: this.idGenerator,
-      now: this.clock.now(),
+    return this.enqueue(async () => {
+      const planned = planCloseTask({
+        state: this.currentState,
+        outcome: options.outcome,
+        ...(options.stubLine !== undefined
+          ? { stubLine: options.stubLine }
+          : {}),
+        idGenerator: this.idGenerator,
+        now: this.clock.now(),
+      });
+      await this.commitEventsUnlocked([planned.event]);
+      return {
+        stubId: planned.event.stubId,
+        promotedPinIds: planned.promotedPinIds,
+        pendingProposals: planned.pendingProposals,
+      };
     });
-    await this.commitEvents([planned.event]);
-    return {
-      stubId: planned.event.stubId,
-      promotedPinIds: planned.promotedPinIds,
-      pendingProposals: planned.pendingProposals,
-    };
   }
 
   async restore(archiveRef: ArchiveRef): Promise<RestoreId> {
-    const event = planRestore({
-      state: this.currentState,
-      archiveRef,
-      idGenerator: this.idGenerator,
-      now: this.clock.now(),
+    return this.enqueue(async () => {
+      const event = planRestore({
+        state: this.currentState,
+        archiveRef,
+        idGenerator: this.idGenerator,
+        now: this.clock.now(),
+      });
+      await this.commitEventsUnlocked([event]);
+      return event.restoreId;
     });
-    await this.commitEvents([event]);
-    return event.restoreId;
   }
 
   async consolidatePins(options?: {
     readonly includeStubs?: boolean;
     readonly approved?: boolean;
   }): Promise<ConsolidatePinsResult> {
-    const activePins = [...this.currentState.pins.values()]
-      .filter((p) => p.status === "active" && p.placement === "consolidated")
-      .sort((a, b) => a.createdSeq - b.createdSeq);
+    return this.enqueue(async () => {
+      const activePins = [...this.currentState.pins.values()]
+        .filter((p) => p.status === "active" && p.placement === "consolidated")
+        .sort((a, b) => a.createdSeq - b.createdSeq);
 
-    if (activePins.length === 0) {
-      throw new InvariantViolationError(
-        "No active consolidated Zone 3 pins available to consolidate.",
-      );
-    }
+      if (activePins.length === 0) {
+        throw new InvariantViolationError(
+          "No active consolidated Zone 3 pins available to consolidate.",
+        );
+      }
 
-    const activeStubs =
-      options?.includeStubs === true
+      const includeStubs = options?.includeStubs === true;
+      const activeStubs = includeStubs
         ? [...this.currentState.stubs.values()]
             .filter((s) => s.status === "active")
             .sort((a, b) => a.createdSeq - b.createdSeq)
         : undefined;
 
-    const draft = await this.summarizer.draftConsolidation({
-      activePins,
-      ...(activeStubs !== undefined ? { taskStubs: activeStubs } : {}),
+      const rawDraft = await this.summarizer.draftConsolidation({
+        activePins,
+        ...(activeStubs !== undefined ? { taskStubs: activeStubs } : {}),
+      });
+      const draft: ConsolidationDraft = includeStubs
+        ? rawDraft
+        : { mergedPins: rawDraft.mergedPins };
+
+      const diff = buildConsolidationDiff(this.currentState, draft);
+
+      const isApproved =
+        options?.approved === true
+          ? true
+          : options?.approved === false
+            ? false
+            : ((await this.governance?.presentConsolidationDiff?.(diff)) ??
+              false);
+
+      if (!isApproved) {
+        return { committed: false, diff };
+      }
+
+      const commitEvent = planConsolidationCommit({
+        state: this.currentState,
+        draft,
+        idGenerator: this.idGenerator,
+        now: this.clock.now(),
+      });
+      await this.commitEventsUnlocked([commitEvent]);
+
+      return {
+        committed: true,
+        diff,
+        mergedPinIds: commitEvent.mergedPins.map((p) => p.pinId),
+      };
     });
-
-    const diff = buildConsolidationDiff(this.currentState, draft);
-
-    const isApproved =
-      options?.approved === true
-        ? true
-        : options?.approved === false
-          ? false
-          : ((await this.governance?.presentConsolidationDiff?.(diff)) ??
-            false);
-
-    if (!isApproved) {
-      return { committed: false, diff };
-    }
-
-    const commitEvent = planConsolidationCommit({
-      state: this.currentState,
-      draft,
-      idGenerator: this.idGenerator,
-      now: this.clock.now(),
-    });
-    await this.commitEvents([commitEvent]);
-
-    return {
-      committed: true,
-      diff,
-      mergedPinIds: commitEvent.mergedPins.map((p) => p.pinId),
-    };
   }
 
   exportHandoff(filter?: HandoffFilter): HandoffBundle {
@@ -1278,17 +1521,19 @@ export class ContextSession<TWireRequest = unknown> {
     bundle: HandoffBundle,
     options?: { readonly includePlanProposal?: boolean },
   ): Promise<IngestHandoffResult> {
-    const event = planHandoffIngest(this.currentState, bundle, {
-      idGenerator: this.idGenerator,
-      now: this.clock.now(),
-      ...(options?.includePlanProposal !== undefined
-        ? { includePlanProposal: options.includePlanProposal }
-        : {}),
+    return this.enqueue(async () => {
+      const event = planHandoffIngest(this.currentState, bundle, {
+        idGenerator: this.idGenerator,
+        now: this.clock.now(),
+        ...(options?.includePlanProposal !== undefined
+          ? { includePlanProposal: options.includePlanProposal }
+          : {}),
+      });
+      await this.commitEventsUnlocked([event]);
+      return {
+        stubId: event.stub.stubId,
+        proposalIds: event.proposals.map((p) => p.proposalId),
+      };
     });
-    await this.commitEvents([event]);
-    return {
-      stubId: event.stub.stubId,
-      proposalIds: event.proposals.map((p) => p.proposalId),
-    };
   }
 }

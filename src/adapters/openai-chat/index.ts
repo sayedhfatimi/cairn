@@ -61,7 +61,7 @@ export interface OpenAIChatCompletionsRequest {
 
 export interface OpenAIChatCompletionsResponse {
   readonly id?: string;
-  readonly model?: string;
+  readonly model?: string | null;
   readonly choices?: readonly {
     readonly finish_reason?: string | null;
     readonly message?: {
@@ -83,8 +83,10 @@ export interface OpenAIChatCompletionsResponse {
   readonly usage?: {
     readonly prompt_tokens?: number;
     readonly completion_tokens?: number;
-    readonly prompt_tokens_details?: { readonly cached_tokens?: number };
-  };
+    readonly prompt_tokens_details?: {
+      readonly cached_tokens?: number | null;
+    } | null;
+  } | null;
 }
 
 function safeParseToolArgs(raw: unknown): unknown {
@@ -129,7 +131,7 @@ export function parseOpenAIChatResponse(
     const callId =
       typeof call?.id === "string" && call.id.trim().length > 0
         ? call.id
-        : `chat-call-${i + 1}`;
+        : `${options.turnId}-call-${i + 1}`;
     toolUses.push({
       kind: "tool_use",
       toolCallId: asToolCallId(callId),
@@ -138,18 +140,18 @@ export function parseOpenAIChatResponse(
     });
   }
 
+  const cachedTokens = response.usage?.prompt_tokens_details?.cached_tokens;
   const usage: UsageTelemetry | null =
-    response.usage !== undefined
+    response.usage != null
       ? {
           inputTokens: response.usage.prompt_tokens ?? 0,
           outputTokens: response.usage.completion_tokens ?? 0,
-          ...(response.usage.prompt_tokens_details?.cached_tokens !== undefined
-            ? {
-                cacheReadTokens:
-                  response.usage.prompt_tokens_details.cached_tokens,
-              }
+          ...(typeof cachedTokens === "number" && Number.isFinite(cachedTokens)
+            ? { cacheReadTokens: cachedTokens }
             : {}),
-          ...(response.model !== undefined ? { modelId: response.model } : {}),
+          ...(typeof response.model === "string" && response.model.length > 0
+            ? { modelId: response.model }
+            : {}),
         }
       : null;
 
@@ -170,6 +172,11 @@ export interface OpenAIChatAdapterOptions {
   readonly maxTokens?: number;
   readonly maxContextWindow?: number;
   readonly cacheTTLMs?: number;
+  /**
+   * When true, merges Zones 1–3 into a single leading `system` message for local
+   * OpenAI-compatible Jinja templates (Ollama/vLLM/LM Studio) that reject multiple system messages.
+   */
+  readonly coalesceSystemMessages?: boolean;
   readonly countTokens?: (text: string) => number | Promise<number>;
 }
 
@@ -201,11 +208,13 @@ export class OpenAIChatCompletionsAdapter
   readonly modelId: string;
   readonly capabilities: ProviderCapabilities;
   private readonly maxTokens: number | undefined;
+  private readonly coalesceSystemMessages: boolean;
   private readonly counter: (text: string) => number | Promise<number>;
 
   constructor(options: OpenAIChatAdapterOptions) {
     this.modelId = options.modelId;
     this.maxTokens = options.maxTokens;
+    this.coalesceSystemMessages = options.coalesceSystemMessages ?? false;
     this.capabilities = {
       maxContextWindow: options.maxContextWindow ?? 128_000,
       cacheTTLMs: options.cacheTTLMs ?? 10 * 60 * 1_000,
@@ -223,6 +232,7 @@ export class OpenAIChatCompletionsAdapter
     const messages: OpenAIChatMessage[] = [];
 
     // Zones 1–3 serialize as stable leading system messages for prefix-cache compatibility across OpenAI-compatible providers
+    const systemSections: string[] = [];
     const headerParts: string[] = [projection.zone1Header.systemPrompt];
     if (
       projection.zone1Header.standingRules !== undefined &&
@@ -230,20 +240,25 @@ export class OpenAIChatCompletionsAdapter
     ) {
       headerParts.push(projection.zone1Header.standingRules.join("\n"));
     }
-    messages.push({ role: "system", content: headerParts.join("\n\n") });
+    systemSections.push(headerParts.join("\n\n"));
 
     if (projection.zone2LivingPlan !== null) {
-      messages.push({
-        role: "system",
-        content: formatZone2ForCounting(projection.zone2LivingPlan),
-      });
+      systemSections.push(formatZone2ForCounting(projection.zone2LivingPlan));
     }
 
     if (projection.zone3Survivors !== null) {
+      systemSections.push(formatZone3Section(projection.zone3Survivors));
+    }
+
+    if (this.coalesceSystemMessages) {
       messages.push({
         role: "system",
-        content: formatZone3Section(projection.zone3Survivors),
+        content: systemSections.join("\n\n"),
       });
+    } else {
+      for (const section of systemSections) {
+        messages.push({ role: "system", content: section });
+      }
     }
 
     for (const entry of projection.zone4WorkingMaterial) {
@@ -274,7 +289,7 @@ export class OpenAIChatCompletionsAdapter
                 type: "function",
                 function: {
                   name: u.name,
-                  arguments: canonicalStringify(u.input),
+                  arguments: canonicalStringify(u.input ?? {}),
                 },
               })),
             });

@@ -286,9 +286,10 @@ export function planConsolidationCommit(
     draft.rangeStub !== undefined &&
     draft.rangeStub.rolledUpStubIds.length > 0
   ) {
+    const uniqueStubIds = [...new Set(draft.rangeStub.rolledUpStubIds)];
     const preservedRefs: ArchiveRef[] = [];
     const seenRefs = new Set<ArchiveRef>();
-    for (const stubId of draft.rangeStub.rolledUpStubIds) {
+    for (const stubId of uniqueStubIds) {
       const existingStub = state.stubs.get(stubId);
       if (existingStub === undefined || existingStub.status !== "active") {
         throw new InvariantViolationError(
@@ -302,7 +303,7 @@ export function planConsolidationCommit(
         }
       }
     }
-    rolledUpStubIds = [...draft.rangeStub.rolledUpStubIds];
+    rolledUpStubIds = uniqueStubIds;
     rangeStub = {
       stubId: asStubId(idGenerator.next("stub")),
       summaryLine: draft.rangeStub.summaryLine,

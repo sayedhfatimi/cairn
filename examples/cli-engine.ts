@@ -64,6 +64,7 @@ export class CairnCliController<TWire> {
     this.header = options.header;
     this.responder = options.responder;
     this.clock = options.clock;
+    this.turnCounter = options.session.state.lastSeq;
   }
 
   private now(): number {
@@ -255,11 +256,13 @@ export class CairnCliController<TWire> {
 
     const rawReply = await this.responder.respond(prep.serialized, text);
     const replyText = typeof rawReply === "string" ? rawReply : rawReply.text;
+    const recordedReplyText =
+      replyText.trim().length > 0 ? replyText : "(empty model response)";
     const replyUsage: UsageTelemetry =
       typeof rawReply === "string" || rawReply.usage === undefined
         ? {
             inputTokens: prep.telemetry.zoneTokens.totalInput,
-            outputTokens: Math.ceil(replyText.length / 4),
+            outputTokens: Math.ceil(recordedReplyText.length / 4),
           }
         : rawReply.usage;
 
@@ -273,7 +276,7 @@ export class CairnCliController<TWire> {
       {
         kind: "assistant_turn",
         turnId: this.nextTurnId("a"),
-        content: [{ kind: "text", text: replyText }],
+        content: [{ kind: "text", text: recordedReplyText }],
         timestamp: this.now(),
       },
       replyUsage,

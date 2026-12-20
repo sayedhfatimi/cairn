@@ -34,6 +34,14 @@ function assertNonNegativeFinite(value: number, label: string): void {
   }
 }
 
+function assertNonNegativeInteger(value: number, label: string): void {
+  if (!Number.isInteger(value) || value < 0) {
+    throw new InvariantViolationError(
+      `BudgetConfig.${label} must be a non-negative integer, got ${value}.`,
+    );
+  }
+}
+
 export function validateBudgetConfig(config: BudgetConfig): void {
   assertNonNegativeFinite(config.outputReserve, "outputReserve");
   assertNonNegativeFinite(config.lessonsCap, "lessonsCap");
@@ -41,9 +49,9 @@ export function validateBudgetConfig(config: BudgetConfig): void {
   assertNonNegativeFinite(config.minWorkingHeadroom, "minWorkingHeadroom");
   assertNonNegativeFinite(config.compactionThreshold, "compactionThreshold");
   assertNonNegativeFinite(config.minReclaimTokens, "minReclaimTokens");
-  assertNonNegativeFinite(config.maskRecencyTurns, "maskRecencyTurns");
+  assertNonNegativeInteger(config.maskRecencyTurns, "maskRecencyTurns");
   assertNonNegativeFinite(config.minMaskTargetTokens, "minMaskTargetTokens");
-  assertNonNegativeFinite(
+  assertNonNegativeInteger(
     config.compactionKeepRecentTurns,
     "compactionKeepRecentTurns",
   );

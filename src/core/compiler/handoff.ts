@@ -1,3 +1,4 @@
+import { deepClone } from "../domain/clone.js";
 import type { HandoffBundle, ProposalPayload } from "../domain/entities.js";
 import { InvariantViolationError } from "../domain/errors.js";
 import type { HandoffIngestedEvent } from "../domain/events.js";
@@ -51,7 +52,7 @@ export function exportHandoff(
       pinId: p.pinId,
       kind: p.kind,
       content: p.content,
-      provenance: p.provenance,
+      provenance: deepClone(p.provenance),
     }));
 
   const activeLessons = includeLessons
@@ -123,6 +124,31 @@ export function planHandoffIngest(
       `Unsupported HandoffBundle schemaVersion: ${String(bundle.schemaVersion)}.`,
     );
   }
+  if (
+    typeof bundle.sourceSessionId !== "string" ||
+    bundle.sourceSessionId.trim().length === 0
+  ) {
+    throw new InvariantViolationError(
+      "HandoffBundle.sourceSessionId must be a non-empty string.",
+    );
+  }
+  if (
+    typeof bundle.summaryLine !== "string" ||
+    bundle.summaryLine.trim().length === 0
+  ) {
+    throw new InvariantViolationError(
+      "HandoffBundle.summaryLine must be a non-empty string.",
+    );
+  }
+  if (
+    !Array.isArray(bundle.activePins) ||
+    !Array.isArray(bundle.activeLessons) ||
+    !Array.isArray(bundle.taskStubs)
+  ) {
+    throw new InvariantViolationError(
+      "HandoffBundle must contain activePins, activeLessons, and taskStubs arrays.",
+    );
+  }
 
   const { idGenerator, now, includePlanProposal = false } = options;
   const sourceTaskId =
@@ -170,7 +196,7 @@ export function planHandoffIngest(
     });
   }
 
-  if (includePlanProposal && bundle.livingPlan !== null) {
+  if (includePlanProposal && bundle.livingPlan != null) {
     proposals.push({
       proposalId: asProposalId(idGenerator.next("prop")),
       payload: {

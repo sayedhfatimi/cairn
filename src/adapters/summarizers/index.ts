@@ -44,11 +44,13 @@ export type FetchLike = (
     readonly method?: string;
     readonly headers?: Readonly<Record<string, string>>;
     readonly body?: string;
+    readonly signal?: AbortSignal;
   },
 ) => Promise<{
   readonly ok: boolean;
   readonly status: number;
   json(): Promise<unknown>;
+  text?(): Promise<string>;
 }>;
 
 export interface LlmSummarizerOptions {
@@ -64,6 +66,10 @@ export interface BaseFetchSummarizerOptions {
   readonly baseUrl?: string;
   readonly headers?: Readonly<Record<string, string>>;
   readonly fetch?: FetchLike;
+  /** Optional request timeout in milliseconds; aborts stalled upstream requests. */
+  readonly timeoutMs?: number;
+  /** Optional caller-supplied AbortSignal to cancel in-flight summarization requests. */
+  readonly signal?: AbortSignal;
   readonly maxCompactOutputTokens?: number;
   readonly maxDistillOutputTokens?: number;
   readonly maxConsolidateOutputTokens?: number;
@@ -115,7 +121,7 @@ function formatTurnForSummary(turn: AtomicTurnGroup, maxChars: number): string {
   }
   for (const use of turn.toolUses) {
     lines.push(
-      `tool_use ${use.name}(${truncateText(JSON.stringify(use.input), 400)})`,
+      `tool_use ${use.name}(${truncateText(JSON.stringify(use.input) ?? "{}", 400)})`,
     );
   }
   for (const res of turn.toolResults) {
@@ -142,6 +148,14 @@ function extractJsonObject(raw: string): unknown | null {
   try {
     return JSON.parse(cleaned);
   } catch {
+    const embeddedFence = raw.match(/```(?:json)?\s*\n([\s\S]*?)\n```/i);
+    if (embeddedFence?.[1] !== undefined) {
+      try {
+        return JSON.parse(embeddedFence[1].trim());
+      } catch {
+        // Fall through to brace scan
+      }
+    }
     const start = cleaned.indexOf("{");
     const end = cleaned.lastIndexOf("}");
     if (start >= 0 && end > start) {
@@ -193,21 +207,26 @@ function sanitizeConsolidationDraft(
         ) {
           continue;
         }
-        const ids: PinId[] = [];
+        const groupIds: PinId[] = [];
+        const groupSeen = new Set<string>();
         for (const rawId of candidate.mergedFrom) {
           if (
             typeof rawId === "string" &&
             validPinIds.has(rawId) &&
-            !usedPinIds.has(rawId)
+            !usedPinIds.has(rawId) &&
+            !groupSeen.has(rawId)
           ) {
-            ids.push(rawId as PinId);
-            usedPinIds.add(rawId);
+            groupSeen.add(rawId);
+            groupIds.push(rawId as PinId);
           }
         }
-        if (ids.length >= 2) {
+        if (groupIds.length >= 2) {
+          for (const id of groupIds) {
+            usedPinIds.add(id);
+          }
           mergedPins.push({
             content: candidate.content.trim(),
-            mergedFrom: ids,
+            mergedFrom: groupIds,
           });
         }
       }
@@ -394,6 +413,101 @@ function extractErrorMessage(body: unknown, status: number): string {
   return `HTTP ${status}`;
 }
 
+async function fetchJsonSafely(
+  fetchFn: FetchLike,
+  url: string,
+  init: {
+    readonly method: string;
+    readonly headers: Readonly<Record<string, string>>;
+    readonly body: string;
+  },
+  providerLabel: string,
+  options: {
+    readonly timeoutMs?: number;
+    readonly signal?: AbortSignal;
+  },
+): Promise<unknown> {
+  const hasFiniteTimeout =
+    typeof options.timeoutMs === "number" &&
+    Number.isFinite(options.timeoutMs) &&
+    options.timeoutMs > 0;
+  const needsController = hasFiniteTimeout || options.signal !== undefined;
+  const controller = needsController ? new AbortController() : undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const onParentAbort = (): void => {
+    controller?.abort(options.signal?.reason);
+  };
+
+  if (controller !== undefined) {
+    if (options.signal !== undefined) {
+      if (options.signal.aborted) {
+        controller.abort(options.signal.reason);
+      } else {
+        options.signal.addEventListener("abort", onParentAbort, { once: true });
+      }
+    }
+    if (hasFiniteTimeout) {
+      timer = setTimeout(() => {
+        controller.abort(
+          new Error(
+            `${providerLabel} summarizer timed out after ${options.timeoutMs}ms`,
+          ),
+        );
+      }, options.timeoutMs);
+    }
+  }
+
+  try {
+    const res = await fetchFn(url, {
+      ...init,
+      ...(controller !== undefined ? { signal: controller.signal } : {}),
+    });
+
+    let body: unknown = null;
+    let rawText: string | undefined;
+    if (typeof res.text === "function") {
+      rawText = await res.text();
+      if (rawText.trim().length > 0) {
+        try {
+          body = JSON.parse(rawText);
+        } catch {
+          body = null;
+        }
+      }
+    } else {
+      try {
+        body = await res.json();
+      } catch {
+        body = null;
+      }
+    }
+
+    if (!res.ok) {
+      const detail =
+        body !== null
+          ? extractErrorMessage(body, res.status)
+          : rawText !== undefined && rawText.trim().length > 0
+            ? `HTTP ${res.status}: ${rawText.trim().slice(0, 200)}`
+            : `HTTP ${res.status}`;
+      throw new Error(`${providerLabel} summarizer failed: ${detail}`);
+    }
+
+    if (body === null) {
+      throw new Error(
+        `${providerLabel} summarizer returned invalid JSON (HTTP ${res.status}).`,
+      );
+    }
+    return body;
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+    if (options.signal !== undefined) {
+      options.signal.removeEventListener("abort", onParentAbort);
+    }
+  }
+}
+
 /** Creates a zero-dependency fetch-backed SummarizationPort using the Anthropic Messages API. */
 export function createAnthropicSummarizer(
   options: AnthropicSummarizerOptions,
@@ -407,27 +521,27 @@ export function createAnthropicSummarizer(
   return new LlmSummarizer({
     ...options,
     complete: async (req) => {
-      const res = await fetchFn(`${baseUrl}/v1/messages`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-api-key": options.apiKey,
-          "anthropic-version": anthropicVersion,
-          ...options.headers,
+      const body = await fetchJsonSafely(
+        fetchFn,
+        `${baseUrl}/v1/messages`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-api-key": options.apiKey,
+            "anthropic-version": anthropicVersion,
+            ...options.headers,
+          },
+          body: JSON.stringify({
+            model: options.modelId,
+            max_tokens: req.maxTokens,
+            system: req.systemPrompt,
+            messages: [{ role: "user", content: req.userPrompt }],
+          }),
         },
-        body: JSON.stringify({
-          model: options.modelId,
-          max_tokens: req.maxTokens,
-          system: req.systemPrompt,
-          messages: [{ role: "user", content: req.userPrompt }],
-        }),
-      });
-      const body = await res.json();
-      if (!res.ok) {
-        throw new Error(
-          `Anthropic summarizer failed: ${extractErrorMessage(body, res.status)}`,
-        );
-      }
+        "Anthropic",
+        options,
+      );
       const parsed = parseAnthropicResponse(body as AnthropicMessagesResponse, {
         turnId: asTurnId("summarizer"),
       });
@@ -451,32 +565,32 @@ export function createOpenAIResponsesSummarizer(
   return new LlmSummarizer({
     ...options,
     complete: async (req) => {
-      const res = await fetchFn(`${baseUrl}/responses`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${options.apiKey}`,
-          ...options.headers,
+      const body = await fetchJsonSafely(
+        fetchFn,
+        `${baseUrl}/responses`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${options.apiKey}`,
+            ...options.headers,
+          },
+          body: JSON.stringify({
+            model: options.modelId,
+            instructions: req.systemPrompt,
+            input: [
+              {
+                type: "message",
+                role: "user",
+                content: [{ type: "input_text", text: req.userPrompt }],
+              },
+            ],
+            max_output_tokens: req.maxTokens,
+          }),
         },
-        body: JSON.stringify({
-          model: options.modelId,
-          instructions: req.systemPrompt,
-          input: [
-            {
-              type: "message",
-              role: "user",
-              content: [{ type: "input_text", text: req.userPrompt }],
-            },
-          ],
-          max_output_tokens: req.maxTokens,
-        }),
-      });
-      const body = await res.json();
-      if (!res.ok) {
-        throw new Error(
-          `OpenAI Responses summarizer failed: ${extractErrorMessage(body, res.status)}`,
-        );
-      }
+        "OpenAI Responses",
+        options,
+      );
       const parsed = parseOpenAIResponsesResponse(
         body as OpenAIResponsesResponse,
         { turnId: asTurnId("summarizer") },
@@ -511,24 +625,24 @@ export function createOpenAIChatSummarizer(
       if (options.apiKey !== undefined && options.apiKey.length > 0) {
         headers.authorization = `Bearer ${options.apiKey}`;
       }
-      const res = await fetchFn(`${baseUrl}/chat/completions`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          model: options.modelId,
-          max_tokens: req.maxTokens,
-          messages: [
-            { role: "system", content: req.systemPrompt },
-            { role: "user", content: req.userPrompt },
-          ],
-        }),
-      });
-      const body = await res.json();
-      if (!res.ok) {
-        throw new Error(
-          `OpenAI Chat summarizer failed: ${extractErrorMessage(body, res.status)}`,
-        );
-      }
+      const body = await fetchJsonSafely(
+        fetchFn,
+        `${baseUrl}/chat/completions`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            model: options.modelId,
+            max_tokens: req.maxTokens,
+            messages: [
+              { role: "system", content: req.systemPrompt },
+              { role: "user", content: req.userPrompt },
+            ],
+          }),
+        },
+        "OpenAI Chat",
+        options,
+      );
       const parsed = parseOpenAIChatResponse(
         body as OpenAIChatCompletionsResponse,
         { turnId: asTurnId("summarizer") },
@@ -554,25 +668,25 @@ export function createGeminiSummarizer(
     ...options,
     complete: async (req) => {
       const url = `${baseUrl}/v1beta/models/${encodeURIComponent(options.modelId)}:generateContent`;
-      const res = await fetchFn(url, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-goog-api-key": options.apiKey,
-          ...options.headers,
+      const body = await fetchJsonSafely(
+        fetchFn,
+        url,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-goog-api-key": options.apiKey,
+            ...options.headers,
+          },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: req.systemPrompt }] },
+            contents: [{ role: "user", parts: [{ text: req.userPrompt }] }],
+            generationConfig: { maxOutputTokens: req.maxTokens },
+          }),
         },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: req.systemPrompt }] },
-          contents: [{ role: "user", parts: [{ text: req.userPrompt }] }],
-          generationConfig: { maxOutputTokens: req.maxTokens },
-        }),
-      });
-      const body = await res.json();
-      if (!res.ok) {
-        throw new Error(
-          `Gemini summarizer failed: ${extractErrorMessage(body, res.status)}`,
-        );
-      }
+        "Gemini",
+        options,
+      );
       const parsed = parseGeminiResponse(
         body as GeminiGenerateContentResponse,
         { turnId: asTurnId("summarizer") },

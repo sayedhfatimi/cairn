@@ -14,6 +14,7 @@ import type {
   ProposalPayload,
   TaskStub,
 } from "../domain/entities.js";
+import { InvariantViolationError } from "../domain/errors.js";
 import type { ToolCallId, TurnId } from "../domain/ids.js";
 import {
   assertNoOrphanedToolBlocks,
@@ -389,6 +390,28 @@ export function compileProjection(
     countTokens,
     acknowledgeColdCache = false,
   } = input;
+
+  if (
+    !Number.isFinite(capabilities.maxContextWindow) ||
+    capabilities.maxContextWindow <= 0
+  ) {
+    throw new InvariantViolationError(
+      `ProviderCapabilities.maxContextWindow must be a positive finite number (got ${String(capabilities.maxContextWindow)}).`,
+    );
+  }
+  if (
+    !Number.isFinite(capabilities.cacheTTLMs) ||
+    capabilities.cacheTTLMs < 0
+  ) {
+    throw new InvariantViolationError(
+      `ProviderCapabilities.cacheTTLMs must be a non-negative finite number (got ${String(capabilities.cacheTTLMs)}).`,
+    );
+  }
+  if (!Number.isFinite(now)) {
+    throw new InvariantViolationError(
+      `compileProjection() requires a finite timestamp (got ${String(now)}).`,
+    );
+  }
 
   const zone2LivingPlan: Zone2LivingPlan | null =
     state.livingPlan !== null

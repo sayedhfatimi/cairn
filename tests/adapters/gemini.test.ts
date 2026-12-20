@@ -186,6 +186,11 @@ describe("GeminiGenerateContentAdapter (cairn/adapters/gemini)", () => {
         },
       ],
     });
-    expect(errors).toHaveLength(2);
+    expect(errors).toHaveLength(3);
+    expect(errors.some((e) => e.includes('role "user"'))).toBe(true);
+    expect(errors.some((e) => e.includes('orphaned functionCall "c2"'))).toBe(
+      true,
+    );
+    expect(errors.some((e) => e.includes('name "wrong_name"'))).toBe(true);
   });
 });

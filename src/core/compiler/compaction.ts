@@ -69,9 +69,10 @@ export function planStage2CompactionSpans(
     }
   }
 
-  // Gather active in-place pins: both turn-anchored barriers and standalone seq barriers
+  // Gather active in-place pins, restored spans, and prior compactions as chronological
+  // barriers so Stage-2 compaction never merges turns across an intermediate Zone 4 entry.
   const pinnedTurnIds = new Set<TurnId>();
-  const standalonePinSeqs: number[] = [];
+  const barrierSeqs: number[] = [];
   for (const pin of state.pins.values()) {
     if (
       pin.status !== "active" ||
@@ -80,13 +81,28 @@ export function planStage2CompactionSpans(
     ) {
       continue;
     }
+    barrierSeqs.push(pin.createdSeq);
     if (pin.provenance.sourceTurnId !== undefined) {
       pinnedTurnIds.add(pin.provenance.sourceTurnId);
-    } else {
-      standalonePinSeqs.push(pin.createdSeq);
     }
   }
-  standalonePinSeqs.sort((a, b) => a - b);
+  for (const restored of state.restoredSpans) {
+    if (restored.taskId === activeTaskId) {
+      barrierSeqs.push(restored.createdSeq);
+    }
+  }
+  for (const comp of state.compactions) {
+    if (comp.taskId !== activeTaskId) continue;
+    let earliestSeq = comp.createdSeq;
+    for (const tid of comp.replacedTurnIds) {
+      const rec = state.turns.get(tid);
+      if (rec !== undefined && rec.seq < earliestSeq) {
+        earliestSeq = rec.seq;
+      }
+    }
+    barrierSeqs.push(earliestSeq);
+  }
+  barrierSeqs.sort((a, b) => a - b);
 
   const visibleTurns = activeTask.turnIds
     .filter((tid) => !replacedTurnIds.has(tid))
@@ -117,11 +133,11 @@ export function planStage2CompactionSpans(
   };
 
   for (const recorded of eligible) {
-    // Flush if a standalone in-place pin sits chronologically between prevSeq and recorded.seq
+    // Flush if any chronological Zone 4 barrier sits strictly between prevSeq and recorded.seq
     if (prevSeq !== null) {
       const lastSeq = prevSeq;
-      const hasBarrierBetween = standalonePinSeqs.some(
-        (pinSeq) => pinSeq > lastSeq && pinSeq < recorded.seq,
+      const hasBarrierBetween = barrierSeqs.some(
+        (seq) => seq > lastSeq && seq < recorded.seq,
       );
       if (hasBarrierBetween) {
         flush();

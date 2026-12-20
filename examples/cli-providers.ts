@@ -228,6 +228,50 @@ function extractErrorMessage(body: unknown, status: number): string {
   return `HTTP ${status}`;
 }
 
+async function parseCliJsonResponse(
+  res: {
+    readonly ok: boolean;
+    readonly status: number;
+    json(): Promise<unknown>;
+    text?(): Promise<string>;
+  },
+  providerLabel: string,
+): Promise<unknown> {
+  let body: unknown = null;
+  let rawText: string | undefined;
+  if (typeof res.text === "function") {
+    rawText = await res.text();
+    if (rawText.trim().length > 0) {
+      try {
+        body = JSON.parse(rawText);
+      } catch {
+        body = null;
+      }
+    }
+  } else {
+    try {
+      body = await res.json();
+    } catch {
+      body = null;
+    }
+  }
+  if (!res.ok) {
+    const detail =
+      body !== null
+        ? extractErrorMessage(body, res.status)
+        : rawText !== undefined && rawText.trim().length > 0
+          ? `HTTP ${res.status}: ${rawText.trim().slice(0, 200)}`
+          : `HTTP ${res.status}`;
+    throw new Error(`${providerLabel} ${detail}`);
+  }
+  if (body === null) {
+    throw new Error(
+      `${providerLabel} returned invalid or empty JSON (HTTP ${res.status}).`,
+    );
+  }
+  return body;
+}
+
 export function createCliProviderBundle(
   options: CliRuntimeOptions,
   fetchImpl?: FetchLike,
@@ -284,10 +328,10 @@ export function createCliProviderBundle(
           },
           body: JSON.stringify(wire),
         });
-        const body = (await res.json()) as AnthropicMessagesResponse;
-        if (!res.ok) {
-          throw new Error(`Anthropic ${extractErrorMessage(body, res.status)}`);
-        }
+        const body = (await parseCliJsonResponse(
+          res,
+          "Anthropic",
+        )) as AnthropicMessagesResponse;
         const parsed = parseAnthropicResponse(body, {
           turnId: asTurnId("cli-resp"),
           timestamp: Date.now(),
@@ -332,12 +376,10 @@ export function createCliProviderBundle(
           },
           body: JSON.stringify(wire),
         });
-        const body = (await res.json()) as OpenAIResponsesResponse;
-        if (!res.ok) {
-          throw new Error(
-            `OpenAI Responses ${extractErrorMessage(body, res.status)}`,
-          );
-        }
+        const body = (await parseCliJsonResponse(
+          res,
+          "OpenAI Responses",
+        )) as OpenAIResponsesResponse;
         const parsed = parseOpenAIResponsesResponse(body, {
           turnId: asTurnId("cli-resp"),
           timestamp: Date.now(),
@@ -383,12 +425,10 @@ export function createCliProviderBundle(
           headers,
           body: JSON.stringify(wire),
         });
-        const body = (await res.json()) as OpenAIChatCompletionsResponse;
-        if (!res.ok) {
-          throw new Error(
-            `OpenAI Chat ${extractErrorMessage(body, res.status)}`,
-          );
-        }
+        const body = (await parseCliJsonResponse(
+          res,
+          "OpenAI Chat",
+        )) as OpenAIChatCompletionsResponse;
         const parsed = parseOpenAIChatResponse(body, {
           turnId: asTurnId("cli-resp"),
           timestamp: Date.now(),
@@ -426,6 +466,7 @@ export function createCliProviderBundle(
   const responder: CliModelResponder<GeminiGenerateContentRequest> = {
     async respond(wire): Promise<CliResponderReply> {
       const encodedModel = encodeURIComponent(options.modelId);
+      const { model: _model, ...payload } = wire;
       const res = await doFetch(
         `${baseUrl}/v1beta/models/${encodedModel}:generateContent`,
         {
@@ -434,13 +475,13 @@ export function createCliProviderBundle(
             "content-type": "application/json",
             "x-goog-api-key": apiKey,
           },
-          body: JSON.stringify(wire),
+          body: JSON.stringify(payload),
         },
       );
-      const body = (await res.json()) as GeminiGenerateContentResponse;
-      if (!res.ok) {
-        throw new Error(`Gemini ${extractErrorMessage(body, res.status)}`);
-      }
+      const body = (await parseCliJsonResponse(
+        res,
+        "Gemini",
+      )) as GeminiGenerateContentResponse;
       const parsed = parseGeminiResponse(body, {
         turnId: asTurnId("cli-resp"),
         timestamp: Date.now(),

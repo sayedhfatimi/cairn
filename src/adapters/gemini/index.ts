@@ -72,9 +72,9 @@ export interface GeminiGenerateContentRequest {
 }
 
 export interface GeminiGenerateContentResponse {
-  readonly modelVersion?: string;
+  readonly modelVersion?: string | null;
   readonly candidates?: readonly {
-    readonly finishReason?: string;
+    readonly finishReason?: string | null;
     readonly content?: {
       readonly role?: string;
       readonly parts?: readonly {
@@ -92,8 +92,8 @@ export interface GeminiGenerateContentResponse {
   readonly usageMetadata?: {
     readonly promptTokenCount?: number;
     readonly candidatesTokenCount?: number;
-    readonly cachedContentTokenCount?: number;
-  };
+    readonly cachedContentTokenCount?: number | null;
+  } | null;
 }
 
 /**
@@ -128,7 +128,7 @@ export function parseGeminiResponse(
         typeof part.functionCall.id === "string" &&
         part.functionCall.id.trim().length > 0
           ? part.functionCall.id
-          : `gemini-call-${i + 1}`;
+          : `${options.turnId}-call-${i + 1}`;
       toolUses.push({
         kind: "tool_use",
         toolCallId: asToolCallId(callId),
@@ -142,17 +142,17 @@ export function parseGeminiResponse(
     }
   }
 
+  const cachedTokens = response.usageMetadata?.cachedContentTokenCount;
   const usage: UsageTelemetry | null =
-    response.usageMetadata !== undefined
+    response.usageMetadata != null
       ? {
           inputTokens: response.usageMetadata.promptTokenCount ?? 0,
           outputTokens: response.usageMetadata.candidatesTokenCount ?? 0,
-          ...(response.usageMetadata.cachedContentTokenCount !== undefined
-            ? {
-                cacheReadTokens: response.usageMetadata.cachedContentTokenCount,
-              }
+          ...(typeof cachedTokens === "number" && Number.isFinite(cachedTokens)
+            ? { cacheReadTokens: cachedTokens }
             : {}),
-          ...(response.modelVersion !== undefined
+          ...(typeof response.modelVersion === "string" &&
+          response.modelVersion.length > 0
             ? { modelId: response.modelVersion }
             : {}),
         }
@@ -304,16 +304,27 @@ export class GeminiGenerateContentAdapter
                 modelParts.push({ text: b.text });
               }
             }
-            for (const use of group.toolUses) {
+            const hasAnyRealSig = group.toolUses.some(
+              (u) =>
+                typeof u.providerMetadata?.thoughtSignature === "string" &&
+                u.providerMetadata.thoughtSignature.length > 0,
+            );
+            for (let idx = 0; idx < group.toolUses.length; idx += 1) {
+              const use = group.toolUses[idx];
+              if (use === undefined) continue;
               nameById.set(use.toolCallId, use.name);
               const metaSig =
                 typeof use.providerMetadata?.thoughtSignature === "string" &&
                 use.providerMetadata.thoughtSignature.length > 0
                   ? use.providerMetadata.thoughtSignature
                   : undefined;
+              // Gemini 3.x only expects a thoughtSignature on the first parallel functionCall
+              // when real signatures are present; apply the fallback only if none have a real signature.
               const thoughtSignature =
                 metaSig ??
-                (this.defaultThoughtSignature !== false
+                (!hasAnyRealSig &&
+                idx === 0 &&
+                this.defaultThoughtSignature !== false
                   ? this.defaultThoughtSignature
                   : undefined);
               modelParts.push({
@@ -359,6 +370,14 @@ export class GeminiGenerateContentAdapter
       }
     }
 
+    // Gemini GenerateContent API requires contents[0].role === "user" when contents is non-empty
+    if (contents.length > 0 && contents[0]?.role === "model") {
+      contents.unshift({
+        role: "user",
+        parts: [{ text: "[Session context resumed]" }],
+      });
+    }
+
     const tools =
       projection.zone1Header.toolDefinitions !== undefined &&
       projection.zone1Header.toolDefinitions.length > 0
@@ -391,10 +410,35 @@ export class GeminiGenerateContentAdapter
   ): readonly string[] {
     const errors: string[] = [];
     const contents = request.contents;
+    if (contents.length > 0 && contents[0]?.role !== "user") {
+      errors.push('First content turn must have role "user".');
+    }
 
     for (let i = 0; i < contents.length; i += 1) {
       const content = contents[i];
       if (content === undefined) continue;
+      const prev = i > 0 ? contents[i - 1] : undefined;
+      if (content.role === "user") {
+        const respIds: string[] = [];
+        for (const part of content.parts) {
+          if ("functionResponse" in part) {
+            respIds.push(part.functionResponse.id);
+          }
+        }
+        if (respIds.length > 0) {
+          let prevHasCalls = false;
+          if (prev !== undefined && prev.role === "model") {
+            prevHasCalls = prev.parts.some((p) => "functionCall" in p);
+          }
+          if (!prevHasCalls) {
+            for (const id of respIds) {
+              errors.push(
+                `Content ${i}: orphaned functionResponse "${id}" has no preceding model functionCall.`,
+              );
+            }
+          }
+        }
+      }
       if (content.role === "model") {
         const calls = new Map<string, string>();
         for (const part of content.parts) {

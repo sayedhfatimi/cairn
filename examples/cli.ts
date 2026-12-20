@@ -67,7 +67,13 @@ console.log(`cairn reference CLI (${bundle.label}). Type /help for commands.`);
 
 try {
   while (true) {
-    const line = await rl.question("cairn> ");
+    let line: string;
+    try {
+      line = await rl.question("cairn> ");
+    } catch {
+      // Clean exit on stdin EOF / Ctrl-D
+      break;
+    }
     try {
       const res = await controller.handleLine(line);
       if (res.output.length > 0) {
