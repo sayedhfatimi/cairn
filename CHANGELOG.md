@@ -2,6 +2,32 @@
 
 All notable changes to `@sayedhfatimi/cairn` are documented in this file.
 
+## 0.5.0 (2026-12-20)
+
+### Core (`@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core`)
+
+- **Pure state snapshot serialization (`src/core/domain/snapshot.ts`):** Added `CAIRN_SNAPSHOT_VERSION`, `SessionStateSnapshot` (including `anchorEventId`), `SerializedCanonicalSessionState`, `createStateSnapshot(state, createdAt)`, `restoreStateFromSnapshot(snapshot)`, and deep structural `isValidStateSnapshot(value, expectedSessionId?)` in pure `ES2022` (with deep cloning and full entity/nullable validation).
+- **Backward-compatible `SessionStore` snapshot & tail-load hooks:** Extended `SessionStore` with optional `loadEvents(sessionId, { afterSeq })`, `loadSnapshot?(sessionId)`, and `saveSnapshot?(snapshot)`. Existing custom stores without snapshot hooks continue to work unchanged.
+- **Fast O(1 + delta) `ContextSession.resume()` & best-effort auto-checkpointing:** Added `session.saveSnapshot()` and validated `snapshotIntervalEvents?: number` on `OpenSessionOptions` and `ResumeSessionOptions` (preserved across `switchProvider()`; auto-checkpoint failures never disrupt committed canonical events). `ContextSession.resume()` verifies both `seq` and `anchorEventId` against the canonical event log before replaying `seq > snapshot.seq`, falling back cleanly to full canonical replay whenever a snapshot is absent, corrupt, incompatible, ahead of the log, or from a recreated session.
+- **Core concurrency, lifecycle & compiler hardening:**
+  - Added per-instance FIFO async serialization (`enqueue`) on `ContextSession` so overlapping async calls (`prepareRequest`, `recordTurn`, `pin`, `compactWorkingMaterial`, `saveSnapshot`, `updatePlan`) never race on `TokenCache`, `seq`, or `planMirror`.
+  - Separated active-task lifecycle ownership (`createdTaskId`) from historical `provenance.sourceTaskId` on `pin()`, `supersedePin()`, and `propose*()`, enforcing in-place placement invariants in `fold()` so pins referencing restored tasks are never black-holed.
+  - Hardened `fold()` (`schemaVersion`, finite `timestamp`, non-empty proposal payloads, referential/duplicate checks on `MaskBatchApplied` / `CompactionRecorded` / `ConsolidationCommitted`, and pure ES2022 defensive cloning), Stage-2 compaction chronological barriers around turn-anchored pins / restored spans / prior compactions, `compileProjection()` finite-capability guards, `canonicalStringify()` (`undefined`, `toJSON`, `BigInt`, cycles), `masking.ts` delimiter-free pair maps, and `TokenCache` bounded LRU + `${provider.id}:${provider.modelId}` namespacing.
+
+### Adapters
+
+- **`@sayedhfatimi/cairn/adapters/memory`:** `InMemorySessionStore` now supports `afterSeq` tail loads, `loadSnapshot`, monotonic `saveSnapshot`, and clears stored snapshots on `clear()`.
+- **`@sayedhfatimi/cairn/adapters/jsonl`:** `JsonlSessionStore` now supports `afterSeq` tail filtering, atomic temp-file + `rename` sidecar checkpoints (`<sessionId>.snapshot.json`, hidden from `listSessions()`, monotonic `seq` guard, temp cleanup on write failure), atomic tail rewrite on `appendEvents()` after `recoverTruncatedTail`, 0-byte file header recovery, and configurable stale `.lock` reclamation (`lockStaleMs`).
+- **`@sayedhfatimi/cairn/adapters/sqlite`:** `SqliteSessionStore` adds an additive `cairn_snapshots` table (100% backward-compatible with `v0.2.0`–`v0.4.0` databases), runs indexed `WHERE session_id = ? AND seq > ? ORDER BY seq ASC` tail queries, uses monotonic `ON CONFLICT ... WHERE excluded.seq >= cairn_snapshots.seq` upserts, and serializes concurrent writes across sessions via a DB-wide async queue + cached `ensureSchema()` promise.
+- **Wire adapters (`anthropic`, `openai`, `openai-chat`, `gemini`):** Hardened all four `parseResponse` helpers for nullable `usage`/`usageMetadata`/cache fields; scoped synthetic fallback `toolCallId`s with `turnId` in Gemini and OpenAI Chat; normalized `ToolUseBlock.input` safely across Anthropic and OpenAI; added leading-`user` & parallel `thoughtSignature` guards in Gemini; added optional `coalesceSystemMessages` on `OpenAIChatCompletionsAdapter` for strict local Jinja templates.
+- **`@sayedhfatimi/cairn/adapters/summarizers`:** Added `timeoutMs` / `AbortSignal` support on fetch-backed summarizers, safe non-JSON HTTP error handling (e.g. 502/503 HTML responses), embedded fenced-JSON extraction, and fixed `sanitizeConsolidationDraft` so dropped `<2`-ID groups never poison `usedPinIds`.
+
+### Host SDK Examples, CLI & Documentation
+
+- **Zero-dependency Host SDK integration examples (`examples/sdk/`):** Added runnable, strictly typed integration modules and a copy-pasteable guide ([`examples/sdk/README.md`](examples/sdk/README.md)) covering streaming deltas, multi-step atomic tool execution, `parseResponse()`, and usage telemetry for `@anthropic-ai/sdk`, `openai` Responses API, and Vercel AI SDK `ai` (v4 & v5 step shapes).
+- **Reference CLI fixes (`examples/cli*.ts`):** Stripped top-level `model` in the Gemini CLI responder, seeded `CairnCliController` turn IDs from `session.state.lastSeq` so resumed sessions never collide on `u-1`, and handled stdin EOF cleanly.
+- **Verification & packaging:** Added `tests/adapters/snapshots.test.ts`, `tests/examples/sdk-integrations.test.ts`, and `tests/verification/07-hardening-audit.test.ts` (104/104 tests, 1,145 assertions), plus `main`/`types`/`prepublishOnly` fields in `package.json`.
+
 ## 0.4.0 (2026-12-20)
 
 ### Core (`@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core`)
