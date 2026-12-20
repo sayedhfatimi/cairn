@@ -2,6 +2,26 @@
 
 All notable changes to `@sayedhfatimi/cairn` are documented in this file.
 
+## 0.6.0 (2026-12-20)
+
+### Core (`@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core`)
+
+- **Economics-aware Stage-1 observation masking (`src/core/compiler/masking.ts`, `src/core/ports/provider-adapter.ts`, `src/core/application/context-session.ts`):**
+  - Added optional `cacheWriteToReadRatio?: number` on `ProviderCapabilities` and `Stage1CacheEconomics` on `PlanStage1MaskOptions` / `CompactWorkingMaterialOptions`.
+  - `planStage1MaskBatch()` now computes post-mask `rewrittenSuffixTokens` (across multi-turn batches and unmasked sibling tool results in the earliest modified turn) and skips voluntary mid-task masking (`reason: "cache_write_unamortized"`) whenever `totalReclaimableTokens * expectedRemainingTurns <= rewrittenSuffixTokens * (cacheWriteToReadRatio - 1)` — eliminating net USD regressions on high cache-write-to-read models such as Anthropic Claude 5.x (25:1).
+  - `prepareRequest()` automatically propagates `provider.capabilities.cacheWriteToReadRatio` into Stage-1 (`forceForOverflow: true` on hard `working_material_overflow`), avoids false escalation to Stage-2 LLM compaction when voluntary Stage-1 skips solely for `cache_write_unamortized`, and skips Stage-2 whenever forced Stage-1 resolves hard overflow.
+  - Added codemode-safe restored-archive protection (`isRestoredArchiveOutput()`, broadened `isCairnRestoreToolName()`, `exemptToolNames`, `allowMaskingRestoreOutputs`) and shared counting helpers (`formatMaskPlaceholder()`, `formatEffectiveTurnForCounting()`).
+- **Pure read-only, filtered archive lookup (`src/core/compiler/lifecycle.ts`, `src/core/application/context-session.ts`):**
+  - Added `RestoreOptions` (`query`, `contextLines`, `includeToolOutputs`, `excludeNestedRestores`, `maxChars`), `ResolvedArchiveContent`, pure `resolveArchiveContent()`, and `session.readArchive(archiveRef, options?)` (appends zero canonical events and works with or without an active task).
+  - Supports regex or `|`-delimited keyword filtering, CRLF splitting, horizontal windowing (`±500` chars) around matches inside huge single-line JSON payloads, codemode-wrapped nested-restore exclusion, and UTF-16 surrogate-pair-safe `maxChars` truncation.
+- **Working-window inspection telemetry (`src/core/compiler/inspect.ts`):** Added `activeTaskEstimatedTokens` to `SessionSnapshot` (estimating uncompacted active-task turns post-Stage-1 masks, compactions, and restored spans).
+
+### Adapters & Live Verification
+
+- **`@sayedhfatimi/cairn/adapters/anthropic`:** Added `inferAnthropicCacheWriteToReadRatio(modelId)` (`25` for Claude 5.x / Vertex / Bedrock / haiku-5 / fable-5, `12.5` for Claude 4.x / 3.x), exposed via `AnthropicMessagesAdapter.capabilities.cacheWriteToReadRatio` with finite non-negative constructor validation.
+- **Live Anthropic migration to `claude-sonnet-5-5`:** Migrated `scripts/live-verify.ts`, `examples/cli-providers.ts`, and docs off deprecated `claude-sonnet-4-6` onto `claude-sonnet-5-5` (6/6 HTTP 200, 100% prefix cache hit `8,291 / 8,291` across tool exchange, Stage-1 mask, and real LLM Stage-2 compaction; 100% Zone 1–2 preservation across `closeTask` and `consolidatePins`).
+- **Verification:** Added comprehensive regression coverage across `masking.test.ts`, `lifecycle.test.ts`, `context-session.test.ts`, and `anthropic.test.ts` (114/114 tests passing).
+
 ## 0.5.0 (2026-12-20)
 
 ### Core (`@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core`)
