@@ -2,6 +2,13 @@
 
 All notable changes to `@sayedhfatimi/cairn` are documented in this file.
 
+## 0.3.1 (2026-12-20)
+
+### Fixed & Documentation
+
+- **Declared `engines.node` (`>=18.0.0`) in `package.json`:** Matches the `ES2022` build target and `node:fs/promises` / `node:path` usage in `@sayedhfatimi/cairn/adapters/jsonl`.
+- **Documented SQLite adapter driver & Node.js compatibility (`README.md`):** Clarified that `@sayedhfatimi/cairn/adapters/sqlite` imports no SQLite driver itself (`better-sqlite3` works on Node 18+, `bun:sqlite` on Bun, and built-in `node:sqlite` requires Node 22.5+ / unflagged on Node 22.13+ and 23.4+).
+
 ## 0.3.0 (2026-12-19)
 
 ### Core (`@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core`)
