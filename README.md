@@ -144,6 +144,10 @@ Every wire adapter has been verified live against real endpoints across a 4-turn
 - **OpenAI Chat Completions (`gpt-4o-mini`):** 4/4 HTTP 200; **`3,968`–`4,736` cached tokens read** on all 4 turns.
 - **Gemini GenerateContent (`gemini-3.5-flash-lite`):** 4/4 HTTP 200 (with Gemini 3.x `thoughtSignature` support); **`2,142`–`2,149` cached tokens read** across Turns 1–3 and clean pin recall after `closeTask`.
 
+## Harness Integrations
+
+- **[`@sayedhfatimi/opencode-cairn`](https://github.com/sayedhfatimi/opencode-cairn)** — Official OpenCode V2 plugin (`opencode plugin add @sayedhfatimi/opencode-cairn`; also works inside T3 Code via OpenCode). Live-benchmarked on `opencode v2.6.4` across Anthropic (`−69.8%` input tokens / `−24.7%` cost), OpenAI (`−51.3%` input / `−46.9%` cost), and Gemini (`−72.2%` input / `−18.4%` cost) on 6-task multi-file sessions with `6/6` recall and lossless `cairn_restore` recovery.
+
 ## Development & Reference CLI
 
 ```bash
