@@ -2,6 +2,16 @@
 
 All notable changes to `@sayedhfatimi/cairn` are documented in this file.
 
+## 0.8.0 (2026-12-20)
+
+### Core (`@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core`)
+
+- **In-loop Zone 4 pressure nudge (`budget.ts`, `compile.ts`):**
+  - Added optional `BudgetConfig.zone4NudgeThreshold` and `resolveZone4NudgeThreshold(config)` (defaults to `Math.round(compactionThreshold * 0.75)` = `36,000` tokens at the default `48,000` `compactionThreshold`; setting `0` disables nudges explicitly). `validateBudgetConfig()` rejects negative or non-finite values while keeping v0.5–v0.7 snapshots 100% backward-compatible.
+  - Added `Zone4PressureAdvisory` to `RequestAdvisory` (`kind`, `taskId`, `workingTokens`, `nudgeThreshold`, `compactionThreshold`, `controllerMode`, `message`).
+  - `compileProjection()` emits `Zone4PressureAdvisory` **only** when `activeTaskId !== null`, `controllerMode` is `"reversible"` or `"autonomous"` (never in default `"human"` mode), `nudgeThreshold > 0`, and Zone 4 working tokens reach `nudgeThreshold`. Its `message` is deterministic (referencing `nudgeThreshold` and `compactionThreshold` rather than live `workingTokens`) so host harnesses can anchor it once per task without invalidating provider KV caches.
+- **Verification:** Extended `tests/core/autonomous-controller.test.ts` covering default 75% scaling, `"human"` zero-harm silence, `"reversible"` vs. `"autonomous"` advisory hints, byte-identical message stability across growing turns, `activeTaskId === null` suppression, explicit `0` opt-out, and snapshot round-trip validation (**121/121 tests, 1,323 assertions passing**).
+
 ## 0.7.0 (2026-12-20)
 
 ### Core (`@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core`)

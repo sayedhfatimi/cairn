@@ -24,10 +24,12 @@ import {
   isValidStateSnapshot,
   makeArchiveRef,
   planStage2CompactionSpans,
+  resolveZone4NudgeThreshold,
   restoreStateFromSnapshot,
   type SessionStateSnapshot,
   type SummarizationPort,
   type UserTurnGroup,
+  type Zone4PressureAdvisory,
 } from "../../src/core/index.js";
 
 const mockSummarizer: SummarizationPort = {
@@ -771,6 +773,192 @@ describe("cairn v0.7.0 adapter-supplied maskableTurnClassifier (Stage-1 user_tur
     if (firstPin !== undefined) {
       firstPin[1].authority = "invalid_actor";
     }
+    expect(isValidStateSnapshot(badSnap)).toBe(false);
+  });
+});
+
+describe("cairn Zone 4 pressure nudge advisory", () => {
+  test("never emits in human mode, emits deterministic tailored nudges in reversible and autonomous modes, and respects explicit threshold/0 opt-out", async () => {
+    expect(resolveZone4NudgeThreshold(DEFAULT_BUDGET_CONFIG)).toBe(36_000);
+    expect(
+      resolveZone4NudgeThreshold({
+        compactionThreshold: 10_000,
+      }),
+    ).toBe(7_500);
+    expect(
+      resolveZone4NudgeThreshold({
+        compactionThreshold: 48_000,
+        zone4NudgeThreshold: 0,
+      }),
+    ).toBe(0);
+    expect(
+      resolveZone4NudgeThreshold({
+        compactionThreshold: 48_000,
+        zone4NudgeThreshold: 12_000,
+      }),
+    ).toBe(12_000);
+
+    const provider = new AnthropicMessagesAdapter({
+      modelId: "claude-sonnet-5-5",
+    });
+
+    // Rejects negative or NaN zone4NudgeThreshold
+    await expect(
+      ContextSession.open({
+        sessionId: asSessionId("sess-nudge-invalid"),
+        store: new InMemorySessionStore(),
+        provider,
+        summarizer: mockSummarizer,
+        budget: { zone4NudgeThreshold: -1 },
+      }),
+    ).rejects.toBeInstanceOf(InvariantViolationError);
+
+    const session = await ContextSession.open({
+      sessionId: asSessionId("sess-nudge-modes"),
+      store: new InMemorySessionStore(),
+      provider,
+      summarizer: mockSummarizer,
+      controllerMode: "human",
+      budget: { compactionThreshold: 400 }, // default 75% => 300 tokens
+      clock: createFixedClock(),
+      idGenerator: createSequentialIdGenerator(),
+    });
+
+    // Below 300-token threshold: no nudge in any mode
+    await session.recordTurn({
+      kind: "user_turn",
+      turnId: asTurnId("t-small"),
+      content: [{ kind: "text", text: "Short prompt" }],
+      timestamp: 1000,
+    });
+    await session.setControllerMode("autonomous");
+    const belowPrep = await session.prepareRequest({ systemPrompt: "Sys" });
+    expect(belowPrep.status).toBe("ready");
+    expect(
+      belowPrep.advisories.filter((a) => a.kind === "Zone4PressureAdvisory"),
+    ).toHaveLength(0);
+
+    // Cross 300-token threshold
+    await session.recordTurn({
+      kind: "user_turn",
+      turnId: asTurnId("t-big-1"),
+      content: [{ kind: "text", text: "X".repeat(1_400) }],
+      timestamp: 1001,
+    });
+
+    // Human mode MUST NEVER emit Zone4PressureAdvisory
+    await session.setControllerMode("human");
+    const humanPrep = await session.prepareRequest({ systemPrompt: "Sys" });
+    expect(humanPrep.status).toBe("ready");
+    expect(
+      humanPrep.advisories.filter((a) => a.kind === "Zone4PressureAdvisory"),
+    ).toHaveLength(0);
+
+    // Reversible mode emits cairn_close_task (NOT cairn_pin)
+    await session.setControllerMode("reversible");
+    const revPrep = await session.prepareRequest({ systemPrompt: "Sys" });
+    expect(revPrep.status).toBe("ready");
+    const revNudges = revPrep.advisories.filter(
+      (a): a is Zone4PressureAdvisory => a.kind === "Zone4PressureAdvisory",
+    );
+    expect(revNudges).toHaveLength(1);
+    expect(revNudges[0]?.controllerMode).toBe("reversible");
+    expect(revNudges[0]?.nudgeThreshold).toBe(300);
+    expect(revNudges[0]?.compactionThreshold).toBe(400);
+    expect(revNudges[0]?.workingTokens).toBeGreaterThanOrEqual(300);
+    expect(revNudges[0]?.taskId).toBe(session.state.activeTaskId ?? undefined);
+    expect(revNudges[0]?.message).toContain("cairn_close_task");
+    expect(revNudges[0]?.message).not.toContain("cairn_pin");
+
+    // Autonomous mode emits cairn_pin + cairn_close_task, and message stays byte-identical
+    // even as workingTokens grows across subsequent turns (KV-cache stability!)
+    await session.setControllerMode("autonomous");
+    const autoPrep1 = await session.prepareRequest({ systemPrompt: "Sys" });
+    const nudge1 = autoPrep1.advisories.find(
+      (a): a is Zone4PressureAdvisory => a.kind === "Zone4PressureAdvisory",
+    );
+    expect(nudge1).toBeDefined();
+    expect(nudge1?.message).toContain("cairn_pin");
+    expect(nudge1?.message).toContain("cairn_close_task");
+
+    await session.recordTurn({
+      kind: "user_turn",
+      turnId: asTurnId("t-big-2"),
+      content: [{ kind: "text", text: "Y".repeat(600) }],
+      timestamp: 1002,
+    });
+    const autoPrep2 = await session.prepareRequest(
+      { systemPrompt: "Sys" },
+      undefined,
+      { autoCompact: false },
+    );
+    const nudge2 = autoPrep2.advisories.find(
+      (a): a is Zone4PressureAdvisory => a.kind === "Zone4PressureAdvisory",
+    );
+    expect(nudge2).toBeDefined();
+    expect(nudge2?.workingTokens).toBeGreaterThan(nudge1?.workingTokens ?? 0);
+    expect(nudge2?.message).toBe(nudge1?.message);
+
+    // Closing the task without starting Task 2 leaves activeTaskId === null -> NEVER nudges even with large pendingInput
+    await session.closeTask({
+      outcome: "completed",
+      stubLine: "Completed heavy phase",
+      actor: "model_autonomous",
+    });
+    const noActiveTaskPrep = await session.prepareRequest(
+      { systemPrompt: "Sys" },
+      [{ kind: "text", text: "P".repeat(1_600) }],
+      { autoCompact: false },
+    );
+    expect(
+      noActiveTaskPrep.advisories.filter(
+        (a) => a.kind === "Zone4PressureAdvisory",
+      ),
+    ).toHaveLength(0);
+
+    // Starting Task 2 resets Zone 4 below threshold (no nudge)
+    await session.startTask("Task 2");
+    const task2Prep = await session.prepareRequest(
+      { systemPrompt: "Sys" },
+      undefined,
+      { autoCompact: false },
+    );
+    expect(
+      task2Prep.advisories.filter((a) => a.kind === "Zone4PressureAdvisory"),
+    ).toHaveLength(0);
+
+    // Explicit zone4NudgeThreshold: 0 disables nudges even in autonomous mode
+    const disabledSession = await ContextSession.open({
+      sessionId: asSessionId("sess-nudge-off"),
+      store: new InMemorySessionStore(),
+      provider,
+      summarizer: mockSummarizer,
+      controllerMode: "autonomous",
+      budget: { compactionThreshold: 400, zone4NudgeThreshold: 0 },
+      clock: createFixedClock(),
+      idGenerator: createSequentialIdGenerator(),
+    });
+    await disabledSession.recordTurn({
+      kind: "user_turn",
+      turnId: asTurnId("t-big-off"),
+      content: [{ kind: "text", text: "Z".repeat(2_000) }],
+      timestamp: 1000,
+    });
+    const offPrep = await disabledSession.prepareRequest({
+      systemPrompt: "Sys",
+    });
+    expect(
+      offPrep.advisories.filter((a) => a.kind === "Zone4PressureAdvisory"),
+    ).toHaveLength(0);
+
+    // Snapshot round-trip preserves explicit zone4NudgeThreshold and rejects invalid values
+    const snap = createStateSnapshot(disabledSession.state, 5_000);
+    expect(isValidStateSnapshot(snap)).toBe(true);
+    expect(restoreStateFromSnapshot(snap).budget.zone4NudgeThreshold).toBe(0);
+    const badSnap = structuredClone(snap) as unknown as {
+      state: { budget: { zone4NudgeThreshold?: unknown } };
+    };
+    badSnap.state.budget.zone4NudgeThreshold = -5;
     expect(isValidStateSnapshot(badSnap)).toBe(false);
   });
 });

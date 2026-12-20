@@ -1,12 +1,14 @@
-import type {
-  BudgetConflict,
-  ColdCacheAdvisory,
-  ColdCacheConfirmation,
-  ConsolidationSuggestedAdvisory,
-  PrefixTelemetry,
-  PrepareBlockReason,
-  RequestAdvisory,
-  ZoneTokenBreakdown,
+import {
+  type BudgetConflict,
+  type ColdCacheAdvisory,
+  type ColdCacheConfirmation,
+  type ConsolidationSuggestedAdvisory,
+  type PrefixTelemetry,
+  type PrepareBlockReason,
+  type RequestAdvisory,
+  resolveZone4NudgeThreshold,
+  type Zone4PressureAdvisory,
+  type ZoneTokenBreakdown,
 } from "../domain/budget.js";
 import type {
   Lesson,
@@ -607,6 +609,33 @@ export function compileProjection(
       activePinTokens: totalActivePinTokens,
       pinsSoftCap: state.budget.pinsSoftCap,
       message: `Active pins (${totalActivePinTokens} tokens across ${activePinsCount} pins) exceed pinsSoftCap (${state.budget.pinsSoftCap}). Consider running consolidatePins.`,
+    };
+    advisories.push(advisory);
+  }
+
+  // 3b. Opt-in Zone 4 pressure nudge for reversible/autonomous controller modes
+  //     (never emitted in default "human" mode; message stays deterministic for KV-cache stability).
+  const zone4WorkingTotal = zone4WithoutPendingTokens + pendingInputTokens;
+  const zone4NudgeThreshold = resolveZone4NudgeThreshold(state.budget);
+  if (
+    state.activeTaskId !== null &&
+    (state.controllerMode === "reversible" ||
+      state.controllerMode === "autonomous") &&
+    zone4NudgeThreshold > 0 &&
+    zone4WorkingTotal >= zone4NudgeThreshold
+  ) {
+    const actionHint =
+      state.controllerMode === "autonomous"
+        ? "save any durable cross-phase facts or contracts with cairn_pin and call cairn_close_task with a concise stub to prune working history losslessly"
+        : "call cairn_close_task with a concise stub to prune working history losslessly";
+    const advisory: Zone4PressureAdvisory = {
+      kind: "Zone4PressureAdvisory",
+      taskId: state.activeTaskId,
+      workingTokens: zone4WorkingTotal,
+      nudgeThreshold: zone4NudgeThreshold,
+      compactionThreshold: state.budget.compactionThreshold,
+      controllerMode: state.controllerMode,
+      message: `Context window management (${state.controllerMode} mode): Zone 4 working context has reached the ${zone4NudgeThreshold}-token threshold (compaction threshold: ${state.budget.compactionThreshold}). At the end of a self-contained phase or before starting a new phase, ${actionHint} (archived turns remain searchable via cairn_restore).`,
     };
     advisories.push(advisory);
   }

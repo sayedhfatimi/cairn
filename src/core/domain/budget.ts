@@ -1,4 +1,6 @@
 import { InvariantViolationError } from "./errors.js";
+import type { TaskId } from "./ids.js";
+import type { ControllerMode } from "./types.js";
 
 export interface BudgetConfig {
   readonly outputReserve: number;
@@ -6,6 +8,14 @@ export interface BudgetConfig {
   readonly pinsSoftCap: number;
   readonly minWorkingHeadroom: number;
   readonly compactionThreshold: number;
+  /**
+   * Optional working-token threshold at which `Zone4PressureAdvisory` is emitted
+   * in `"reversible"` or `"autonomous"` controller modes.
+   * - Omitted (`undefined`): defaults to `Math.round(compactionThreshold * 0.75)`
+   *   (36,000 tokens at the default 48,000 `compactionThreshold`).
+   * - `0`: disables in-loop Zone 4 pressure nudges explicitly.
+   */
+  readonly zone4NudgeThreshold?: number;
   readonly minReclaimTokens: number;
   readonly maskRecencyTurns: number;
   readonly minMaskTargetTokens: number;
@@ -42,12 +52,29 @@ function assertNonNegativeInteger(value: number, label: string): void {
   }
 }
 
+/**
+ * Resolves the effective Zone 4 pressure-nudge threshold from a `BudgetConfig`.
+ * Defaults to 75% of `compactionThreshold` when `zone4NudgeThreshold` is omitted,
+ * or `0` when explicitly disabled.
+ */
+export function resolveZone4NudgeThreshold(
+  config: Pick<BudgetConfig, "compactionThreshold" | "zone4NudgeThreshold">,
+): number {
+  if (config.zone4NudgeThreshold !== undefined) {
+    return config.zone4NudgeThreshold;
+  }
+  return Math.round(config.compactionThreshold * 0.75);
+}
+
 export function validateBudgetConfig(config: BudgetConfig): void {
   assertNonNegativeFinite(config.outputReserve, "outputReserve");
   assertNonNegativeFinite(config.lessonsCap, "lessonsCap");
   assertNonNegativeFinite(config.pinsSoftCap, "pinsSoftCap");
   assertNonNegativeFinite(config.minWorkingHeadroom, "minWorkingHeadroom");
   assertNonNegativeFinite(config.compactionThreshold, "compactionThreshold");
+  if (config.zone4NudgeThreshold !== undefined) {
+    assertNonNegativeFinite(config.zone4NudgeThreshold, "zone4NudgeThreshold");
+  }
   assertNonNegativeFinite(config.minReclaimTokens, "minReclaimTokens");
   assertNonNegativeInteger(config.maskRecencyTurns, "maskRecencyTurns");
   assertNonNegativeFinite(config.minMaskTargetTokens, "minMaskTargetTokens");
@@ -112,8 +139,26 @@ export interface ConsolidationSuggestedAdvisory {
   readonly message: string;
 }
 
+/**
+ * Non-blocking advisory emitted when active Zone 4 working context reaches the
+ * configured nudge threshold in `"reversible"` or `"autonomous"` controller modes.
+ *
+ * The `message` is intentionally deterministic (referencing `nudgeThreshold` rather
+ * than live `workingTokens`) so harnesses can anchor it once per task without
+ * invalidating provider KV-cache prefixes across subsequent turns.
+ */
+export interface Zone4PressureAdvisory {
+  readonly kind: "Zone4PressureAdvisory";
+  readonly taskId: TaskId;
+  readonly workingTokens: number;
+  readonly nudgeThreshold: number;
+  readonly compactionThreshold: number;
+  readonly controllerMode: ControllerMode;
+  readonly message: string;
+}
+
 export type RequestAdvisory =
-  ColdCacheAdvisory | ConsolidationSuggestedAdvisory;
+  ColdCacheAdvisory | ConsolidationSuggestedAdvisory | Zone4PressureAdvisory;
 
 export type PrepareBlockReason = BudgetConflict | ColdCacheConfirmation;
 
