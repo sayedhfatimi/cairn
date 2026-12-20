@@ -1,12 +1,19 @@
 import {
+  asToolCallId,
+  createParsedProviderResponse,
   formatLessonForCounting,
   formatPinForCounting,
   formatStubForCounting,
   formatWorkingEntryForCounting,
   formatZone2ForCounting,
+  type ParsedProviderResponse,
+  type ParseResponseOptions,
   type ProviderAdapter,
   type ProviderCapabilities,
   type RequestProjection,
+  type TextBlock,
+  type ToolUseBlock,
+  type UsageTelemetry,
   type Zone3Survivors,
 } from "../../core/index.js";
 
@@ -62,6 +69,105 @@ export interface GeminiGenerateContentRequest {
   readonly generationConfig?: {
     readonly maxOutputTokens?: number;
   };
+}
+
+export interface GeminiGenerateContentResponse {
+  readonly modelVersion?: string;
+  readonly candidates?: readonly {
+    readonly finishReason?: string;
+    readonly content?: {
+      readonly role?: string;
+      readonly parts?: readonly {
+        readonly text?: string;
+        readonly thought?: boolean;
+        readonly thoughtSignature?: string;
+        readonly functionCall?: {
+          readonly id?: string;
+          readonly name?: string;
+          readonly args?: Record<string, unknown>;
+        };
+      }[];
+    };
+  }[];
+  readonly usageMetadata?: {
+    readonly promptTokenCount?: number;
+    readonly candidatesTokenCount?: number;
+    readonly cachedContentTokenCount?: number;
+  };
+}
+
+/**
+ * Pure inbound parser mapping a Gemini GenerateContent JSON reply into cairn canonical turns
+ * + telemetry, preserving Gemini 3.x `thoughtSignature` inside `ToolUseBlock.providerMetadata`.
+ */
+export function parseGeminiResponse(
+  response: GeminiGenerateContentResponse,
+  options: ParseResponseOptions,
+): ParsedProviderResponse {
+  const textBlocks: TextBlock[] = [];
+  const toolUses: ToolUseBlock[] = [];
+  const candidate = response.candidates?.[0];
+  const parts = candidate?.content?.parts ?? [];
+
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i];
+    if (part === undefined) continue;
+    if (
+      typeof part.text === "string" &&
+      part.text.length > 0 &&
+      part.thought !== true
+    ) {
+      textBlocks.push({ kind: "text", text: part.text });
+    }
+    if (
+      part.functionCall !== undefined &&
+      typeof part.functionCall.name === "string" &&
+      part.functionCall.name.trim().length > 0
+    ) {
+      const callId =
+        typeof part.functionCall.id === "string" &&
+        part.functionCall.id.trim().length > 0
+          ? part.functionCall.id
+          : `gemini-call-${i + 1}`;
+      toolUses.push({
+        kind: "tool_use",
+        toolCallId: asToolCallId(callId),
+        name: part.functionCall.name,
+        input: part.functionCall.args ?? {},
+        ...(typeof part.thoughtSignature === "string" &&
+        part.thoughtSignature.length > 0
+          ? { providerMetadata: { thoughtSignature: part.thoughtSignature } }
+          : {}),
+      });
+    }
+  }
+
+  const usage: UsageTelemetry | null =
+    response.usageMetadata !== undefined
+      ? {
+          inputTokens: response.usageMetadata.promptTokenCount ?? 0,
+          outputTokens: response.usageMetadata.candidatesTokenCount ?? 0,
+          ...(response.usageMetadata.cachedContentTokenCount !== undefined
+            ? {
+                cacheReadTokens: response.usageMetadata.cachedContentTokenCount,
+              }
+            : {}),
+          ...(response.modelVersion !== undefined
+            ? { modelId: response.modelVersion }
+            : {}),
+        }
+      : null;
+
+  return createParsedProviderResponse({
+    turnId: options.turnId,
+    timestamp: options.timestamp ?? Date.now(),
+    textBlocks,
+    toolUses,
+    usage,
+    ...(typeof candidate?.finishReason === "string"
+      ? { stopReason: candidate.finishReason }
+      : {}),
+  });
 }
 
 export interface GeminiAdapterOptions {
@@ -121,7 +227,8 @@ function pushOrCoalesceContent(
 }
 
 export class GeminiGenerateContentAdapter
-  implements ProviderAdapter<GeminiGenerateContentRequest>
+  implements
+    ProviderAdapter<GeminiGenerateContentRequest, GeminiGenerateContentResponse>
 {
   readonly id = GEMINI_ADAPTER_ID;
   readonly modelId: string;
@@ -336,5 +443,12 @@ export class GeminiGenerateContentAdapter
     }
 
     return errors;
+  }
+
+  parseResponse(
+    response: GeminiGenerateContentResponse,
+    options: ParseResponseOptions,
+  ): ParsedProviderResponse {
+    return parseGeminiResponse(response, options);
   }
 }

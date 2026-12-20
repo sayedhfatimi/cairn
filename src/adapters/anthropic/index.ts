@@ -1,12 +1,19 @@
 import {
+  asToolCallId,
+  createParsedProviderResponse,
   formatLessonForCounting,
   formatPinForCounting,
   formatStubForCounting,
   formatWorkingEntryForCounting,
   formatZone2ForCounting,
+  type ParsedProviderResponse,
+  type ParseResponseOptions,
   type ProviderAdapter,
   type ProviderCapabilities,
   type RequestProjection,
+  type TextBlock,
+  type ToolUseBlock,
+  type UsageTelemetry,
   type Zone3Survivors,
 } from "../../core/index.js";
 
@@ -54,6 +61,86 @@ export interface AnthropicMessagesRequest {
   readonly system: readonly AnthropicSystemTextBlock[];
   readonly tools?: readonly AnthropicToolDefinition[];
   readonly messages: readonly AnthropicMessage[];
+}
+
+export interface AnthropicMessagesResponse {
+  readonly id?: string;
+  readonly model?: string;
+  readonly stop_reason?: string | null;
+  readonly content?: readonly (
+    | { readonly type: "text"; readonly text?: string }
+    | {
+        readonly type: "tool_use";
+        readonly id: string;
+        readonly name: string;
+        readonly input?: unknown;
+      }
+    | { readonly type: string; readonly [key: string]: unknown }
+  )[];
+  readonly usage?: {
+    readonly input_tokens?: number;
+    readonly output_tokens?: number;
+    readonly cache_read_input_tokens?: number;
+    readonly cache_creation_input_tokens?: number;
+  };
+}
+
+/** Pure inbound parser mapping an Anthropic Messages JSON reply into cairn canonical turns + telemetry. */
+export function parseAnthropicResponse(
+  response: AnthropicMessagesResponse,
+  options: ParseResponseOptions,
+): ParsedProviderResponse {
+  const textBlocks: TextBlock[] = [];
+  const toolUses: ToolUseBlock[] = [];
+
+  for (const block of response.content ?? []) {
+    if (
+      block.type === "text" &&
+      typeof block.text === "string" &&
+      block.text.length > 0
+    ) {
+      textBlocks.push({ kind: "text", text: block.text });
+    } else if (
+      block.type === "tool_use" &&
+      typeof block.id === "string" &&
+      block.id.trim().length > 0 &&
+      typeof block.name === "string" &&
+      block.name.trim().length > 0
+    ) {
+      toolUses.push({
+        kind: "tool_use",
+        toolCallId: asToolCallId(block.id),
+        name: block.name,
+        input: "input" in block ? (block.input ?? {}) : {},
+      });
+    }
+  }
+
+  const usage: UsageTelemetry | null =
+    response.usage !== undefined
+      ? {
+          inputTokens: response.usage.input_tokens ?? 0,
+          outputTokens: response.usage.output_tokens ?? 0,
+          ...(response.usage.cache_read_input_tokens !== undefined
+            ? { cacheReadTokens: response.usage.cache_read_input_tokens }
+            : {}),
+          ...(response.usage.cache_creation_input_tokens !== undefined
+            ? { cacheWriteTokens: response.usage.cache_creation_input_tokens }
+            : {}),
+          ...(response.model !== undefined ? { modelId: response.model } : {}),
+        }
+      : null;
+
+  return createParsedProviderResponse({
+    turnId: options.turnId,
+    timestamp: options.timestamp ?? Date.now(),
+    textBlocks,
+    toolUses,
+    usage,
+    ...(typeof response.stop_reason === "string"
+      ? { stopReason: response.stop_reason }
+      : {}),
+  });
 }
 
 export interface AnthropicAdapterOptions {
@@ -122,7 +209,8 @@ function appendOrCoalesce(
 }
 
 export class AnthropicMessagesAdapter
-  implements ProviderAdapter<AnthropicMessagesRequest>
+  implements
+    ProviderAdapter<AnthropicMessagesRequest, AnthropicMessagesResponse>
 {
   readonly id = ANTHROPIC_ADAPTER_ID;
   readonly modelId: string;
@@ -349,5 +437,12 @@ export class AnthropicMessagesAdapter
     }
 
     return errors;
+  }
+
+  parseResponse(
+    response: AnthropicMessagesResponse,
+    options: ParseResponseOptions,
+  ): ParsedProviderResponse {
+    return parseAnthropicResponse(response, options);
   }
 }

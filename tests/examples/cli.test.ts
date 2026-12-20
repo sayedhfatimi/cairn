@@ -1,11 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { CairnCliController } from "../../examples/cli-engine.js";
 import {
+  createCliProviderBundle,
+  parseCliOptions,
+} from "../../examples/cli-providers.js";
+import {
   DeterministicSummarizer,
   InMemorySessionStore,
   ManualClock,
   MockProviderAdapter,
 } from "../../src/adapters/memory/index.js";
+import type { FetchLike } from "../../src/adapters/summarizers/index.js";
 import {
   asSessionId,
   ContextSession,
@@ -82,7 +87,174 @@ describe("cairn reference CLI controller (examples/cli-engine.ts)", () => {
     const modeRes = await cli.handleLine("/mode provisional");
     expect(modeRes.output).toContain("provisional");
 
+    const compactRes = await cli.handleLine("/compact");
+    expect(compactRes.output).toContain("Compacted working material");
+
     const quit = await cli.handleLine("/quit");
     expect(quit.exit).toBe(true);
+  });
+
+  test("parseCliOptions handles --provider, --model, --base-url, --mock, and keyless local servers", () => {
+    expect(parseCliOptions([], {})).toEqual({
+      provider: "mock",
+      modelId: "mock-demo-v1",
+      sessionName: "cairn-demo",
+    });
+
+    // Local OpenAI-compatible server (--base-url without API key defaults to openai-chat)
+    expect(
+      parseCliOptions(
+        [
+          "--base-url=http://localhost:11434/v1/",
+          "--model=qwen2.5-coder:7b",
+          "--session=local",
+        ],
+        {},
+      ),
+    ).toEqual({
+      provider: "openai-chat",
+      modelId: "qwen2.5-coder:7b",
+      sessionName: "local",
+      baseUrl: "http://localhost:11434/v1",
+    });
+
+    expect(
+      parseCliOptions(["--provider", "gemini", "--model", "gemini-2.5-flash"], {
+        GEMINI_API_KEY: "gm-key",
+      }),
+    ).toEqual({
+      provider: "gemini",
+      modelId: "gemini-2.5-flash",
+      sessionName: "cairn-demo",
+      apiKey: "gm-key",
+    });
+
+    expect(() => parseCliOptions(["--provider=unknown"], {})).toThrow(
+      /Unsupported --provider/,
+    );
+    expect(() => parseCliOptions(["--provider=anthropic"], {})).toThrow(
+      /ANTHROPIC_API_KEY/,
+    );
+    expect(() => parseCliOptions(["--provider=openai-chat"], {})).toThrow(
+      /OPENAI_API_KEY/,
+    );
+  });
+
+  test("createCliProviderBundle wires all 4 providers via parseResponse and real summarizers", async () => {
+    const calls: { url: string; headers: Record<string, string> }[] = [];
+    const makeFetch =
+      (payload: unknown): FetchLike =>
+      async (url, init) => {
+        calls.push({ url, headers: { ...(init?.headers ?? {}) } });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => payload,
+        };
+      };
+
+    const cases = [
+      {
+        opts: parseCliOptions(["--provider=anthropic"], {
+          ANTHROPIC_API_KEY: "sk-ant",
+        }),
+        payload: {
+          content: [{ type: "text", text: "Anthropic CLI reply" }],
+          usage: {
+            input_tokens: 100,
+            output_tokens: 12,
+            cache_read_input_tokens: 80,
+          },
+        },
+        expectedUrl: "https://api.anthropic.com/v1/messages",
+        expectedReply: "Anthropic CLI reply",
+        expectedCacheRead: "cacheRead=80",
+      },
+      {
+        opts: parseCliOptions(["--provider=openai"], {
+          OPENAI_API_KEY: "sk-oa",
+        }),
+        payload: {
+          output: [
+            {
+              type: "message",
+              content: [{ type: "output_text", text: "OpenAI CLI reply" }],
+            },
+          ],
+          usage: {
+            input_tokens: 120,
+            output_tokens: 10,
+            input_tokens_details: { cached_tokens: 96 },
+          },
+        },
+        expectedUrl: "https://api.openai.com/v1/responses",
+        expectedReply: "OpenAI CLI reply",
+        expectedCacheRead: "cacheRead=96",
+      },
+      {
+        opts: parseCliOptions(
+          ["--base-url=http://localhost:11434/v1", "--model=llama3.2"],
+          {},
+        ),
+        payload: {
+          choices: [
+            { message: { role: "assistant", content: "Ollama CLI reply" } },
+          ],
+          usage: { prompt_tokens: 64, completion_tokens: 8 },
+        },
+        expectedUrl: "http://localhost:11434/v1/chat/completions",
+        expectedReply: "Ollama CLI reply",
+        expectedCacheRead: "",
+      },
+      {
+        opts: parseCliOptions(["--provider=gemini"], {
+          GEMINI_API_KEY: "gm-secret",
+        }),
+        payload: {
+          candidates: [
+            {
+              content: {
+                role: "model",
+                parts: [{ text: "Gemini CLI reply" }],
+              },
+            },
+          ],
+          usageMetadata: {
+            promptTokenCount: 90,
+            candidatesTokenCount: 11,
+            cachedContentTokenCount: 50,
+          },
+        },
+        expectedUrl:
+          "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+        expectedReply: "Gemini CLI reply",
+        expectedCacheRead: "cacheRead=50",
+      },
+    ];
+
+    for (const c of cases) {
+      const bundle = createCliProviderBundle(c.opts, makeFetch(c.payload));
+      const session = await ContextSession.open({
+        sessionId: asSessionId(`cli-${c.opts.provider}`),
+        store: new InMemorySessionStore(),
+        provider: bundle.provider,
+        summarizer: bundle.summarizer,
+      });
+      const cli = new CairnCliController({
+        session,
+        header: HEADER,
+        responder: bundle.responder,
+      });
+      const res = await cli.handleLine("Hello provider");
+      expect(res.output).toContain(c.expectedReply);
+      if (c.expectedCacheRead.length > 0) {
+        expect(res.output).toContain(c.expectedCacheRead);
+      }
+      const lastCall = calls[calls.length - 1];
+      expect(lastCall?.url).toBe(c.expectedUrl);
+      if (c.opts.provider === "openai-chat") {
+        expect(lastCall?.headers.authorization).toBeUndefined();
+      }
+    }
   });
 });

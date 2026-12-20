@@ -1,0 +1,338 @@
+import { describe, expect, test } from "bun:test";
+import {
+  InMemorySessionStore,
+  ManualClock,
+  MockProviderAdapter,
+} from "../../src/adapters/memory/index.js";
+import {
+  createAnthropicSummarizer,
+  createGeminiSummarizer,
+  createOpenAIChatSummarizer,
+  createOpenAIResponsesSummarizer,
+  type FetchLike,
+  LlmSummarizer,
+} from "../../src/adapters/summarizers/index.js";
+import {
+  asPinId,
+  asSessionId,
+  asStubId,
+  asTaskId,
+  asTurnId,
+  ContextSession,
+  DEFAULT_BUDGET_CONFIG,
+  makeArchiveRef,
+} from "../../src/core/index.js";
+
+describe("LLM SummarizationPort adapters (cairn/adapters/summarizers)", () => {
+  test("LlmSummarizer sanitizes consolidation JSON drafts and integrates with ContextSession.consolidatePins()", async () => {
+    const summarizer = new LlmSummarizer({
+      complete: async (req) => {
+        if (req.systemPrompt.includes("consolidate")) {
+          // Return fenced JSON containing valid IDs, a hallucinated ID, and a duplicate ID
+          return [
+            "Here is the draft:",
+            "```json",
+            JSON.stringify({
+              mergedPins: [
+                {
+                  content: "Consolidated auth & retry invariants.",
+                  mergedFrom: ["pin-a", "pin-b", "pin-hallucinated"],
+                },
+                {
+                  content: "Should be dropped because pin-a was already used.",
+                  mergedFrom: ["pin-a"],
+                },
+              ],
+              rangeStub: {
+                summaryLine: "Tasks 1-2: auth & retry completed",
+                rolledUpStubIds: ["stub-1", "stub-2", "stub-fake"],
+              },
+              rationale: "Deduplicated overlapping auth/retry pins.",
+            }),
+            "```",
+          ].join("\n");
+        }
+        if (req.systemPrompt.includes("distill")) {
+          return "JWT audience must equal checkout-api.";
+        }
+        return "Compacted span: audited auth.ts and verified tests.";
+      },
+    });
+
+    const compact = await summarizer.compactSpan({
+      turns: [
+        {
+          kind: "user_turn",
+          turnId: asTurnId("t-1"),
+          content: [{ kind: "text", text: "Audit auth.ts" }],
+          timestamp: 1_000,
+        },
+      ],
+      turnIds: [asTurnId("t-1")],
+      targetMaxTokens: 200,
+    });
+    expect(compact.summary).toContain("auth.ts");
+
+    const distilled = await summarizer.distillPin({
+      sourceText: "After reviewing auth.ts, JWT audience must be checkout-api.",
+      guidance: "Keep it one line",
+    });
+    expect(distilled.content).toBe("JWT audience must equal checkout-api.");
+
+    const draft = await summarizer.draftConsolidation({
+      activePins: [
+        {
+          pinId: asPinId("pin-a"),
+          kind: "verbatim",
+          status: "active",
+          placement: "consolidated",
+          content: "Auth rule A",
+          epistemicStatus: "authoritative",
+          provenance: { sourceTaskId: asTaskId("task-1") },
+          createdTaskId: asTaskId("task-1"),
+          createdAt: 1_000,
+          createdSeq: 2,
+        },
+        {
+          pinId: asPinId("pin-b"),
+          kind: "verbatim",
+          status: "active",
+          placement: "consolidated",
+          content: "Retry rule B",
+          epistemicStatus: "authoritative",
+          provenance: { sourceTaskId: asTaskId("task-1") },
+          createdTaskId: asTaskId("task-1"),
+          createdAt: 1_001,
+          createdSeq: 3,
+        },
+      ],
+      taskStubs: [
+        {
+          stubId: asStubId("stub-1"),
+          taskId: asTaskId("task-1"),
+          outcome: "completed",
+          summaryLine: "Task 1 done",
+          archiveRefs: [makeArchiveRef(asSessionId("s-1"), asTaskId("task-1"))],
+          status: "active",
+          createdAt: 1_002,
+          createdSeq: 4,
+        },
+        {
+          stubId: asStubId("stub-2"),
+          taskId: asTaskId("task-2"),
+          outcome: "completed",
+          summaryLine: "Task 2 done",
+          archiveRefs: [makeArchiveRef(asSessionId("s-1"), asTaskId("task-2"))],
+          status: "active",
+          createdAt: 1_003,
+          createdSeq: 5,
+        },
+      ],
+    });
+
+    expect(draft.mergedPins).toEqual([
+      {
+        content: "Consolidated auth & retry invariants.",
+        mergedFrom: [asPinId("pin-a"), asPinId("pin-b")],
+      },
+    ]);
+    expect(draft.rangeStub).toEqual({
+      summaryLine: "Tasks 1-2: auth & retry completed",
+      rolledUpStubIds: [asStubId("stub-1"), asStubId("stub-2")],
+    });
+    expect(draft.rationale).toBe("Deduplicated overlapping auth/retry pins.");
+
+    // End-to-end integration with ContextSession.compactWorkingMaterial() & consolidatePins()
+    let capturedPinIds: string[] = [];
+    let compactCallCount = 0;
+    const sessionSummarizer = new LlmSummarizer({
+      complete: async (req) => {
+        if (req.systemPrompt.includes("consolidate")) {
+          const matches = [...req.userPrompt.matchAll(/^- (pin-[^\s]+)/gm)].map(
+            (m) => m[1] ?? "",
+          );
+          capturedPinIds = matches;
+          return JSON.stringify({
+            mergedPins: [
+              {
+                content: "Unified checkout invariant (pin 1 + pin 2).",
+                mergedFrom: matches.slice(0, 2),
+              },
+            ],
+            rationale: "Merged both Zone 3 pins cleanly.",
+          });
+        }
+        compactCallCount += 1;
+        return "LLM compacted earlier debugging turns into one concise summary.";
+      },
+    });
+
+    const session = await ContextSession.open({
+      sessionId: asSessionId("llm-consolidate-e2e"),
+      store: new InMemorySessionStore(),
+      provider: new MockProviderAdapter({ modelId: "mock-v1" }),
+      summarizer: sessionSummarizer,
+      clock: new ManualClock(10_000),
+      budget: {
+        ...DEFAULT_BUDGET_CONFIG,
+        compactionKeepRecentTurns: 2,
+      },
+    });
+    await session.recordTurn({
+      kind: "user_turn",
+      turnId: asTurnId("t-u1"),
+      content: [{ kind: "text", text: "Check checkout rounding" }],
+      timestamp: 10_001,
+    });
+    await session.recordTurn({
+      kind: "assistant_turn",
+      turnId: asTurnId("t-a1"),
+      content: [{ kind: "text", text: "Rounding uses integer cents." }],
+      timestamp: 10_002,
+    });
+    await session.recordTurn({
+      kind: "user_turn",
+      turnId: asTurnId("t-u2"),
+      content: [{ kind: "text", text: "Check webhook signing" }],
+      timestamp: 10_003,
+    });
+    await session.recordTurn({
+      kind: "assistant_turn",
+      turnId: asTurnId("t-a2"),
+      content: [{ kind: "text", text: "Webhooks use HMAC-SHA256." }],
+      timestamp: 10_004,
+    });
+
+    const compacted = await session.compactWorkingMaterial({
+      runStage1: false,
+      runStage2: true,
+    });
+    expect(compactCallCount).toBe(1);
+    expect(compacted.stage2SpansCompacted).toBe(1);
+
+    await session.pin({
+      kind: "verbatim",
+      content: "Invariant 1: integer cents.",
+    });
+    await session.pin({
+      kind: "verbatim",
+      content: "Invariant 2: HMAC-SHA256.",
+    });
+    await session.closeTask({ outcome: "completed", stubLine: "Task 1 done" });
+
+    const consolidated = await session.consolidatePins({ approved: true });
+    expect(capturedPinIds).toHaveLength(2);
+    expect(consolidated.committed).toBe(true);
+    expect(consolidated.mergedPinIds).toHaveLength(1);
+
+    const snap = session.inspect();
+    expect(snap.compactionCount).toBe(1);
+    expect(snap.consolidatedPins).toHaveLength(1);
+    expect(snap.consolidatedPins[0]?.content).toBe(
+      "Unified checkout invariant (pin 1 + pin 2).",
+    );
+  });
+
+  test("fetch-backed factories build valid provider requests, parse replies, and surface HTTP errors", async () => {
+    const calls: {
+      url: string;
+      headers: Record<string, string>;
+      body: unknown;
+    }[] = [];
+
+    const makeMockFetch =
+      (responseBody: unknown, status = 200): FetchLike =>
+      async (url, init) => {
+        calls.push({
+          url,
+          headers: { ...(init?.headers ?? {}) },
+          body: init?.body !== undefined ? JSON.parse(init.body) : undefined,
+        });
+        return {
+          ok: status >= 200 && status < 300,
+          status,
+          json: async () => responseBody,
+        };
+      };
+
+    const anthropic = createAnthropicSummarizer({
+      apiKey: "sk-ant-test",
+      modelId: "claude-haiku-4-5",
+      fetch: makeMockFetch({
+        content: [{ type: "text", text: "Anthropic summary." }],
+      }),
+    });
+    expect((await anthropic.distillPin({ sourceText: "src" })).content).toBe(
+      "Anthropic summary.",
+    );
+    expect(calls[0]?.url).toBe("https://api.anthropic.com/v1/messages");
+    expect(calls[0]?.headers["x-api-key"]).toBe("sk-ant-test");
+
+    const openaiResp = createOpenAIResponsesSummarizer({
+      apiKey: "sk-oa-test",
+      modelId: "gpt-4o-mini",
+      fetch: makeMockFetch({
+        output: [
+          {
+            type: "message",
+            content: [
+              { type: "output_text", text: "OpenAI Responses summary." },
+            ],
+          },
+        ],
+      }),
+    });
+    expect((await openaiResp.distillPin({ sourceText: "src" })).content).toBe(
+      "OpenAI Responses summary.",
+    );
+    expect(calls[1]?.url).toBe("https://api.openai.com/v1/responses");
+    expect(calls[1]?.headers.authorization).toBe("Bearer sk-oa-test");
+
+    // Local OpenAI-compatible server (Ollama) without API key
+    const ollama = createOpenAIChatSummarizer({
+      modelId: "qwen2.5-coder:7b",
+      baseUrl: "http://localhost:11434/v1/",
+      fetch: makeMockFetch({
+        choices: [
+          { message: { role: "assistant", content: "Ollama local summary." } },
+        ],
+      }),
+    });
+    expect((await ollama.distillPin({ sourceText: "src" })).content).toBe(
+      "Ollama local summary.",
+    );
+    expect(calls[2]?.url).toBe("http://localhost:11434/v1/chat/completions");
+    expect(calls[2]?.headers.authorization).toBeUndefined();
+
+    const gemini = createGeminiSummarizer({
+      apiKey: "gm-test-key",
+      modelId: "gemini-3.5-flash-lite",
+      fetch: makeMockFetch({
+        candidates: [
+          {
+            content: {
+              role: "model",
+              parts: [{ text: "Gemini summary." }],
+            },
+          },
+        ],
+      }),
+    });
+    expect((await gemini.distillPin({ sourceText: "src" })).content).toBe(
+      "Gemini summary.",
+    );
+    expect(calls[3]?.url).toBe(
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+    );
+    expect(calls[3]?.headers["x-goog-api-key"]).toBe("gm-test-key");
+
+    const failing = createOpenAIChatSummarizer({
+      modelId: "gpt-4o-mini",
+      apiKey: "bad",
+      fetch: makeMockFetch({ error: { message: "Invalid API key" } }, 401),
+    });
+    await expect(failing.distillPin({ sourceText: "src" })).rejects.toThrow(
+      "Invalid API key",
+    );
+  });
+});

@@ -40,6 +40,7 @@ describe("package exports & hexagonal boundary smoke check", () => {
       "./adapters/openai",
       "./adapters/openai-chat",
       "./adapters/gemini",
+      "./adapters/summarizers",
     ];
     for (const sub of expectedSubpaths) {
       const target = pkg.exports[sub];

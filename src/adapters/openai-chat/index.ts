@@ -1,13 +1,20 @@
 import {
+  asToolCallId,
   canonicalStringify,
+  createParsedProviderResponse,
   formatLessonForCounting,
   formatPinForCounting,
   formatStubForCounting,
   formatWorkingEntryForCounting,
   formatZone2ForCounting,
+  type ParsedProviderResponse,
+  type ParseResponseOptions,
   type ProviderAdapter,
   type ProviderCapabilities,
   type RequestProjection,
+  type TextBlock,
+  type ToolUseBlock,
+  type UsageTelemetry,
   type Zone3Survivors,
 } from "../../core/index.js";
 
@@ -52,6 +59,112 @@ export interface OpenAIChatCompletionsRequest {
   readonly max_tokens?: number;
 }
 
+export interface OpenAIChatCompletionsResponse {
+  readonly id?: string;
+  readonly model?: string;
+  readonly choices?: readonly {
+    readonly finish_reason?: string | null;
+    readonly message?: {
+      readonly role?: string;
+      readonly content?:
+        | string
+        | readonly { readonly type?: string; readonly text?: string }[]
+        | null;
+      readonly tool_calls?: readonly {
+        readonly id?: string;
+        readonly type?: string;
+        readonly function?: {
+          readonly name?: string;
+          readonly arguments?: string;
+        };
+      }[];
+    };
+  }[];
+  readonly usage?: {
+    readonly prompt_tokens?: number;
+    readonly completion_tokens?: number;
+    readonly prompt_tokens_details?: { readonly cached_tokens?: number };
+  };
+}
+
+function safeParseToolArgs(raw: unknown): unknown {
+  if (typeof raw !== "string") return raw ?? {};
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return {};
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return { raw };
+  }
+}
+
+/** Pure inbound parser mapping an OpenAI Chat Completions JSON reply into cairn canonical turns + telemetry. */
+export function parseOpenAIChatResponse(
+  response: OpenAIChatCompletionsResponse,
+  options: ParseResponseOptions,
+): ParsedProviderResponse {
+  const textBlocks: TextBlock[] = [];
+  const toolUses: ToolUseBlock[] = [];
+  const choice = response.choices?.[0];
+  const msg = choice?.message;
+
+  if (typeof msg?.content === "string" && msg.content.length > 0) {
+    textBlocks.push({ kind: "text", text: msg.content });
+  } else if (Array.isArray(msg?.content)) {
+    for (const part of msg.content) {
+      if (
+        part.type === "text" &&
+        typeof part.text === "string" &&
+        part.text.length > 0
+      ) {
+        textBlocks.push({ kind: "text", text: part.text });
+      }
+    }
+  }
+
+  for (let i = 0; i < (msg?.tool_calls?.length ?? 0); i += 1) {
+    const call = msg?.tool_calls?.[i];
+    const name = call?.function?.name;
+    if (typeof name !== "string" || name.trim().length === 0) continue;
+    const callId =
+      typeof call?.id === "string" && call.id.trim().length > 0
+        ? call.id
+        : `chat-call-${i + 1}`;
+    toolUses.push({
+      kind: "tool_use",
+      toolCallId: asToolCallId(callId),
+      name,
+      input: safeParseToolArgs(call?.function?.arguments),
+    });
+  }
+
+  const usage: UsageTelemetry | null =
+    response.usage !== undefined
+      ? {
+          inputTokens: response.usage.prompt_tokens ?? 0,
+          outputTokens: response.usage.completion_tokens ?? 0,
+          ...(response.usage.prompt_tokens_details?.cached_tokens !== undefined
+            ? {
+                cacheReadTokens:
+                  response.usage.prompt_tokens_details.cached_tokens,
+              }
+            : {}),
+          ...(response.model !== undefined ? { modelId: response.model } : {}),
+        }
+      : null;
+
+  return createParsedProviderResponse({
+    turnId: options.turnId,
+    timestamp: options.timestamp ?? Date.now(),
+    textBlocks,
+    toolUses,
+    usage,
+    ...(typeof choice?.finish_reason === "string"
+      ? { stopReason: choice.finish_reason }
+      : {}),
+  });
+}
+
 export interface OpenAIChatAdapterOptions {
   readonly modelId: string;
   readonly maxTokens?: number;
@@ -81,7 +194,8 @@ function formatZone3Section(survivors: Zone3Survivors): string {
 }
 
 export class OpenAIChatCompletionsAdapter
-  implements ProviderAdapter<OpenAIChatCompletionsRequest>
+  implements
+    ProviderAdapter<OpenAIChatCompletionsRequest, OpenAIChatCompletionsResponse>
 {
   readonly id = OPENAI_CHAT_ADAPTER_ID;
   readonly modelId: string;
@@ -258,5 +372,12 @@ export class OpenAIChatCompletionsAdapter
     }
 
     return errors;
+  }
+
+  parseResponse(
+    response: OpenAIChatCompletionsResponse,
+    options: ParseResponseOptions,
+  ): ParsedProviderResponse {
+    return parseOpenAIChatResponse(response, options);
   }
 }

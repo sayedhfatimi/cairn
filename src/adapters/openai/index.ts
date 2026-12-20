@@ -1,13 +1,20 @@
 import {
+  asToolCallId,
   canonicalStringify,
+  createParsedProviderResponse,
   formatLessonForCounting,
   formatPinForCounting,
   formatStubForCounting,
   formatWorkingEntryForCounting,
   formatZone2ForCounting,
+  type ParsedProviderResponse,
+  type ParseResponseOptions,
   type ProviderAdapter,
   type ProviderCapabilities,
   type RequestProjection,
+  type TextBlock,
+  type ToolUseBlock,
+  type UsageTelemetry,
   type Zone3Survivors,
 } from "../../core/index.js";
 
@@ -76,6 +83,124 @@ export interface OpenAIResponsesRequest {
   readonly prompt_cache_key?: string;
 }
 
+export interface OpenAIResponsesResponse {
+  readonly id?: string;
+  readonly model?: string;
+  readonly status?: string;
+  readonly output_text?: string;
+  readonly output?: readonly (
+    | {
+        readonly type: "message";
+        readonly content?: readonly {
+          readonly type?: string;
+          readonly text?: string;
+        }[];
+      }
+    | {
+        readonly type: "function_call";
+        readonly call_id?: string;
+        readonly id?: string;
+        readonly name?: string;
+        readonly arguments?: string | Record<string, unknown>;
+      }
+    | { readonly type: string; readonly [key: string]: unknown }
+  )[];
+  readonly usage?: {
+    readonly input_tokens?: number;
+    readonly output_tokens?: number;
+    readonly input_tokens_details?: { readonly cached_tokens?: number };
+  };
+}
+
+function safeParseJsonArguments(raw: unknown): unknown {
+  if (typeof raw !== "string") {
+    return raw ?? {};
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return {};
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return { raw };
+  }
+}
+
+/** Pure inbound parser mapping an OpenAI Responses API JSON reply into cairn canonical turns + telemetry. */
+export function parseOpenAIResponsesResponse(
+  response: OpenAIResponsesResponse,
+  options: ParseResponseOptions,
+): ParsedProviderResponse {
+  const textBlocks: TextBlock[] = [];
+  const toolUses: ToolUseBlock[] = [];
+
+  for (const item of response.output ?? []) {
+    if (item.type === "message" && Array.isArray(item.content)) {
+      for (const part of item.content) {
+        if (
+          (part.type === "output_text" || part.type === "text") &&
+          typeof part.text === "string" &&
+          part.text.length > 0
+        ) {
+          textBlocks.push({ kind: "text", text: part.text });
+        }
+      }
+    } else if (item.type === "function_call") {
+      const callId =
+        typeof item.call_id === "string" && item.call_id.trim().length > 0
+          ? item.call_id
+          : typeof item.id === "string" && item.id.trim().length > 0
+            ? item.id
+            : undefined;
+      if (
+        callId !== undefined &&
+        typeof item.name === "string" &&
+        item.name.trim().length > 0
+      ) {
+        toolUses.push({
+          kind: "tool_use",
+          toolCallId: asToolCallId(callId),
+          name: item.name,
+          input: safeParseJsonArguments(item.arguments),
+        });
+      }
+    }
+  }
+
+  if (
+    textBlocks.length === 0 &&
+    typeof response.output_text === "string" &&
+    response.output_text.length > 0
+  ) {
+    textBlocks.push({ kind: "text", text: response.output_text });
+  }
+
+  const usage: UsageTelemetry | null =
+    response.usage !== undefined
+      ? {
+          inputTokens: response.usage.input_tokens ?? 0,
+          outputTokens: response.usage.output_tokens ?? 0,
+          ...(response.usage.input_tokens_details?.cached_tokens !== undefined
+            ? {
+                cacheReadTokens:
+                  response.usage.input_tokens_details.cached_tokens,
+              }
+            : {}),
+          ...(response.model !== undefined ? { modelId: response.model } : {}),
+        }
+      : null;
+
+  return createParsedProviderResponse({
+    turnId: options.turnId,
+    timestamp: options.timestamp ?? Date.now(),
+    textBlocks,
+    toolUses,
+    usage,
+    ...(typeof response.status === "string"
+      ? { stopReason: response.status }
+      : {}),
+  });
+}
+
 export interface OpenAIAdapterOptions {
   readonly modelId: string;
   readonly maxOutputTokens?: number;
@@ -107,7 +232,7 @@ function formatZone3Section(survivors: Zone3Survivors): string {
 }
 
 export class OpenAIResponsesAdapter
-  implements ProviderAdapter<OpenAIResponsesRequest>
+  implements ProviderAdapter<OpenAIResponsesRequest, OpenAIResponsesResponse>
 {
   readonly id = OPENAI_ADAPTER_ID;
   readonly modelId: string;
@@ -311,5 +436,12 @@ export class OpenAIResponsesAdapter
     }
 
     return errors;
+  }
+
+  parseResponse(
+    response: OpenAIResponsesResponse,
+    options: ParseResponseOptions,
+  ): ParsedProviderResponse {
+    return parseOpenAIResponsesResponse(response, options);
   }
 }

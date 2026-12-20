@@ -5,10 +5,19 @@ import {
   asTurnId,
   type ContextSession,
   type HarnessHeader,
+  type UsageTelemetry,
 } from "../src/core/index.js";
 
+export interface CliResponderReply {
+  readonly text: string;
+  readonly usage?: UsageTelemetry;
+}
+
 export interface CliModelResponder<TWire> {
-  respond(wire: TWire, userMessage: string): Promise<string>;
+  respond(
+    wire: TWire,
+    userMessage: string,
+  ): Promise<string | CliResponderReply>;
 }
 
 export interface CliControllerOptions<TWire> {
@@ -32,6 +41,7 @@ const HELP_TEXT = [
   "  /close [stub line]          Close active task as completed (zero-summarization prune)",
   "  /abandon [stub line]        Close active task as abandoned",
   "  /restore <archiveRef>       Restore an archived task/turn/tool output into Zone 4",
+  "  /compact                    Run Stage-1 masking + Stage-2 LLM compaction on Zone 4",
   "  /consolidate                Draft and commit consolidation over Zone 3 pins",
   "  /inspect                    Print read-only session HUD snapshot",
   "  /mode <strict|provisional|advisory|confirm>  Switch session approval or cold-cache mode",
@@ -151,6 +161,16 @@ export class CairnCliController<TWire> {
       return { output: `Restored ${ref} into Zone 4 (${restoreId}).` };
     }
 
+    if (line === "/compact") {
+      const res = await this.session.compactWorkingMaterial({
+        runStage1: true,
+        runStage2: true,
+      });
+      return {
+        output: `Compacted working material: masked ${res.stage1MaskedCount} tool output(s) (${res.stage1ReclaimedTokens} tok reclaimed), compacted ${res.stage2SpansCompacted} span(s).`,
+      };
+    }
+
     if (line === "/consolidate") {
       const res = await this.session.consolidatePins({ approved: true });
       return {
@@ -233,7 +253,15 @@ export class CairnCliController<TWire> {
       lines.push(`[Advisory: ${adv.kind}] ${adv.message}`);
     }
 
-    const reply = await this.responder.respond(prep.serialized, text);
+    const rawReply = await this.responder.respond(prep.serialized, text);
+    const replyText = typeof rawReply === "string" ? rawReply : rawReply.text;
+    const replyUsage: UsageTelemetry =
+      typeof rawReply === "string" || rawReply.usage === undefined
+        ? {
+            inputTokens: prep.telemetry.zoneTokens.totalInput,
+            outputTokens: Math.ceil(replyText.length / 4),
+          }
+        : rawReply.usage;
 
     await this.session.recordTurn({
       kind: "user_turn",
@@ -245,19 +273,20 @@ export class CairnCliController<TWire> {
       {
         kind: "assistant_turn",
         turnId: this.nextTurnId("a"),
-        content: [{ kind: "text", text: reply }],
+        content: [{ kind: "text", text: replyText }],
         timestamp: this.now(),
       },
-      {
-        inputTokens: prep.telemetry.zoneTokens.totalInput,
-        outputTokens: Math.ceil(reply.length / 4),
-      },
+      replyUsage,
     );
 
     const z = prep.telemetry.zoneTokens;
-    lines.push(`assistant> ${reply}`);
+    lines.push(`assistant> ${replyText}`);
+    const cacheInfo =
+      replyUsage.cacheReadTokens !== undefined
+        ? ` | cacheRead=${replyUsage.cacheReadTokens}`
+        : "";
     lines.push(
-      `[cairn] fp=${prep.telemetry.prefixFingerprint.slice(0, 10)} | Z1=${z.zone1Header} Z2=${z.zone2LivingPlan} Z3=${z.zone3Survivors} Z4=${z.zone4WorkingMaterial} total=${z.totalInput} tok`,
+      `[cairn] fp=${prep.telemetry.prefixFingerprint.slice(0, 10)} | Z1=${z.zone1Header} Z2=${z.zone2LivingPlan} Z3=${z.zone3Survivors} Z4=${z.zone4WorkingMaterial} total=${z.totalInput} tok${cacheInfo}`,
     );
     return { output: lines.join("\n") };
   }

@@ -124,27 +124,28 @@ Against compaction-only, `cairn` uses **73.8% fewer cumulative input tokens** an
 
 ## Package Subpath Exports
 
-| Subpath                                            | Contents                                                                                                                                                                                         |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core` | Pure `ES2022` zero-dependency domain model, `fold()`, projection compiler, Stage-1/Stage-2 planners, `inspectSession()`, `TokenCache`, and `ContextSession`                                      |
-| `@sayedhfatimi/cairn/adapters/memory`              | Deterministic in-memory `SessionStore`, `MockProviderAdapter`, `DeterministicSummarizer`, `ScriptedGovernancePort`, `InMemoryPlanMirror`, `ManualClock`                                          |
-| `@sayedhfatimi/cairn/adapters/jsonl`               | Append-only JSONL `SessionStore` with schema header, `listSessions()`, opt-in truncated-tail recovery, and `.lock` write serialization                                                           |
-| `@sayedhfatimi/cairn/adapters/sqlite`              | Driver-agnostic SQLite `SessionStore` (`createSyncSqliteExecutor` accepts `bun:sqlite`, `better-sqlite3`, or `node:sqlite` — imports no driver itself) with atomic `BEGIN IMMEDIATE` concurrency |
-| `@sayedhfatimi/cairn/adapters/anthropic`           | Anthropic Messages API serializer with `cache_control: { type: "ephemeral" }` breakpoints, strict alternation, and `tool_result` ordering validator                                              |
-| `@sayedhfatimi/cairn/adapters/openai`              | OpenAI Responses API serializer with stable leading `developer` prefix items and `call_id` pairing validator                                                                                     |
-| `@sayedhfatimi/cairn/adapters/openai-chat`         | OpenAI Chat Completions (`/v1/chat/completions`) serializer for OpenAI-compatible servers (OpenRouter, LiteLLM, Ollama, vLLM, LM Studio)                                                         |
-| `@sayedhfatimi/cairn/adapters/gemini`              | Gemini GenerateContent API serializer with ordered `systemInstruction.parts` and `functionCall`/`functionResponse` validator                                                                     |
+| Subpath                                            | Contents                                                                                                                                                                                                                                                              |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core` | Pure `ES2022` zero-dependency domain model, `fold()`, projection compiler, Stage-1/Stage-2 planners, `inspectSession()`, `TokenCache`, and `ContextSession`                                                                                                           |
+| `@sayedhfatimi/cairn/adapters/memory`              | Deterministic in-memory `SessionStore`, `MockProviderAdapter`, `DeterministicSummarizer`, `ScriptedGovernancePort`, `InMemoryPlanMirror`, `ManualClock`                                                                                                               |
+| `@sayedhfatimi/cairn/adapters/jsonl`               | Append-only JSONL `SessionStore` with schema header, `listSessions()`, opt-in truncated-tail recovery, and `.lock` write serialization                                                                                                                                |
+| `@sayedhfatimi/cairn/adapters/sqlite`              | Driver-agnostic SQLite `SessionStore` (`createSyncSqliteExecutor` accepts `bun:sqlite`, `better-sqlite3`, or `node:sqlite` — imports no driver itself) with atomic `BEGIN IMMEDIATE` concurrency                                                                      |
+| `@sayedhfatimi/cairn/adapters/anthropic`           | Anthropic Messages API serializer + pure `parseAnthropicResponse` with `cache_control: { type: "ephemeral" }` breakpoints, strict alternation, and `tool_result` ordering validator                                                                                   |
+| `@sayedhfatimi/cairn/adapters/openai`              | OpenAI Responses API serializer + pure `parseOpenAIResponsesResponse` with stable leading `developer` prefix items, `promptCacheKey`, and `call_id` pairing validator                                                                                                 |
+| `@sayedhfatimi/cairn/adapters/openai-chat`         | OpenAI Chat Completions (`/v1/chat/completions`) serializer + pure `parseOpenAIChatResponse` for OpenAI-compatible servers (OpenRouter, LiteLLM, Ollama, vLLM, LM Studio)                                                                                             |
+| `@sayedhfatimi/cairn/adapters/gemini`              | Gemini GenerateContent API serializer + pure `parseGeminiResponse` (capturing Gemini 3.x `thoughtSignature`) with ordered `systemInstruction.parts` and `functionCall`/`functionResponse` validator                                                                   |
+| `@sayedhfatimi/cairn/adapters/summarizers`         | Zero-dependency `LlmSummarizer` + fetch-backed `SummarizationPort` factories (`createAnthropicSummarizer`, `createOpenAIResponsesSummarizer`, `createOpenAIChatSummarizer`, `createGeminiSummarizer`) for Stage-2 compaction, pin distillation, and `consolidatePins` |
 
 > **Runtime compatibility:** `@sayedhfatimi/cairn` targets `ES2022` and requires **Node.js `>=18.0.0`** (or Bun, Deno, or Electron). `@sayedhfatimi/cairn/adapters/sqlite` does **not** import `node:sqlite` or any SQLite driver itself — callers pass their own database handle: `better-sqlite3` works on Node 18+, `bun:sqlite` works on Bun, and Node's built-in `node:sqlite` requires **Node.js 22.5+** (unflagged by default in **Node.js 22.13+ / 23.4+**).
 
 ## Live Provider Verification
 
-Every wire adapter has been verified live against real endpoints across a 4-turn coding loop (baseline cache seed → paired `tool_use`/`tool_result` + mid-task in-place Pin → Stage-1 batch masking + archive restore → `closeTask` pruning + Zone 3 pin survival). See [docs/verified-live.md](docs/verified-live.md) for full per-turn tables, reproduction steps, and provider-specific cache/schema findings:
+Every wire adapter, inbound `parseResponse()` parser, and fetch-backed `SummarizationPort` summarizer has been verified live against real endpoints across a 6-turn coding loop (baseline cache seed → paired `tool_use`/`tool_result` + mid-task in-place Pin → Stage-1 batch masking + archive restore → **real LLM Stage-2 mid-task compaction** → `closeTask` pruning + Zone 3 pin survival → **real LLM `consolidatePins`** over Zone 3 pins and task stubs). See [docs/verified-live.md](docs/verified-live.md) for full per-turn tables, reproduction steps, and provider-specific cache/schema findings:
 
-- **Anthropic Messages (`claude-sonnet-4-6`):** 4/4 HTTP 200; **100% prefix cache hit (`5,055 / 5,055` cache-read tokens)** across tool exchange, mid-task pin, Stage-1 masking, and archive restore; Zones 1–2 remained cache-warm (`4,031` cache-read) across `closeTask`.
-- **OpenAI Responses (`gpt-4o-mini` + `promptCacheKey`):** 4/4 HTTP 200; **`3,968`–`4,096` cached tokens read** on all 4 turns.
-- **OpenAI Chat Completions (`gpt-4o-mini`):** 4/4 HTTP 200; **`3,968`–`4,736` cached tokens read** on all 4 turns.
-- **Gemini GenerateContent (`gemini-3.5-flash-lite`):** 4/4 HTTP 200 (with Gemini 3.x `thoughtSignature` support); **`2,142`–`2,149` cached tokens read** across Turns 1–3 and clean pin recall after `closeTask`.
+- **Anthropic Messages (`claude-sonnet-4-6`):** 6/6 HTTP 200; **100% prefix cache hit (`5,070 / 5,070` cache-read tokens)** across tool exchange, mid-task pin, Stage-1 masking, archive restore, and real LLM Stage-2 compaction (`2` spans); Zones 1–2 remained 100% cache-warm (`4,046` cache-read) across both `closeTask` and real LLM `consolidatePins` (`pins 3→2, stubs 2→1`).
+- **OpenAI Responses (`gpt-4o-mini` + `promptCacheKey`):** 6/6 HTTP 200; **`3,968`–`4,096` cached tokens read** across Turns 1–5 (including real LLM Stage-2 compaction) and `2,816` cached tokens after real LLM `consolidatePins` reduced total prompt size (`4,210 → 3,828`).
+- **OpenAI Chat Completions (`gpt-4o-mini`):** 6/6 HTTP 200; **`3,968`–`4,096` cached tokens read** on all 6 turns including real LLM Stage-2 compaction and real LLM `consolidatePins`.
+- **Gemini GenerateContent (`gemini-3.5-flash-lite`):** 6/6 HTTP 200 (with Gemini 3.x `thoughtSignature` round-trip); **`2,158`–`2,375` cached tokens read** across Turns 1–3 & `2,280` on Turn 5, plus clean real LLM Stage-2 compaction and `consolidatePins` recall.
 
 ## Harness Integrations
 
@@ -158,7 +159,16 @@ bun install
 bun run check      # Biome + strict tsc (including tsconfig.core.json purity check) + bun test
 bun run build      # Emit ESM JS + .d.ts + sourcemaps to dist/
 bun run bench      # Run reproducible 10-task token/cache benchmark
-bun run cli:demo   # Interactive terminal demo in mock mode (/plan, /pin, /sleep, /close, /inspect)
+bun run cli:demo   # Interactive terminal demo in mock mode (/plan, /pin, /sleep, /close, /compact, /inspect)
+```
+
+The reference CLI (`examples/cli.ts`) also supports all four live providers plus local OpenAI-compatible servers (Ollama, vLLM, LM Studio, OpenRouter, LiteLLM) using `parseResponse()` and the real fetch-backed summarizers:
+
+```bash
+bun run examples/cli.ts --provider=anthropic --model=claude-sonnet-4-6
+bun run examples/cli.ts --provider=openai --model=gpt-4o-mini
+bun run examples/cli.ts --provider=gemini --model=gemini-3.5-flash-lite
+bun run examples/cli.ts --provider=openai-chat --base-url=http://localhost:11434/v1 --model=qwen2.5-coder:7b
 ```
 
 ## License

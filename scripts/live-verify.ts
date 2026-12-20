@@ -1,24 +1,37 @@
 import {
   AnthropicMessagesAdapter,
   type AnthropicMessagesRequest,
+  type AnthropicMessagesResponse,
+  parseAnthropicResponse,
 } from "../src/adapters/anthropic/index.js";
 import {
   GeminiGenerateContentAdapter,
   type GeminiGenerateContentRequest,
+  type GeminiGenerateContentResponse,
+  parseGeminiResponse,
 } from "../src/adapters/gemini/index.js";
 import {
-  DeterministicSummarizer,
   InMemorySessionStore,
   ManualClock,
 } from "../src/adapters/memory/index.js";
 import {
   OpenAIResponsesAdapter,
   type OpenAIResponsesRequest,
+  type OpenAIResponsesResponse,
+  parseOpenAIResponsesResponse,
 } from "../src/adapters/openai/index.js";
 import {
   OpenAIChatCompletionsAdapter,
   type OpenAIChatCompletionsRequest,
+  type OpenAIChatCompletionsResponse,
+  parseOpenAIChatResponse,
 } from "../src/adapters/openai-chat/index.js";
+import {
+  createAnthropicSummarizer,
+  createGeminiSummarizer,
+  createOpenAIChatSummarizer,
+  createOpenAIResponsesSummarizer,
+} from "../src/adapters/summarizers/index.js";
 import {
   asSessionId,
   asToolCallId,
@@ -29,6 +42,7 @@ import {
   type HarnessHeader,
   makeArchiveRef,
   type ProviderAdapter,
+  type SummarizationPort,
 } from "../src/core/index.js";
 
 if (process.env.CAIRN_LIVE_TEST !== "1") {
@@ -62,6 +76,8 @@ interface TurnMeasurement {
 interface AdapterLiveReport {
   readonly adapter: string;
   readonly modelId: string;
+  readonly stage2SpansCompacted: number;
+  readonly consolidationSummary: string;
   readonly turns: readonly TurnMeasurement[];
   readonly passed: boolean;
   readonly error?: string;
@@ -101,7 +117,7 @@ function buildSubstantialHeader(): HarnessHeader {
 
 function buildSubstantialPlan(): string {
   const sections: string[] = [
-    "Objective: Verify multi-task continuity, KV prompt-cache prefix stability, tool-call structural integrity, and task-boundary pruning across real provider APIs.",
+    "Objective: Verify multi-task continuity, KV prompt-cache prefix stability, tool-call structural integrity, Stage-2 LLM compaction, and Zone 3 LLM pin consolidation across real provider APIs.",
   ];
   for (let i = 1; i <= 22; i += 1) {
     sections.push(
@@ -121,6 +137,17 @@ function buildSubstantialPinBlock(): string {
   return lines.join("\n");
 }
 
+function extractApiError(body: unknown): string {
+  if (typeof body === "object" && body !== null && "error" in body) {
+    const err = (body as { error?: { message?: string } | string }).error;
+    if (typeof err === "string") return err;
+    if (err !== undefined && typeof err.message === "string") {
+      return err.message;
+    }
+  }
+  return JSON.stringify(body);
+}
+
 async function callAnthropic(
   req: AnthropicMessagesRequest,
   apiKey: string,
@@ -134,33 +161,24 @@ async function callAnthropic(
     },
     body: JSON.stringify(req),
   });
-  const body = (await res.json()) as {
-    content?: readonly { type: string; text?: string }[];
-    usage?: {
-      input_tokens?: number;
-      output_tokens?: number;
-      cache_read_input_tokens?: number;
-      cache_creation_input_tokens?: number;
-    };
-    error?: { message?: string };
-  };
+  const body = (await res.json()) as AnthropicMessagesResponse;
   if (!res.ok) {
-    throw new Error(
-      `Anthropic HTTP ${res.status}: ${body.error?.message ?? JSON.stringify(body)}`,
-    );
+    throw new Error(`Anthropic HTTP ${res.status}: ${extractApiError(body)}`);
   }
-  const text = (body.content ?? [])
-    .filter((b) => b.type === "text")
-    .map((b) => b.text ?? "")
-    .join(" ")
-    .trim();
+  const parsed = parseAnthropicResponse(body, {
+    turnId: asTurnId("live-reply"),
+    timestamp: Date.now(),
+  });
   return {
     status: res.status,
-    text,
-    inputTokens: body.usage?.input_tokens ?? 0,
-    outputTokens: body.usage?.output_tokens ?? 0,
-    cacheReadTokens: body.usage?.cache_read_input_tokens ?? 0,
-    cacheWriteTokens: body.usage?.cache_creation_input_tokens ?? 0,
+    text: parsed.textBlocks
+      .map((b) => b.text)
+      .join(" ")
+      .trim(),
+    inputTokens: parsed.usage?.inputTokens ?? 0,
+    outputTokens: parsed.usage?.outputTokens ?? 0,
+    cacheReadTokens: parsed.usage?.cacheReadTokens ?? 0,
+    cacheWriteTokens: parsed.usage?.cacheWriteTokens ?? 0,
   };
 }
 
@@ -176,38 +194,26 @@ async function callOpenAIResponses(
     },
     body: JSON.stringify(req),
   });
-  const body = (await res.json()) as {
-    output_text?: string;
-    output?: readonly {
-      type?: string;
-      content?: readonly { type?: string; text?: string }[];
-    }[];
-    usage?: {
-      input_tokens?: number;
-      output_tokens?: number;
-      input_tokens_details?: { cached_tokens?: number };
-    };
-    error?: { message?: string };
-  };
+  const body = (await res.json()) as OpenAIResponsesResponse;
   if (!res.ok) {
     throw new Error(
-      `OpenAI Responses HTTP ${res.status}: ${body.error?.message ?? JSON.stringify(body)}`,
+      `OpenAI Responses HTTP ${res.status}: ${extractApiError(body)}`,
     );
   }
-  const text =
-    body.output_text ??
-    (body.output ?? [])
-      .flatMap((o) => o.content ?? [])
-      .map((c) => c.text ?? "")
-      .join(" ")
-      .trim();
+  const parsed = parseOpenAIResponsesResponse(body, {
+    turnId: asTurnId("live-reply"),
+    timestamp: Date.now(),
+  });
   return {
     status: res.status,
-    text,
-    inputTokens: body.usage?.input_tokens ?? 0,
-    outputTokens: body.usage?.output_tokens ?? 0,
-    cacheReadTokens: body.usage?.input_tokens_details?.cached_tokens ?? 0,
-    cacheWriteTokens: 0,
+    text: parsed.textBlocks
+      .map((b) => b.text)
+      .join(" ")
+      .trim(),
+    inputTokens: parsed.usage?.inputTokens ?? 0,
+    outputTokens: parsed.usage?.outputTokens ?? 0,
+    cacheReadTokens: parsed.usage?.cacheReadTokens ?? 0,
+    cacheWriteTokens: parsed.usage?.cacheWriteTokens ?? 0,
   };
 }
 
@@ -223,28 +229,24 @@ async function callOpenAIChat(
     },
     body: JSON.stringify(req),
   });
-  const body = (await res.json()) as {
-    choices?: readonly { message?: { content?: string | null } }[];
-    usage?: {
-      prompt_tokens?: number;
-      completion_tokens?: number;
-      prompt_tokens_details?: { cached_tokens?: number };
-    };
-    error?: { message?: string };
-  };
+  const body = (await res.json()) as OpenAIChatCompletionsResponse;
   if (!res.ok) {
-    throw new Error(
-      `OpenAI Chat HTTP ${res.status}: ${body.error?.message ?? JSON.stringify(body)}`,
-    );
+    throw new Error(`OpenAI Chat HTTP ${res.status}: ${extractApiError(body)}`);
   }
-  const text = (body.choices?.[0]?.message?.content ?? "").trim();
+  const parsed = parseOpenAIChatResponse(body, {
+    turnId: asTurnId("live-reply"),
+    timestamp: Date.now(),
+  });
   return {
     status: res.status,
-    text,
-    inputTokens: body.usage?.prompt_tokens ?? 0,
-    outputTokens: body.usage?.completion_tokens ?? 0,
-    cacheReadTokens: body.usage?.prompt_tokens_details?.cached_tokens ?? 0,
-    cacheWriteTokens: 0,
+    text: parsed.textBlocks
+      .map((b) => b.text)
+      .join(" ")
+      .trim(),
+    inputTokens: parsed.usage?.inputTokens ?? 0,
+    outputTokens: parsed.usage?.outputTokens ?? 0,
+    cacheReadTokens: parsed.usage?.cacheReadTokens ?? 0,
+    cacheWriteTokens: parsed.usage?.cacheWriteTokens ?? 0,
   };
 }
 
@@ -262,43 +264,37 @@ async function callGemini(
     },
     body: JSON.stringify(payload),
   });
-  const body = (await res.json()) as {
-    candidates?: readonly {
-      content?: { parts?: readonly { text?: string }[] };
-    }[];
-    usageMetadata?: {
-      promptTokenCount?: number;
-      candidatesTokenCount?: number;
-      cachedContentTokenCount?: number;
-    };
-    error?: { message?: string };
-  };
+  const body = (await res.json()) as GeminiGenerateContentResponse;
   if (!res.ok) {
-    throw new Error(
-      `Gemini HTTP ${res.status}: ${body.error?.message ?? JSON.stringify(body)}`,
-    );
+    throw new Error(`Gemini HTTP ${res.status}: ${extractApiError(body)}`);
   }
-  const text = (body.candidates?.[0]?.content?.parts ?? [])
-    .map((p) => p.text ?? "")
-    .join(" ")
-    .trim();
+  const parsed = parseGeminiResponse(body, {
+    turnId: asTurnId("live-reply"),
+    timestamp: Date.now(),
+  });
   return {
     status: res.status,
-    text,
-    inputTokens: body.usageMetadata?.promptTokenCount ?? 0,
-    outputTokens: body.usageMetadata?.candidatesTokenCount ?? 0,
-    cacheReadTokens: body.usageMetadata?.cachedContentTokenCount ?? 0,
-    cacheWriteTokens: 0,
+    text: parsed.textBlocks
+      .map((b) => b.text)
+      .join(" ")
+      .trim(),
+    inputTokens: parsed.usage?.inputTokens ?? 0,
+    outputTokens: parsed.usage?.outputTokens ?? 0,
+    cacheReadTokens: parsed.usage?.cacheReadTokens ?? 0,
+    cacheWriteTokens: parsed.usage?.cacheWriteTokens ?? 0,
   };
 }
 
 async function runLiveScenario<TWire>(params: {
   readonly label: string;
   readonly adapter: ProviderAdapter<TWire>;
+  readonly summarizer: SummarizationPort;
   readonly send: (wire: TWire) => Promise<ProviderReply>;
 }): Promise<AdapterLiveReport> {
-  const { label, adapter, send } = params;
+  const { label, adapter, summarizer, send } = params;
   const turns: TurnMeasurement[] = [];
+  let stage2SpansCompacted = 0;
+  let consolidationSummary = "not run";
 
   try {
     const store = new InMemorySessionStore();
@@ -310,7 +306,7 @@ async function runLiveScenario<TWire>(params: {
       sessionId,
       store,
       provider: adapter,
-      summarizer: new DeterministicSummarizer(),
+      summarizer,
       clock,
       idGenerator: createSequentialIdGenerator(),
       budget: {
@@ -318,6 +314,7 @@ async function runLiveScenario<TWire>(params: {
         maskRecencyTurns: 1,
         minMaskTargetTokens: 200,
         minReclaimTokens: 400,
+        compactionKeepRecentTurns: 2,
       },
     });
 
@@ -404,14 +401,14 @@ async function runLiveScenario<TWire>(params: {
         {
           kind: "tool_result",
           toolCallId: asToolCallId("call_live_1"),
-          content: `// retry-policy.ts\nexport const MAX_RETRIES = 3;\n${"// padding line for Stage-1 masking threshold\n".repeat(60)}`,
+          content: `// retry-policy.ts\nexport const MAX_RETRIES = 3;\nexport const INITIAL_BACKOFF_MS = 250;\n${"// padding line for Stage-1 masking threshold\n".repeat(60)}`,
         },
       ],
       timestamp: clock.advance(1_000),
     });
     await session.pin({
       kind: "verbatim",
-      content: "LIVE_PIN_MARKER: All retries cap at 3 attempts.",
+      content: "LIVE_PIN_MARKER (retry policy): All retries cap at 3 attempts.",
     });
 
     const p2 = await session.prepareRequest(header, [
@@ -480,24 +477,52 @@ async function runLiveScenario<TWire>(params: {
       replySnippet: r3.text.slice(0, 80),
     });
 
-    // --- Turn 4: closeTask boundary prune -> LIVE_PIN_MARKER promotes to Zone 3, Zone 4 resets ---
-    await session.closeTask({
-      outcome: "completed",
-      stubLine: "Task 2: retry policy inspected and pinned",
+    await session.recordTurn({
+      kind: "user_turn",
+      turnId: asTurnId("t2-u3"),
+      content: [
+        {
+          kind: "text",
+          text: "Confirm you received the restored Task 1 archive and masked tool placeholder in under 12 words.",
+        },
+      ],
+      timestamp: clock.advance(1_000),
     });
-    await session.startTask("Task 3 post-prune");
+    await session.recordResponse({
+      kind: "assistant_turn",
+      turnId: asTurnId("t2-a3"),
+      content: [{ kind: "text", text: r3.text || "Confirmed." }],
+      timestamp: clock.advance(1_000),
+    });
+
+    // --- Turn 4: Real LLM Stage-2 Compaction (STILL mid-task, STILL same Zone 1-3 prefix!) ---
+    const stage2Res = await session.compactWorkingMaterial({
+      runStage1: false,
+      runStage2: true,
+    });
+    stage2SpansCompacted = stage2Res.stage2SpansCompacted;
+    if (stage2SpansCompacted < 1) {
+      throw new Error(
+        `Expected Stage-2 LLM compaction to compact >= 1 span, got ${stage2SpansCompacted}`,
+      );
+    }
 
     const p4 = await session.prepareRequest(header, [
       {
         kind: "text",
-        text: "After task-boundary pruning, what does LIVE_PIN_MARKER specify? Answer in under 12 words.",
+        text: "After mid-task Stage-2 compaction, what does LIVE_PIN_MARKER specify? Answer in under 12 words.",
       },
     ]);
     if (p4.status !== "ready")
       throw new Error(`Turn 4 blocked: ${p4.reason.kind}`);
+    if (p4.projection.prefixFingerprint !== turn1Fp) {
+      throw new Error(
+        "Stage-2 compaction unexpectedly mutated the Zone 1-3 prefixFingerprint!",
+      );
+    }
     const r4 = await send(p4.serialized);
     turns.push({
-      turn: "4. Post-closeTask (Zone 4 pruned)",
+      turn: `4. Real LLM Stage-2 compact (${stage2SpansCompacted} span${stage2SpansCompacted === 1 ? "" : "s"})`,
       httpStatus: r4.status,
       prefixFingerprint: p4.projection.prefixFingerprint.slice(0, 12),
       prefixMatchedTurn1: p4.projection.prefixFingerprint === turn1Fp,
@@ -507,17 +532,107 @@ async function runLiveScenario<TWire>(params: {
       outputTokens: r4.outputTokens,
       replySnippet: r4.text.slice(0, 80),
     });
-
-    const pinSurvived = /\b(3|three)\b/i.test(r4.text);
-    if (!pinSurvived) {
+    if (!/\b(3|three)\b/i.test(r4.text)) {
       throw new Error(
-        `Promoted pin check failed on Turn 4: reply was "${r4.text}"`,
+        `Pin recall check failed after Stage-2 compaction: reply was "${r4.text}"`,
+      );
+    }
+
+    // Add a second related retry-policy pin so Task 2 promotes two overlapping retry pins
+    // into Zone 3, giving real LLM consolidatePins() clear related invariants to merge.
+    await session.pin({
+      kind: "verbatim",
+      content:
+        "LIVE_BACKOFF_MARKER (retry policy): Initial backoff is 250ms with exponential doubling across the 3 retry attempts.",
+    });
+
+    // --- Turn 5: closeTask boundary prune -> pins promote to Zone 3, Zone 4 resets ---
+    await session.closeTask({
+      outcome: "completed",
+      stubLine: "Task 2: retry cap (3 attempts) and 250ms backoff pinned",
+    });
+    await session.startTask("Task 3 post-prune");
+
+    const p5 = await session.prepareRequest(header, [
+      {
+        kind: "text",
+        text: "After task-boundary pruning, what does LIVE_PIN_MARKER specify? Answer in under 12 words.",
+      },
+    ]);
+    if (p5.status !== "ready")
+      throw new Error(`Turn 5 blocked: ${p5.reason.kind}`);
+    const r5 = await send(p5.serialized);
+    turns.push({
+      turn: "5. Post-closeTask (Zone 4 pruned)",
+      httpStatus: r5.status,
+      prefixFingerprint: p5.projection.prefixFingerprint.slice(0, 12),
+      prefixMatchedTurn1: p5.projection.prefixFingerprint === turn1Fp,
+      inputTokens: r5.inputTokens,
+      cacheReadTokens: r5.cacheReadTokens,
+      cacheWriteTokens: r5.cacheWriteTokens,
+      outputTokens: r5.outputTokens,
+      replySnippet: r5.text.slice(0, 80),
+    });
+
+    if (!/\b(3|three)\b/i.test(r5.text)) {
+      throw new Error(
+        `Promoted pin check failed on Turn 5: reply was "${r5.text}"`,
+      );
+    }
+
+    // --- Turn 6: Real LLM consolidatePins over Zone 3 pins + task stubs ---
+    const pinsBefore = session.inspect().consolidatedPins.length;
+    const stubsBefore = session.inspect().activeStubs.length;
+    const consolidated = await session.consolidatePins({
+      includeStubs: true,
+      approved: true,
+    });
+    if (
+      !consolidated.committed ||
+      (consolidated.mergedPinIds?.length ?? 0) < 1
+    ) {
+      throw new Error(
+        "Real LLM consolidatePins() failed to commit merged pins.",
+      );
+    }
+    const snapAfter = session.inspect();
+    consolidationSummary = `pins ${pinsBefore}->${snapAfter.consolidatedPins.length}, stubs ${stubsBefore}->${snapAfter.activeStubs.length}`;
+
+    const p6 = await session.prepareRequest(header, [
+      {
+        kind: "text",
+        text: "After Zone 3 pin consolidation, state both the max retry attempts and initial backoff in ms in under 15 words.",
+      },
+    ]);
+    if (p6.status !== "ready")
+      throw new Error(`Turn 6 blocked: ${p6.reason.kind}`);
+    const r6 = await send(p6.serialized);
+    turns.push({
+      turn: `6. Real LLM consolidatePins (${consolidationSummary})`,
+      httpStatus: r6.status,
+      prefixFingerprint: p6.projection.prefixFingerprint.slice(0, 12),
+      prefixMatchedTurn1: p6.projection.prefixFingerprint === turn1Fp,
+      inputTokens: r6.inputTokens,
+      cacheReadTokens: r6.cacheReadTokens,
+      cacheWriteTokens: r6.cacheWriteTokens,
+      outputTokens: r6.outputTokens,
+      replySnippet: r6.text.slice(0, 80),
+    });
+
+    if (
+      !/\b(3|three)\b/i.test(r6.text) ||
+      !/\b250(?:\s*ms)?\b/i.test(r6.text)
+    ) {
+      throw new Error(
+        `Post-consolidation recall check failed on Turn 6 (expected 3 and 250): reply was "${r6.text}"`,
       );
     }
 
     return {
       adapter: label,
       modelId: adapter.modelId,
+      stage2SpansCompacted,
+      consolidationSummary,
       turns,
       passed: true,
     };
@@ -525,6 +640,8 @@ async function runLiveScenario<TWire>(params: {
     return {
       adapter: label,
       modelId: adapter.modelId,
+      stage2SpansCompacted,
+      consolidationSummary,
       turns,
       passed: false,
       error: err instanceof Error ? err.message : String(err),
@@ -541,6 +658,10 @@ if (anthropicKey) {
     await runLiveScenario({
       label: "Anthropic Messages",
       adapter: new AnthropicMessagesAdapter({ modelId: model, maxTokens: 96 }),
+      summarizer: createAnthropicSummarizer({
+        apiKey: anthropicKey,
+        modelId: model,
+      }),
       send: (wire) => callAnthropic(wire, anthropicKey),
     }),
   );
@@ -555,7 +676,11 @@ if (openaiKey) {
       adapter: new OpenAIResponsesAdapter({
         modelId: model,
         maxOutputTokens: 96,
-        promptCacheKey: "cairn-live-responses-v1",
+        promptCacheKey: "cairn-live-responses-v2",
+      }),
+      summarizer: createOpenAIResponsesSummarizer({
+        apiKey: openaiKey,
+        modelId: model,
       }),
       send: (wire) => callOpenAIResponses(wire, openaiKey),
     }),
@@ -566,6 +691,10 @@ if (openaiKey) {
       adapter: new OpenAIChatCompletionsAdapter({
         modelId: model,
         maxTokens: 96,
+      }),
+      summarizer: createOpenAIChatSummarizer({
+        apiKey: openaiKey,
+        modelId: model,
       }),
       send: (wire) => callOpenAIChat(wire, openaiKey),
     }),
@@ -581,6 +710,10 @@ if (geminiKey) {
       adapter: new GeminiGenerateContentAdapter({
         modelId: model,
         maxOutputTokens: 96,
+      }),
+      summarizer: createGeminiSummarizer({
+        apiKey: geminiKey,
+        modelId: model,
       }),
       send: (wire) => callGemini(wire, geminiKey),
     }),
@@ -599,6 +732,9 @@ for (const report of reports) {
   console.log(
     `## ${report.adapter} (\`${report.modelId}\`) — ${report.passed ? "PASS" : "FAIL"}`,
   );
+  console.log(
+    `- Stage-2 LLM compaction: ${report.stage2SpansCompacted} span(s) | Zone 3 LLM consolidation: ${report.consolidationSummary}`,
+  );
   if (report.error !== undefined) {
     console.log(`Error: ${report.error}`);
   }
@@ -608,7 +744,7 @@ for (const report of reports) {
   console.log("|---|---:|---|---:|---:|---:|---:|---:|---|");
   for (const t of report.turns) {
     console.log(
-      `| ${t.turn} | ${t.httpStatus} | \`${t.prefixFingerprint}\` | ${t.prefixMatchedTurn1 ? "yes" : "no (expected on closeTask)"} | ${t.inputTokens} | ${t.cacheReadTokens} | ${t.cacheWriteTokens} | ${t.outputTokens} | ${t.replySnippet.replaceAll("|", "\\|")} |`,
+      `| ${t.turn} | ${t.httpStatus} | \`${t.prefixFingerprint}\` | ${t.prefixMatchedTurn1 ? "yes" : "no (expected on closeTask/consolidate)"} | ${t.inputTokens} | ${t.cacheReadTokens} | ${t.cacheWriteTokens} | ${t.outputTokens} | ${t.replySnippet.replaceAll("|", "\\|")} |`,
     );
   }
   console.log("");
