@@ -2,6 +2,20 @@
 
 All notable changes to `@sayedhfatimi/cairn` are documented in this file.
 
+## 0.7.0 (2026-12-20)
+
+### Core (`@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core`)
+
+- **3-tier opt-in `controllerMode` & provenance-tagged `EpistemicAuthority` (`types.ts`, `entities.ts`, `events.ts`, `state.ts`, `snapshot.ts`, `projection.ts`, `compile.ts`, `fingerprint.ts`, `inspect.ts`, `context-session.ts`):**
+  - Added `ControllerMode = "human" | "reversible" | "autonomous"` (default `"human"`) and `EpistemicAuthority = "human" | "model_autonomous"` (default `"human"`).
+  - Extended `SessionOpened` and `PolicyUpdated` canonical events, `CanonicalSessionState`, `SessionSnapshot`, `SessionStateSnapshot` (100% backward-compatible with v0.5/v0.6 snapshots), and `ContextSession` (`OpenSessionOptions.controllerMode`, `session.setControllerMode(mode)`).
+  - Extended `Pin` (`PinCreated`, `PinSuperseded`, `ProjectedPin`, `ProjectedInPlacePin`) and `TaskStub` (`TaskClosed`, `ProjectedTaskStub`) with optional `authority?: EpistemicAuthority` so model-authored pins and stubs carry explicit provenance (`model_autonomous`) all the way through projections, inspection snapshots, and Zone 3 prefix fingerprints (leaving legacy/human fingerprints byte-identical).
+  - **Hard `fold()` human-pin protection:** `fold()` strictly enforces `controllerMode` gates on `model_autonomous` mutations (`TaskClosed` requires `"reversible"` or `"autonomous"`; `PinCreated` / `PinUnpinned` / `PinSuperseded` require `"autonomous"`) and unconditionally rejects any `model_autonomous` attempt to unpin or supersede a human-authored Pin (whether Zone 3 consolidated or Zone 4 in-place).
+- **Adapter-supplied Stage-1 `maskableTurnClassifier` (`masking.ts`, `compaction.ts`, `events.ts`, `state.ts`, `projection.ts`, `compile.ts`, `lifecycle.ts`, `context-session.ts`):**
+  - Core `cairn` remains 100% harness- and tag-agnostic while allowing adapters to pass an optional `maskableTurnClassifier?: (turn: UserTurnGroup) => { readonly label: string } | null` into `planStage1MaskBatch()`, `compactWorkingMaterial()`, `OpenSessionOptions`, `ResumeSessionOptions`, and `PrepareRequestOptions` (preserved across `switchProvider()`).
+  - Extended `MaskTarget` (`targetKind?: "tool_result" | "user_turn"`, backward-compatible default `"tool_result"`) and `ProjectedTurnGroup` (`maskedUserTurn?: ProjectedMaskedUserTurn`) so oversized stale host-injected synthetic `user_turn` envelopes (such as subagent return envelopes) can be deterministically masked under `Stage1CacheEconomics`, pin-safety, and recency guards while remaining 100% losslessly restorable via `cairn://<session>/<task>/<turnId>`.
+- **Verification:** Added `tests/core/autonomous-controller.test.ts` covering all 3 controller tiers, hard human-pin protection, snapshot backward compatibility, conditional Zone 3 fingerprinting, and `maskableTurnClassifier` Stage-1 masking + lossless restore (**120/120 tests, 1,293 expect() calls passing**).
+
 ## 0.6.0 (2026-12-20)
 
 ### Core (`@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core`)
