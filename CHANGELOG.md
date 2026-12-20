@@ -2,6 +2,26 @@
 
 All notable changes to `@sayedhfatimi/cairn` are documented in this file.
 
+## 0.4.0 (2026-12-20)
+
+### Core (`@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core`)
+
+- **Inbound provider response parsing contract (`ProviderAdapter.parseResponse`, `ParsedProviderResponse`, `createParsedProviderResponse`):** Added optional pure inbound response parsing to `ProviderAdapter` returning visible `textBlocks`, `toolUses` (with vendor-agnostic `providerMetadata`), a ready-to-record `assistantTurn`, a validated `toToolExchange(toolResults)` builder (enforcing `validateAtomicTurnGroup`), normalized `usage` telemetry (including cache read/write tokens), and `stopReason`.
+
+### Adapters
+
+- **Pure `parseResponse` on all 4 wire adapters:**
+  - `@sayedhfatimi/cairn/adapters/anthropic`: Added `AnthropicMessagesResponse`, `parseAnthropicResponse(...)`, and `AnthropicMessagesAdapter.parseResponse(...)`.
+  - `@sayedhfatimi/cairn/adapters/openai`: Added `OpenAIResponsesResponse`, `parseOpenAIResponsesResponse(...)`, and `OpenAIResponsesAdapter.parseResponse(...)`.
+  - `@sayedhfatimi/cairn/adapters/openai-chat`: Added `OpenAIChatCompletionsResponse`, `parseOpenAIChatResponse(...)`, and `OpenAIChatCompletionsAdapter.parseResponse(...)`.
+  - `@sayedhfatimi/cairn/adapters/gemini`: Added `GeminiGenerateContentResponse`, `parseGeminiResponse(...)`, and `GeminiGenerateContentAdapter.parseResponse(...)` — excludes Gemini `thought: true` parts from visible text and automatically preserves Gemini 3.x `thoughtSignature` into `ToolUseBlock.providerMetadata` for lossless round-tripping.
+- **New `@sayedhfatimi/cairn/adapters/summarizers` subpath (zero runtime dependencies):** Added generic `LlmSummarizer` (`compactSpan`, `distillPin`, and strict ID-sanitized JSON `draftConsolidation`) plus fetch-backed factories `createAnthropicSummarizer`, `createOpenAIResponsesSummarizer`, `createOpenAIChatSummarizer` (supporting optional API keys and custom `baseUrl` for Ollama/vLLM/LM Studio/OpenRouter/LiteLLM), and `createGeminiSummarizer`.
+
+### Reference CLI & Live Verification
+
+- **Multi-provider & `--base-url` reference CLI (`examples/cli.ts`, `examples/cli-providers.ts`, `examples/cli-engine.ts`):** Added `--provider=anthropic|openai|openai-chat|gemini|mock`, `--model=<id>`, and `--base-url=<url>` (including keyless local OpenAI-compatible servers), wired through `parseResponse()` and the real fetch-backed summarizers, plus `/compact` command support.
+- **6-turn live verification including real LLM Stage-2 compaction & `consolidatePins` (`scripts/live-verify.ts`, `docs/verified-live.md`):** Refactored `live:verify` onto `parseResponse()` and the real fetch-backed summarizers and executed 6 turns end-to-end across all 4 providers (24/24 HTTP 200) — verifying 100% Anthropic prefix cache stability across real LLM Stage-2 compaction (`5,070 / 5,070` cache read) and Zones 1–2 cache preservation (`4,046` read) across real LLM `consolidatePins` (`pins 3→2, stubs 2→1`), with full post-consolidation recall across Anthropic, OpenAI Responses, OpenAI Chat, and Gemini.
+
 ## 0.3.2 (2026-12-20)
 
 ### Documentation
