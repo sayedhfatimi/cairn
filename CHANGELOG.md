@@ -2,6 +2,12 @@
 
 All notable changes to `@sayedhfatimi/cairn` are documented in this file.
 
+## 0.3.2 (2026-12-20)
+
+### Documentation
+
+- **Added `@sayedhfatimi/pi-cairn` to Harness Integrations (`README.md`):** Listed the official Pi coding agent package alongside `@sayedhfatimi/opencode-cairn` with live 8-task real coding sprint benchmark results across Anthropic, OpenAI, and Gemini.
+
 ## 0.3.1 (2026-12-20)
 
 ### Fixed & Documentation
