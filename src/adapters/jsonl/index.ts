@@ -133,6 +133,32 @@ export class JsonlSessionStore implements SessionStore {
     return `${basePath.slice(0, -SESSION_FILE_EXT.length)}${SNAPSHOT_FILE_EXT}`;
   }
 
+  /**
+   * Runs `fn` after every earlier write queued for `sessionId` in this process has settled
+   * (FIFO per session); the queue entry is removed once the last queued write finishes.
+   */
+  private async withSessionWriteQueue<T>(
+    sessionId: SessionId,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    const prior = this.writeQueues.get(sessionId) ?? Promise.resolve();
+    let releaseQueue: (() => void) | undefined;
+    const currentGate = new Promise<void>((res) => {
+      releaseQueue = res;
+    });
+    this.writeQueues.set(sessionId, currentGate);
+
+    await prior;
+    try {
+      return await fn();
+    } finally {
+      releaseQueue?.();
+      if (this.writeQueues.get(sessionId) === currentGate) {
+        this.writeQueues.delete(sessionId);
+      }
+    }
+  }
+
   private async withFileLock<T>(
     filePath: string,
     fn: () => Promise<T>,
@@ -391,28 +417,15 @@ export class JsonlSessionStore implements SessionStore {
     const filePath = this.sessionFilePath(snapshot.sessionId);
     const snapPath = this.snapshotFilePath(snapshot.sessionId);
 
-    const prior = this.writeQueues.get(snapshot.sessionId) ?? Promise.resolve();
-    let releaseQueue: (() => void) | undefined;
-    const currentGate = new Promise<void>((res) => {
-      releaseQueue = res;
-    });
-    this.writeQueues.set(snapshot.sessionId, currentGate);
-
-    await prior;
-    try {
-      await this.withFileLock(filePath, async () => {
+    await this.withSessionWriteQueue(snapshot.sessionId, () =>
+      this.withFileLock(filePath, async () => {
         const existing = await this.loadSnapshot(snapshot.sessionId);
         if (existing !== null && existing.seq > snapshot.seq) {
           return;
         }
         await writeFileAtomic(snapPath, `${JSON.stringify(snapshot)}\n`);
-      });
-    } finally {
-      releaseQueue?.();
-      if (this.writeQueues.get(snapshot.sessionId) === currentGate) {
-        this.writeQueues.delete(snapshot.sessionId);
-      }
-    }
+      }),
+    );
   }
 
   async appendEvents(
@@ -422,16 +435,8 @@ export class JsonlSessionStore implements SessionStore {
   ): Promise<void> {
     const filePath = this.sessionFilePath(sessionId);
 
-    const prior = this.writeQueues.get(sessionId) ?? Promise.resolve();
-    let releaseQueue: (() => void) | undefined;
-    const currentGate = new Promise<void>((res) => {
-      releaseQueue = res;
-    });
-    this.writeQueues.set(sessionId, currentGate);
-
-    await prior;
-    try {
-      await this.withFileLock(filePath, async () => {
+    await this.withSessionWriteQueue(sessionId, () =>
+      this.withFileLock(filePath, async () => {
         const {
           hasHeader,
           events: existing,
@@ -474,12 +479,7 @@ export class JsonlSessionStore implements SessionStore {
         }
 
         await appendFile(filePath, `${linesToWrite.join("\n")}\n`, "utf8");
-      });
-    } finally {
-      releaseQueue?.();
-      if (this.writeQueues.get(sessionId) === currentGate) {
-        this.writeQueues.delete(sessionId);
-      }
-    }
+      }),
+    );
   }
 }
