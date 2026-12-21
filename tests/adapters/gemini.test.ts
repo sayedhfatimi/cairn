@@ -10,9 +10,9 @@ import {
   asToolCallId,
   asTurnId,
   ContextSession,
+  createSequentialIdGenerator,
   type HarnessHeader,
 } from "../../src/core/index.js";
-import { createSequentialIdGenerator } from "../../src/core/ports/runtime.js";
 
 const HEADER: HarnessHeader = {
   systemPrompt: "You are a coding harness running on Gemini.",

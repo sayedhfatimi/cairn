@@ -17,8 +17,8 @@ import {
   asTurnId,
   ConcurrencyConflictError,
   ContextSession,
+  createSequentialIdGenerator,
 } from "../../src/core/index.js";
-import { createSequentialIdGenerator } from "../../src/core/ports/runtime.js";
 
 const tempDirs: string[] = [];
 
