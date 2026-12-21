@@ -36,6 +36,16 @@ function assertIdSegment(value: string, label: string): string {
   return trimmed;
 }
 
+/**
+ * Sanitizes a host-supplied id into a valid id segment: trims it, replaces every `/`
+ * (reserved by the `cairn://` ArchiveRef grammar) with `_`, and returns `fallback` when
+ * nothing is left. The inverse half of the segment rule `assertIdSegment` enforces.
+ */
+export function sanitizeIdSegment(raw: string, fallback = "id"): string {
+  const cleaned = raw.trim().replaceAll("/", "_");
+  return cleaned.length > 0 ? cleaned : fallback;
+}
+
 export function asSessionId(value: string): SessionId {
   return assertIdSegment(value, "SessionId") as SessionId;
 }
