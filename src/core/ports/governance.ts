@@ -2,7 +2,7 @@ import type {
   BudgetConflict,
   ColdCacheAdvisory,
   ColdCacheConfirmation,
-} from "../domain/budget.js";
+} from "../domain/advisories.js";
 import type {
   Pin,
   Proposal,

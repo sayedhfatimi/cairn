@@ -1,15 +1,15 @@
-import {
-  type BudgetConflict,
-  type ColdCacheAdvisory,
-  type ColdCacheConfirmation,
-  type ConsolidationSuggestedAdvisory,
-  type PrefixTelemetry,
-  type PrepareBlockReason,
-  type RequestAdvisory,
-  resolveZone4NudgeThreshold,
-  type Zone4PressureAdvisory,
-  type ZoneTokenBreakdown,
-} from "../domain/budget.js";
+import type {
+  BudgetConflict,
+  ColdCacheAdvisory,
+  ColdCacheConfirmation,
+  ConsolidationSuggestedAdvisory,
+  PrefixTelemetry,
+  PrepareBlockReason,
+  RequestAdvisory,
+  Zone4PressureAdvisory,
+  ZoneTokenBreakdown,
+} from "../domain/advisories.js";
+import { resolveZone4NudgeThreshold } from "../domain/budget.js";
 import type { ProposalPayload } from "../domain/entities.js";
 import { InvariantViolationError } from "../domain/errors.js";
 import type { ToolCallId, TurnId } from "../domain/ids.js";

@@ -1,0 +1,86 @@
+import type { PinId, TaskId } from "./ids.js";
+import type { ControllerMode } from "./types.js";
+
+export interface ZoneTokenBreakdown {
+  readonly zone1Header: number;
+  readonly zone2LivingPlan: number;
+  readonly zone3Survivors: number;
+  readonly zone3Pins: number;
+  readonly zone3Lessons: number;
+  readonly zone3Stubs: number;
+  readonly zone4WorkingMaterial: number;
+  readonly pendingInput: number;
+  readonly totalInput: number;
+  readonly outputReserve: number;
+  readonly maxContextWindow: number;
+  readonly availableWorkingHeadroom: number;
+}
+
+export type BudgetConflictCause =
+  "protected_headroom_breached" | "working_material_overflow";
+
+export interface BudgetConflict {
+  readonly kind: "BudgetConflict";
+  readonly cause: BudgetConflictCause;
+  readonly breakdown: ZoneTokenBreakdown;
+  readonly minWorkingHeadroom: number;
+  readonly inPlacePinTokens: number;
+  readonly message: string;
+}
+
+/** Fields shared by the cold-cache advisory and the blocking cold-cache confirmation. */
+export interface ColdCacheNotice {
+  readonly idleTimeMs: number;
+  readonly cacheTTLMs: number;
+  readonly staleWorkingTokens: number;
+  readonly message: string;
+}
+
+export interface ColdCacheAdvisory extends ColdCacheNotice {
+  readonly kind: "ColdCacheAdvisory";
+}
+
+export interface ColdCacheConfirmation extends ColdCacheNotice {
+  readonly kind: "ColdCacheConfirmation";
+}
+
+export interface ConsolidationSuggestedAdvisory {
+  readonly kind: "ConsolidationSuggestedAdvisory";
+  readonly activePinCount: number;
+  readonly activePinTokens: number;
+  readonly pinsSoftCap: number;
+  readonly message: string;
+}
+
+/**
+ * Non-blocking advisory emitted when active Zone 4 working context reaches the
+ * configured nudge threshold in `"reversible"` or `"autonomous"` controller modes.
+ *
+ * The `message` is intentionally deterministic (referencing `nudgeThreshold` rather
+ * than live `workingTokens`) so harnesses can anchor it once per task without
+ * invalidating provider KV-cache prefixes across subsequent turns.
+ */
+export interface Zone4PressureAdvisory {
+  readonly kind: "Zone4PressureAdvisory";
+  readonly taskId: TaskId;
+  readonly workingTokens: number;
+  readonly nudgeThreshold: number;
+  readonly compactionThreshold: number;
+  readonly controllerMode: ControllerMode;
+  /** Active model-authored PinIds at compile time (useful for rolling-status pin hygiene). */
+  readonly activeModelPinIds?: readonly PinId[];
+  readonly message: string;
+}
+
+export type RequestAdvisory =
+  ColdCacheAdvisory | ConsolidationSuggestedAdvisory | Zone4PressureAdvisory;
+
+export type PrepareBlockReason = BudgetConflict | ColdCacheConfirmation;
+
+export interface PrefixTelemetry {
+  readonly prefixFingerprint: string;
+  readonly modelId: string;
+  readonly zoneTokens: ZoneTokenBreakdown;
+  readonly lastRequestAt: number | null;
+  readonly coldCacheDetected: boolean;
+}

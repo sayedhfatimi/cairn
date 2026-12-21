@@ -39,13 +39,12 @@ import {
   renderZone1Text,
   renderZone2Text,
 } from "../compiler/render.js";
-import {
-  type BudgetConfig,
-  DEFAULT_BUDGET_CONFIG,
-  type PrefixTelemetry,
-  type PrepareBlockReason,
-  type RequestAdvisory,
-} from "../domain/budget.js";
+import type {
+  PrefixTelemetry,
+  PrepareBlockReason,
+  RequestAdvisory,
+} from "../domain/advisories.js";
+import { type BudgetConfig, DEFAULT_BUDGET_CONFIG } from "../domain/budget.js";
 import type {
   HandoffBundle,
   LessonProvenance,
