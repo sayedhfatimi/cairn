@@ -1,4 +1,8 @@
-import { asTurnId } from "../../core/index.js";
+import {
+  asTurnId,
+  type ParsedProviderResponse,
+  type ParseResponseOptions,
+} from "../../core/index.js";
 import {
   type AnthropicMessagesResponse,
   parseAnthropicResponse,
@@ -22,6 +26,7 @@ import {
   stripTrailingSlash,
 } from "./http.js";
 import {
+  type LlmCompletionRequest,
   LlmSummarizer,
   type SummarizerBudgetOptions,
 } from "./llm-summarizer.js";
@@ -72,43 +77,58 @@ export interface GeminiSummarizerOptions extends BaseFetchSummarizerOptions {
   readonly apiKey: string;
 }
 
-/** Creates a zero-dependency fetch-backed SummarizationPort using the Anthropic Messages API. */
-export function createAnthropicSummarizer(
-  options: AnthropicSummarizerOptions,
+/** Turn id given to the inbound parsers when reading a summarizer reply. */
+const SUMMARIZER_TURN_ID = "summarizer";
+
+/** What differs between the fetch-backed summarizers: endpoint, request shape and parser. */
+interface FetchSummarizerSpec<TResponse> {
+  /** Prefix of every error message, e.g. "Anthropic" → "Anthropic summarizer failed: …". */
+  readonly providerLabel: string;
+  readonly defaultBaseUrl: string;
+  /** URL, headers and JSON body (serialised with `JSON.stringify`) for one completion. */
+  buildRequest(
+    baseUrl: string,
+    req: LlmCompletionRequest,
+  ): {
+    readonly url: string;
+    readonly headers: Readonly<Record<string, string>>;
+    readonly body: unknown;
+  };
+  parseResponse(
+    response: TResponse,
+    options: ParseResponseOptions,
+  ): ParsedProviderResponse;
+}
+
+/**
+ * An LlmSummarizer whose `complete` POSTs to a vendor API with `fetch` (resolved and the
+ * base URL normalised when the summarizer is created) and returns the reply's text blocks
+ * joined by newlines and trimmed.
+ */
+function createFetchSummarizer<TResponse>(
+  options: BaseFetchSummarizerOptions,
+  spec: FetchSummarizerSpec<TResponse>,
 ): LlmSummarizer {
   const fetchFn = getDefaultFetch(options.fetch);
-  const baseUrl = stripTrailingSlash(
-    options.baseUrl ?? ANTHROPIC_DEFAULT_BASE_URL,
-  );
-  const anthropicVersion =
-    options.anthropicVersion ?? ANTHROPIC_DEFAULT_VERSION;
+  const baseUrl = stripTrailingSlash(options.baseUrl ?? spec.defaultBaseUrl);
 
   return new LlmSummarizer({
     ...options,
     complete: async (req) => {
+      const request = spec.buildRequest(baseUrl, req);
       const body = await fetchJsonSafely(
         fetchFn,
-        `${baseUrl}/v1/messages`,
+        request.url,
         {
           method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "x-api-key": options.apiKey,
-            "anthropic-version": anthropicVersion,
-            ...options.headers,
-          },
-          body: JSON.stringify({
-            model: options.modelId,
-            max_tokens: req.maxTokens,
-            system: req.systemPrompt,
-            messages: [{ role: "user", content: req.userPrompt }],
-          }),
+          headers: request.headers,
+          body: JSON.stringify(request.body),
         },
-        "Anthropic",
+        spec.providerLabel,
         options,
       );
-      const parsed = parseAnthropicResponse(body as AnthropicMessagesResponse, {
-        turnId: asTurnId("summarizer"),
+      const parsed = spec.parseResponse(body as TResponse, {
+        turnId: asTurnId(SUMMARIZER_TURN_ID),
       });
       return parsed.textBlocks
         .map((b) => b.text)
@@ -118,53 +138,62 @@ export function createAnthropicSummarizer(
   });
 }
 
+/** Creates a zero-dependency fetch-backed SummarizationPort using the Anthropic Messages API. */
+export function createAnthropicSummarizer(
+  options: AnthropicSummarizerOptions,
+): LlmSummarizer {
+  const anthropicVersion =
+    options.anthropicVersion ?? ANTHROPIC_DEFAULT_VERSION;
+  return createFetchSummarizer<AnthropicMessagesResponse>(options, {
+    providerLabel: "Anthropic",
+    defaultBaseUrl: ANTHROPIC_DEFAULT_BASE_URL,
+    buildRequest: (baseUrl, req) => ({
+      url: `${baseUrl}/v1/messages`,
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": options.apiKey,
+        "anthropic-version": anthropicVersion,
+        ...options.headers,
+      },
+      body: {
+        model: options.modelId,
+        max_tokens: req.maxTokens,
+        system: req.systemPrompt,
+        messages: [{ role: "user", content: req.userPrompt }],
+      },
+    }),
+    parseResponse: parseAnthropicResponse,
+  });
+}
+
 /** Creates a zero-dependency fetch-backed SummarizationPort using the OpenAI Responses API. */
 export function createOpenAIResponsesSummarizer(
   options: OpenAIResponsesSummarizerOptions,
 ): LlmSummarizer {
-  const fetchFn = getDefaultFetch(options.fetch);
-  const baseUrl = stripTrailingSlash(
-    options.baseUrl ?? OPENAI_DEFAULT_BASE_URL,
-  );
-
-  return new LlmSummarizer({
-    ...options,
-    complete: async (req) => {
-      const body = await fetchJsonSafely(
-        fetchFn,
-        `${baseUrl}/responses`,
-        {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            authorization: `Bearer ${options.apiKey}`,
-            ...options.headers,
+  return createFetchSummarizer<OpenAIResponsesResponse>(options, {
+    providerLabel: "OpenAI Responses",
+    defaultBaseUrl: OPENAI_DEFAULT_BASE_URL,
+    buildRequest: (baseUrl, req) => ({
+      url: `${baseUrl}/responses`,
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${options.apiKey}`,
+        ...options.headers,
+      },
+      body: {
+        model: options.modelId,
+        instructions: req.systemPrompt,
+        input: [
+          {
+            type: "message",
+            role: "user",
+            content: [{ type: "input_text", text: req.userPrompt }],
           },
-          body: JSON.stringify({
-            model: options.modelId,
-            instructions: req.systemPrompt,
-            input: [
-              {
-                type: "message",
-                role: "user",
-                content: [{ type: "input_text", text: req.userPrompt }],
-              },
-            ],
-            max_output_tokens: req.maxTokens,
-          }),
-        },
-        "OpenAI Responses",
-        options,
-      );
-      const parsed = parseOpenAIResponsesResponse(
-        body as OpenAIResponsesResponse,
-        { turnId: asTurnId("summarizer") },
-      );
-      return parsed.textBlocks
-        .map((b) => b.text)
-        .join("\n")
-        .trim();
-    },
+        ],
+        max_output_tokens: req.maxTokens,
+      },
+    }),
+    parseResponse: parseOpenAIResponsesResponse,
   });
 }
 
@@ -175,48 +204,32 @@ export function createOpenAIResponsesSummarizer(
 export function createOpenAIChatSummarizer(
   options: OpenAIChatSummarizerOptions,
 ): LlmSummarizer {
-  const fetchFn = getDefaultFetch(options.fetch);
-  const baseUrl = stripTrailingSlash(
-    options.baseUrl ?? OPENAI_DEFAULT_BASE_URL,
-  );
-
-  return new LlmSummarizer({
-    ...options,
-    complete: async (req) => {
+  return createFetchSummarizer<OpenAIChatCompletionsResponse>(options, {
+    providerLabel: "OpenAI Chat",
+    defaultBaseUrl: OPENAI_DEFAULT_BASE_URL,
+    buildRequest: (baseUrl, req) => {
       const headers: Record<string, string> = {
         "content-type": "application/json",
         ...options.headers,
       };
+      // Set after the caller's headers: an apiKey wins over a caller authorization header.
       if (options.apiKey !== undefined && options.apiKey.length > 0) {
         headers.authorization = `Bearer ${options.apiKey}`;
       }
-      const body = await fetchJsonSafely(
-        fetchFn,
-        `${baseUrl}/chat/completions`,
-        {
-          method: "POST",
-          headers,
-          body: JSON.stringify({
-            model: options.modelId,
-            max_tokens: req.maxTokens,
-            messages: [
-              { role: "system", content: req.systemPrompt },
-              { role: "user", content: req.userPrompt },
-            ],
-          }),
+      return {
+        url: `${baseUrl}/chat/completions`,
+        headers,
+        body: {
+          model: options.modelId,
+          max_tokens: req.maxTokens,
+          messages: [
+            { role: "system", content: req.systemPrompt },
+            { role: "user", content: req.userPrompt },
+          ],
         },
-        "OpenAI Chat",
-        options,
-      );
-      const parsed = parseOpenAIChatResponse(
-        body as OpenAIChatCompletionsResponse,
-        { turnId: asTurnId("summarizer") },
-      );
-      return parsed.textBlocks
-        .map((b) => b.text)
-        .join("\n")
-        .trim();
+      };
     },
+    parseResponse: parseOpenAIChatResponse,
   });
 }
 
@@ -224,42 +237,22 @@ export function createOpenAIChatSummarizer(
 export function createGeminiSummarizer(
   options: GeminiSummarizerOptions,
 ): LlmSummarizer {
-  const fetchFn = getDefaultFetch(options.fetch);
-  const baseUrl = stripTrailingSlash(
-    options.baseUrl ?? GEMINI_DEFAULT_BASE_URL,
-  );
-
-  return new LlmSummarizer({
-    ...options,
-    complete: async (req) => {
-      const url = `${baseUrl}/v1beta/models/${encodeURIComponent(options.modelId)}:generateContent`;
-      const body = await fetchJsonSafely(
-        fetchFn,
-        url,
-        {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "x-goog-api-key": options.apiKey,
-            ...options.headers,
-          },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: req.systemPrompt }] },
-            contents: [{ role: "user", parts: [{ text: req.userPrompt }] }],
-            generationConfig: { maxOutputTokens: req.maxTokens },
-          }),
-        },
-        "Gemini",
-        options,
-      );
-      const parsed = parseGeminiResponse(
-        body as GeminiGenerateContentResponse,
-        { turnId: asTurnId("summarizer") },
-      );
-      return parsed.textBlocks
-        .map((b) => b.text)
-        .join("\n")
-        .trim();
-    },
+  return createFetchSummarizer<GeminiGenerateContentResponse>(options, {
+    providerLabel: "Gemini",
+    defaultBaseUrl: GEMINI_DEFAULT_BASE_URL,
+    buildRequest: (baseUrl, req) => ({
+      url: `${baseUrl}/v1beta/models/${encodeURIComponent(options.modelId)}:generateContent`,
+      headers: {
+        "content-type": "application/json",
+        "x-goog-api-key": options.apiKey,
+        ...options.headers,
+      },
+      body: {
+        systemInstruction: { parts: [{ text: req.systemPrompt }] },
+        contents: [{ role: "user", parts: [{ text: req.userPrompt }] }],
+        generationConfig: { maxOutputTokens: req.maxTokens },
+      },
+    }),
+    parseResponse: parseGeminiResponse,
   });
 }
