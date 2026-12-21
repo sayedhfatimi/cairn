@@ -238,16 +238,41 @@ function assertValidActor(actor: unknown): EpistemicAuthority {
   );
 }
 
+/** Rejects a `model_autonomous` actor unless `permitted`; human actors always pass. */
+function assertActorPermitted(
+  actor: EpistemicAuthority,
+  permitted: boolean,
+  message: string,
+): void {
+  if (actor === "model_autonomous" && !permitted) {
+    throw new InvariantViolationError(message);
+  }
+}
+
+/** Rejects a `model_autonomous` actor acting on a pin it did not author (omitted authority = human). */
+function assertModelOwnsPin(
+  actor: EpistemicAuthority,
+  pin: Pin,
+  message: string,
+): void {
+  if (
+    actor === "model_autonomous" &&
+    (pin.authority ?? "human") !== "model_autonomous"
+  ) {
+    throw new InvariantViolationError(message);
+  }
+}
+
 function foldPinSuperseded(
   state: CanonicalSessionState,
   event: PinSupersededEvent,
 ): CanonicalSessionState {
   const actor = assertValidActor(event.actor);
-  if (actor === "model_autonomous" && state.controllerMode !== "autonomous") {
-    throw new InvariantViolationError(
-      `Autonomous pin supersede is disabled in controllerMode "${state.controllerMode}" (requires "autonomous").`,
-    );
-  }
+  assertActorPermitted(
+    actor,
+    state.controllerMode === "autonomous",
+    `Autonomous pin supersede is disabled in controllerMode "${state.controllerMode}" (requires "autonomous").`,
+  );
   const oldPin = state.pins.get(event.oldPinId);
   if (oldPin === undefined) {
     throw new InvariantViolationError(
@@ -259,14 +284,11 @@ function foldPinSuperseded(
       `Cannot supersede pin "${event.oldPinId}" with status "${oldPin.status}".`,
     );
   }
-  if (
-    actor === "model_autonomous" &&
-    (oldPin.authority ?? "human") !== "model_autonomous"
-  ) {
-    throw new InvariantViolationError(
-      `Autonomous actor cannot supersede human-authored pin "${event.oldPinId}". Use ${CAIRN_TOOL_NAMES.proposePin} to suggest an update.`,
-    );
-  }
+  assertModelOwnsPin(
+    actor,
+    oldPin,
+    `Autonomous actor cannot supersede human-authored pin "${event.oldPinId}". Use ${CAIRN_TOOL_NAMES.proposePin} to suggest an update.`,
+  );
   if (state.pins.has(event.newPinId)) {
     throw new InvariantViolationError(`Duplicate PinId "${event.newPinId}".`);
   }
@@ -451,11 +473,11 @@ function foldTaskClosed(
   event: TaskClosedEvent,
 ): CanonicalSessionState {
   const actor = assertValidActor(event.actor);
-  if (actor === "model_autonomous" && state.controllerMode === "human") {
-    throw new InvariantViolationError(
-      'Autonomous task closing is disabled in controllerMode "human" (requires "reversible" or "autonomous").',
-    );
-  }
+  assertActorPermitted(
+    actor,
+    state.controllerMode !== "human",
+    'Autonomous task closing is disabled in controllerMode "human" (requires "reversible" or "autonomous").',
+  );
   if (state.activeTaskId !== event.taskId) {
     throw new InvariantViolationError(
       `Cannot close task "${event.taskId}": active task is "${String(state.activeTaskId)}".`,
@@ -849,11 +871,11 @@ function foldPinCreated(
   event: PinCreatedEvent,
 ): CanonicalSessionState {
   const actor = assertValidActor(event.actor);
-  if (actor === "model_autonomous" && state.controllerMode !== "autonomous") {
-    throw new InvariantViolationError(
-      `Autonomous pin creation is disabled in controllerMode "${state.controllerMode}" (requires "autonomous").`,
-    );
-  }
+  assertActorPermitted(
+    actor,
+    state.controllerMode === "autonomous",
+    `Autonomous pin creation is disabled in controllerMode "${state.controllerMode}" (requires "autonomous").`,
+  );
   if (state.pins.has(event.pinId)) {
     throw new InvariantViolationError(`Duplicate PinId "${event.pinId}".`);
   }
@@ -891,11 +913,11 @@ function foldPinUnpinned(
   event: PinUnpinnedEvent,
 ): CanonicalSessionState {
   const actor = assertValidActor(event.actor);
-  if (actor === "model_autonomous" && state.controllerMode !== "autonomous") {
-    throw new InvariantViolationError(
-      `Autonomous unpinning is disabled in controllerMode "${state.controllerMode}" (requires "autonomous").`,
-    );
-  }
+  assertActorPermitted(
+    actor,
+    state.controllerMode === "autonomous",
+    `Autonomous unpinning is disabled in controllerMode "${state.controllerMode}" (requires "autonomous").`,
+  );
   const existing = state.pins.get(event.pinId);
   if (existing === undefined) {
     throw new InvariantViolationError(
@@ -907,14 +929,11 @@ function foldPinUnpinned(
       `Cannot unpin pin "${event.pinId}" with status "${existing.status}".`,
     );
   }
-  if (
-    actor === "model_autonomous" &&
-    (existing.authority ?? "human") !== "model_autonomous"
-  ) {
-    throw new InvariantViolationError(
-      `Autonomous actor cannot unpin human-authored pin "${event.pinId}". Human action is required.`,
-    );
-  }
+  assertModelOwnsPin(
+    actor,
+    existing,
+    `Autonomous actor cannot unpin human-authored pin "${event.pinId}". Human action is required.`,
+  );
   const nextPins = new Map(state.pins);
   nextPins.set(event.pinId, {
     ...existing,
