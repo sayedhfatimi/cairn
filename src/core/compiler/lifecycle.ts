@@ -28,7 +28,6 @@ import type { ConsolidationDiff } from "../ports/governance.js";
 import type { IdGenerator } from "../ports/runtime.js";
 import type { ConsolidationDraft } from "../ports/summarization.js";
 import { nextEventBase } from "./event-base.js";
-import { canonicalStringify } from "./fingerprint.js";
 import { isCairnRestoreToolName, isRestoredArchiveOutput } from "./masking.js";
 import { renderTurnGroupText } from "./render.js";
 
@@ -152,36 +151,30 @@ function formatTurnGroupForRestore(
     toolNameByCallId.set(use.toolCallId, use.name);
   }
 
-  const parts: string[] = [];
-  if (group.assistantPreamble !== undefined) {
-    for (const block of group.assistantPreamble) {
-      parts.push(block.text);
-    }
-  }
-  for (const use of group.toolUses) {
-    parts.push(
-      `tool_use:${use.name}:${use.toolCallId}:${canonicalStringify(use.input)}`,
-    );
-  }
-  for (const result of group.toolResults) {
-    const toolName = toolNameByCallId.get(result.toolCallId);
-    if (!options.includeToolOutputs) {
-      parts.push(
-        `tool_result:${result.toolCallId}:[tool output omitted (${result.content.length} chars; pass includeToolOutputs: true or query to inspect)]`,
-      );
-    } else if (
-      options.excludeNestedRestores &&
-      ((toolName !== undefined && isCairnRestoreToolName(toolName)) ||
-        isRestoredArchiveOutput(result.content))
-    ) {
-      parts.push(
-        `tool_result:${result.toolCallId}:[nested ${toolName ?? "restore"} output omitted (${result.content.length} chars)]`,
-      );
-    } else {
-      parts.push(`tool_result:${result.toolCallId}:${result.content}`);
-    }
-  }
-  return parts.join("\n");
+  // Same text as renderTurnGroupText, with omitted tool outputs replaced by a note.
+  return renderTurnGroupText({
+    ...group,
+    toolResults: group.toolResults.map((result) => {
+      const toolName = toolNameByCallId.get(result.toolCallId);
+      if (!options.includeToolOutputs) {
+        return {
+          ...result,
+          content: `[tool output omitted (${result.content.length} chars; pass includeToolOutputs: true or query to inspect)]`,
+        };
+      }
+      if (
+        options.excludeNestedRestores &&
+        ((toolName !== undefined && isCairnRestoreToolName(toolName)) ||
+          isRestoredArchiveOutput(result.content))
+      ) {
+        return {
+          ...result,
+          content: `[nested ${toolName ?? "restore"} output omitted (${result.content.length} chars)]`,
+        };
+      }
+      return result;
+    }),
+  });
 }
 
 function safeUtf16Slice(text: string, start: number, end: number): string {
