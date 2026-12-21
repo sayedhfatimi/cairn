@@ -1,0 +1,885 @@
+[
+  {
+    "eventId": "ev-2",
+    "seq": 1,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "SessionOpened",
+    "sessionId": "id-seq",
+    "approvalMode": "provisional",
+    "coldCacheMode": "advisory",
+    "controllerMode": "autonomous",
+    "budget": {
+      "outputReserve": 8192,
+      "lessonsCap": 1500,
+      "pinsSoftCap": 8000,
+      "minWorkingHeadroom": 16384,
+      "compactionThreshold": 50,
+      "minReclaimTokens": 10,
+      "maskRecencyTurns": 1,
+      "minMaskTargetTokens": 10,
+      "compactionKeepRecentTurns": 1,
+      "coldCacheThresholdTokens": 4000,
+      "zone4NudgeThreshold": 10
+    },
+    "initialPlan": {
+      "content": "1. Audit",
+      "reason": "kickoff",
+      "sourceTaskId": "task-1"
+    }
+  },
+  {
+    "eventId": "ev-3",
+    "seq": 2,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "TaskStarted",
+    "taskId": "task-1",
+    "title": "Audit"
+  },
+  {
+    "eventId": "ev-5",
+    "seq": 3,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "PinCreated",
+    "pinId": "pin-4",
+    "kind": "verbatim",
+    "content": "Audience is checkout-api.",
+    "placement": "in-place",
+    "provenance": {
+      "sourceTaskId": "task-1",
+      "sourceTurnId": "u-1"
+    },
+    "createdTaskId": "task-1"
+  },
+  {
+    "eventId": "ev-7",
+    "seq": 4,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "ProposalCreated",
+    "proposalId": "prop-6",
+    "payload": {
+      "kind": "pin",
+      "pinKind": "verbatim",
+      "content": "Retry budget is 3."
+    },
+    "provenance": {
+      "sourceTaskId": "task-1",
+      "sourceTurnId": "u-1",
+      "toolCallId": "tc-1",
+      "excerptRange": {
+        "start": 0,
+        "end": 4
+      }
+    },
+    "createdTaskId": "task-1"
+  },
+  {
+    "eventId": "ev-9",
+    "seq": 5,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "ProposalCreated",
+    "proposalId": "prop-8",
+    "payload": {
+      "kind": "lesson",
+      "content": "Never swallow errors."
+    },
+    "provenance": {
+      "sourceTaskId": "task-1",
+      "sourceTurnId": "u-1"
+    },
+    "createdTaskId": "task-1"
+  },
+  {
+    "eventId": "ev-11",
+    "seq": 6,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "ProposalCreated",
+    "proposalId": "prop-10",
+    "payload": {
+      "kind": "plan",
+      "content": "1. Audit\n2. Retries",
+      "reason": "scope grew"
+    },
+    "provenance": {
+      "sourceTaskId": "task-1",
+      "sourceTurnId": "u-1"
+    },
+    "createdTaskId": "task-1"
+  },
+  {
+    "eventId": "ev-13",
+    "seq": 7,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "ProposalCreated",
+    "proposalId": "prop-12",
+    "payload": {
+      "kind": "lesson",
+      "content": "Rejected lesson."
+    },
+    "provenance": {
+      "sourceTaskId": "task-1"
+    },
+    "createdTaskId": "task-1"
+  },
+  {
+    "eventId": "ev-15",
+    "seq": 8,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "ProposalCreated",
+    "proposalId": "prop-14",
+    "payload": {
+      "kind": "pin",
+      "pinKind": "distilled",
+      "content": "A long passage about retries and budgets."
+    },
+    "provenance": {
+      "sourceTaskId": "task-1"
+    },
+    "createdTaskId": "task-1"
+  },
+  {
+    "eventId": "ev-16",
+    "seq": 9,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "TurnRecorded",
+    "taskId": "task-1",
+    "turnGroup": {
+      "kind": "user_turn",
+      "turnId": "u-1",
+      "content": [
+        {
+          "kind": "text",
+          "text": "Audit auth.ts please"
+        }
+      ],
+      "timestamp": 0
+    }
+  },
+  {
+    "eventId": "ev-17",
+    "seq": 10,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "TurnRecorded",
+    "taskId": "task-1",
+    "turnGroup": {
+      "kind": "tool_exchange",
+      "turnId": "x-1",
+      "assistantPreamble": [
+        {
+          "kind": "text",
+          "text": "Reading 1"
+        }
+      ],
+      "toolUses": [
+        {
+          "kind": "tool_use",
+          "toolCallId": "tc-1",
+          "name": "read_file",
+          "input": {
+            "path": "f1.ts"
+          }
+        }
+      ],
+      "toolResults": [
+        {
+          "kind": "tool_result",
+          "toolCallId": "tc-1",
+          "content": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }
+      ],
+      "timestamp": 0
+    }
+  },
+  {
+    "eventId": "ev-18",
+    "seq": 11,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "TurnRecorded",
+    "taskId": "task-1",
+    "turnGroup": {
+      "kind": "user_turn",
+      "turnId": "u-sub",
+      "content": [
+        {
+          "kind": "text",
+          "text": "<subagent>SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS</subagent>"
+        }
+      ],
+      "timestamp": 0
+    }
+  },
+  {
+    "eventId": "ev-19",
+    "seq": 12,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "TurnRecorded",
+    "taskId": "task-1",
+    "turnGroup": {
+      "kind": "tool_exchange",
+      "turnId": "x-2",
+      "assistantPreamble": [
+        {
+          "kind": "text",
+          "text": "Reading 2"
+        }
+      ],
+      "toolUses": [
+        {
+          "kind": "tool_use",
+          "toolCallId": "tc-2",
+          "name": "read_file",
+          "input": {
+            "path": "f2.ts"
+          }
+        }
+      ],
+      "toolResults": [
+        {
+          "kind": "tool_result",
+          "toolCallId": "tc-2",
+          "content": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        }
+      ],
+      "timestamp": 0
+    }
+  },
+  {
+    "eventId": "ev-20",
+    "seq": 13,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "TurnRecorded",
+    "taskId": "task-1",
+    "turnGroup": {
+      "kind": "assistant_turn",
+      "turnId": "a-1",
+      "content": [
+        {
+          "kind": "text",
+          "text": "Audit done."
+        }
+      ],
+      "timestamp": 0
+    },
+    "usageTelemetry": {
+      "inputTokens": 100,
+      "outputTokens": 20
+    }
+  },
+  {
+    "eventId": "ev-21",
+    "seq": 14,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "MaskBatchApplied",
+    "batchId": "batch-22",
+    "taskId": "task-1",
+    "targets": [
+      {
+        "turnId": "x-1",
+        "toolCallId": "tc-1",
+        "archiveRef": "cairn://id-seq/task-1/x-1/tc-1",
+        "placeholder": "[Masked tool output (100 tok) — restore via cairn://id-seq/task-1/x-1/tc-1]",
+        "originalTokens": 100,
+        "reclaimedTokens": 81
+      },
+      {
+        "turnId": "u-sub",
+        "targetKind": "user_turn",
+        "archiveRef": "cairn://id-seq/task-1/u-sub",
+        "placeholder": "[Masked subagent result (106 tok) — restore via cairn://id-seq/task-1/u-sub]",
+        "originalTokens": 106,
+        "reclaimedTokens": 87
+      },
+      {
+        "turnId": "x-2",
+        "toolCallId": "tc-2",
+        "archiveRef": "cairn://id-seq/task-1/x-2/tc-2",
+        "placeholder": "[Masked tool output (100 tok) — restore via cairn://id-seq/task-1/x-2/tc-2]",
+        "originalTokens": 100,
+        "reclaimedTokens": 81
+      }
+    ]
+  },
+  {
+    "eventId": "ev-23",
+    "seq": 15,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "CompactionRecorded",
+    "compactionId": "comp-24",
+    "taskId": "task-1",
+    "replacedTurnIds": ["x-1", "u-sub", "x-2"],
+    "summaryText": "Compacted 3 turn(s): x-1, u-sub, x-2",
+    "provenanceTurnIds": ["x-1", "u-sub", "x-2"]
+  },
+  {
+    "eventId": "ev-25",
+    "seq": 16,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "RequestPreparedTelemetry",
+    "requestId": "req-26",
+    "modelId": "mock-model-v1",
+    "prefixFingerprint": "137211b759532bf1490de4096b3ab439812db0e91206578ba1fd8bd237e85510"
+  },
+  {
+    "eventId": "ev-28",
+    "seq": 17,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "ProposalResolved",
+    "proposalId": "prop-6",
+    "decision": "approved",
+    "appliedArtifact": {
+      "kind": "pin",
+      "pinId": "pin-27",
+      "placement": "in-place"
+    }
+  },
+  {
+    "eventId": "ev-30",
+    "seq": 18,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "ProposalResolved",
+    "proposalId": "prop-8",
+    "decision": "approved",
+    "appliedArtifact": {
+      "kind": "lesson",
+      "lessonId": "lesson-29",
+      "tokenCount": 8,
+      "editedContent": "Never swallow errors silently."
+    }
+  },
+  {
+    "eventId": "ev-31",
+    "seq": 19,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "ProposalResolved",
+    "proposalId": "prop-10",
+    "decision": "approved",
+    "appliedArtifact": {
+      "kind": "plan"
+    }
+  },
+  {
+    "eventId": "ev-33",
+    "seq": 20,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "ProposalResolved",
+    "proposalId": "prop-14",
+    "decision": "approved",
+    "appliedArtifact": {
+      "kind": "pin",
+      "pinId": "pin-32",
+      "placement": "in-place",
+      "editedPinKind": "verbatim"
+    }
+  },
+  {
+    "eventId": "ev-34",
+    "seq": 21,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "ProposalResolved",
+    "proposalId": "prop-12",
+    "decision": "rejected"
+  },
+  {
+    "eventId": "ev-36",
+    "seq": 22,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "LessonAdded",
+    "lessonId": "lesson-35",
+    "content": "Prefer pure functions.",
+    "tokenCount": 6,
+    "sourceTaskId": "task-1",
+    "provenance": {
+      "sourceTurnId": "u-1"
+    }
+  },
+  {
+    "eventId": "ev-38",
+    "seq": 23,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "PinCreated",
+    "pinId": "pin-37",
+    "kind": "distilled",
+    "content": "Rolling: retries pending.",
+    "placement": "in-place",
+    "provenance": {
+      "sourceTaskId": "task-1"
+    },
+    "createdTaskId": "task-1",
+    "actor": "model_autonomous"
+  },
+  {
+    "eventId": "ev-40",
+    "seq": 24,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "PinSuperseded",
+    "oldPinId": "pin-37",
+    "newPinId": "pin-39",
+    "newPinKind": "distilled",
+    "newContent": "Rolling: retries in progress.",
+    "provenance": {
+      "sourceTaskId": "task-1",
+      "sourceTurnId": "a-1",
+      "toolCallId": "tc-2"
+    },
+    "createdTaskId": "task-1",
+    "reason": "status moved",
+    "actor": "model_autonomous"
+  },
+  {
+    "eventId": "ev-41",
+    "seq": 25,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "PinUnpinned",
+    "pinId": "pin-4",
+    "reason": "no longer needed",
+    "actor": "human"
+  },
+  {
+    "eventId": "ev-42",
+    "seq": 26,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "PlanUpdated",
+    "content": "1. Audit\n2. Retries\n3. Ship",
+    "reason": "approved",
+    "sourceTaskId": "task-1"
+  },
+  {
+    "eventId": "ev-43",
+    "seq": 27,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "TurnRecorded",
+    "taskId": "task-1",
+    "turnGroup": {
+      "kind": "user_turn",
+      "turnId": "u-2",
+      "content": [
+        {
+          "kind": "text",
+          "text": "Now check retries"
+        }
+      ],
+      "timestamp": 0
+    }
+  },
+  {
+    "eventId": "ev-44",
+    "seq": 28,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "SpanRestored",
+    "restoreId": "restore-45",
+    "taskId": "task-1",
+    "archiveRef": "cairn://id-seq/task-1/x-1",
+    "sourceTaskId": "task-1",
+    "turnIds": ["x-1"],
+    "content": "Reading 1\ntool_use:read_file:tc-1:{\"path\":\"f1.ts\"}\ntool_result:tc-1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  },
+  {
+    "eventId": "ev-46",
+    "seq": 29,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "TurnRecorded",
+    "taskId": "task-1",
+    "turnGroup": {
+      "kind": "tool_exchange",
+      "turnId": "x-3",
+      "assistantPreamble": [
+        {
+          "kind": "text",
+          "text": "Reading 3"
+        }
+      ],
+      "toolUses": [
+        {
+          "kind": "tool_use",
+          "toolCallId": "tc-3",
+          "name": "read_file",
+          "input": {
+            "path": "f3.ts"
+          }
+        }
+      ],
+      "toolResults": [
+        {
+          "kind": "tool_result",
+          "toolCallId": "tc-3",
+          "content": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+        }
+      ],
+      "timestamp": 0
+    }
+  },
+  {
+    "eventId": "ev-47",
+    "seq": 30,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "TurnRecorded",
+    "taskId": "task-1",
+    "turnGroup": {
+      "kind": "tool_exchange",
+      "turnId": "x-4",
+      "assistantPreamble": [
+        {
+          "kind": "text",
+          "text": "Reading 4"
+        }
+      ],
+      "toolUses": [
+        {
+          "kind": "tool_use",
+          "toolCallId": "tc-4",
+          "name": "read_file",
+          "input": {
+            "path": "f4.ts"
+          }
+        }
+      ],
+      "toolResults": [
+        {
+          "kind": "tool_result",
+          "toolCallId": "tc-4",
+          "content": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"
+        }
+      ],
+      "timestamp": 0
+    }
+  },
+  {
+    "eventId": "ev-48",
+    "seq": 31,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "TurnRecorded",
+    "taskId": "task-1",
+    "turnGroup": {
+      "kind": "user_turn",
+      "turnId": "u-3",
+      "content": [
+        {
+          "kind": "text",
+          "text": "keep going"
+        }
+      ],
+      "timestamp": 0
+    }
+  },
+  {
+    "eventId": "ev-49",
+    "seq": 32,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "MaskBatchApplied",
+    "batchId": "batch-50",
+    "taskId": "task-1",
+    "targets": [
+      {
+        "turnId": "x-3",
+        "toolCallId": "tc-3",
+        "archiveRef": "cairn://id-seq/task-1/x-3/tc-3",
+        "placeholder": "[Masked tool output (200 tok) — restore via cairn://id-seq/task-1/x-3/tc-3]",
+        "originalTokens": 200,
+        "reclaimedTokens": 181
+      },
+      {
+        "turnId": "x-4",
+        "toolCallId": "tc-4",
+        "archiveRef": "cairn://id-seq/task-1/x-4/tc-4",
+        "placeholder": "[Masked tool output (200 tok) — restore via cairn://id-seq/task-1/x-4/tc-4]",
+        "originalTokens": 200,
+        "reclaimedTokens": 181
+      }
+    ]
+  },
+  {
+    "eventId": "ev-51",
+    "seq": 33,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "CompactionRecorded",
+    "compactionId": "comp-52",
+    "taskId": "task-1",
+    "replacedTurnIds": ["u-2"],
+    "summaryText": "Compacted 1 turn(s): u-2",
+    "provenanceTurnIds": ["u-2"]
+  },
+  {
+    "eventId": "ev-53",
+    "seq": 34,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "CompactionRecorded",
+    "compactionId": "comp-54",
+    "taskId": "task-1",
+    "replacedTurnIds": ["x-3", "x-4"],
+    "summaryText": "Compacted 2 turn(s): x-3, x-4",
+    "provenanceTurnIds": ["x-3", "x-4"]
+  },
+  {
+    "eventId": "ev-55",
+    "seq": 35,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "RequestPreparedTelemetry",
+    "requestId": "req-56",
+    "modelId": "mock-model-v1",
+    "prefixFingerprint": "74ba3fb2d88c30d87a5f8083685b5db01dfb85f67c9e96c5e0750f3f2744e337"
+  },
+  {
+    "eventId": "ev-57",
+    "seq": 36,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "TaskClosed",
+    "taskId": "task-1",
+    "outcome": "completed",
+    "stubId": "stub-58",
+    "stubLine": "Audited auth",
+    "archiveRef": "cairn://id-seq/task-1"
+  },
+  {
+    "eventId": "ev-60",
+    "seq": 37,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "PinCreated",
+    "pinId": "pin-59",
+    "kind": "verbatim",
+    "content": "Zone 3 fact one.",
+    "placement": "consolidated",
+    "provenance": {
+      "sourceTaskId": "task-1"
+    },
+    "createdTaskId": "task-1"
+  },
+  {
+    "eventId": "ev-62",
+    "seq": 38,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "PinCreated",
+    "pinId": "pin-61",
+    "kind": "verbatim",
+    "content": "Zone 3 fact two.",
+    "placement": "consolidated",
+    "provenance": {
+      "sourceTaskId": "task-1"
+    },
+    "createdTaskId": "task-1"
+  },
+  {
+    "eventId": "ev-64",
+    "seq": 39,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "TaskStarted",
+    "taskId": "task-63"
+  },
+  {
+    "eventId": "ev-65",
+    "seq": 40,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "TurnRecorded",
+    "taskId": "task-63",
+    "turnGroup": {
+      "kind": "user_turn",
+      "turnId": "u-4",
+      "content": [
+        {
+          "kind": "text",
+          "text": "Next task"
+        }
+      ],
+      "timestamp": 0
+    }
+  },
+  {
+    "eventId": "ev-66",
+    "seq": 41,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "TaskClosed",
+    "taskId": "task-63",
+    "outcome": "abandoned",
+    "stubId": "stub-67",
+    "stubLine": "Task task-63 abandoned",
+    "archiveRef": "cairn://id-seq/task-63",
+    "actor": "model_autonomous"
+  },
+  {
+    "eventId": "ev-69",
+    "seq": 42,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "TaskStarted",
+    "taskId": "task-68",
+    "title": "Retries"
+  },
+  {
+    "eventId": "ev-72",
+    "seq": 43,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "ConsolidationCommitted",
+    "consolidationId": "cons-73",
+    "sourcePinIds": ["pin-27", "pin-32", "pin-39", "pin-59", "pin-61"],
+    "mergedPins": [
+      {
+        "pinId": "pin-70",
+        "kind": "distilled",
+        "content": "Retry budget is 3. | A long passage about retries and budgets. | Rolling: retries in progress. | Zone 3 fact one. | Zone 3 fact two.",
+        "provenance": {
+          "sourceTaskId": "task-68"
+        },
+        "createdTaskId": "task-68",
+        "mergedFrom": ["pin-27", "pin-32", "pin-39", "pin-59", "pin-61"]
+      }
+    ],
+    "rolledUpStubIds": ["stub-58", "stub-67"],
+    "rangeStub": {
+      "stubId": "stub-71",
+      "summaryLine": "Rolled up 2 tasks",
+      "archiveRefs": ["cairn://id-seq/task-1", "cairn://id-seq/task-63"]
+    }
+  },
+  {
+    "eventId": "ev-77",
+    "seq": 44,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "HandoffIngested",
+    "ingestId": "ingest-78",
+    "sourceSessionId": "id-seq-source",
+    "stub": {
+      "stubId": "stub-79",
+      "summaryLine": "Source handoff",
+      "archiveRefs": ["cairn://id-seq-source/task-1000"]
+    },
+    "proposals": [
+      {
+        "proposalId": "prop-74",
+        "payload": {
+          "kind": "pin",
+          "pinKind": "verbatim",
+          "content": "Source contract."
+        },
+        "provenance": {
+          "sourceTaskId": "task-68"
+        }
+      },
+      {
+        "proposalId": "prop-75",
+        "payload": {
+          "kind": "lesson",
+          "content": "Source lesson."
+        },
+        "provenance": {
+          "sourceTaskId": "task-68"
+        }
+      },
+      {
+        "proposalId": "prop-76",
+        "payload": {
+          "kind": "plan",
+          "content": "Source plan",
+          "reason": "Handoff from id-seq-source: source kickoff"
+        },
+        "provenance": {
+          "sourceTaskId": "task-68"
+        }
+      }
+    ]
+  },
+  {
+    "eventId": "ev-80",
+    "seq": 45,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "PolicyUpdated",
+    "approvalMode": "strict"
+  },
+  {
+    "eventId": "ev-81",
+    "seq": 46,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "PolicyUpdated",
+    "coldCacheMode": "confirm"
+  },
+  {
+    "eventId": "ev-82",
+    "seq": 47,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "PolicyUpdated",
+    "controllerMode": "reversible"
+  },
+  {
+    "eventId": "ev-83",
+    "seq": 48,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "BudgetUpdated",
+    "budget": {
+      "outputReserve": 8192,
+      "lessonsCap": 1500,
+      "pinsSoftCap": 8000,
+      "minWorkingHeadroom": 16384,
+      "compactionThreshold": 50,
+      "minReclaimTokens": 10,
+      "maskRecencyTurns": 1,
+      "minMaskTargetTokens": 10,
+      "compactionKeepRecentTurns": 1,
+      "coldCacheThresholdTokens": 4000,
+      "zone4NudgeThreshold": 0
+    }
+  },
+  {
+    "eventId": "ev-84",
+    "seq": 49,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "TaskClosed",
+    "taskId": "task-68",
+    "outcome": "completed",
+    "stubId": "stub-85",
+    "stubLine": "Task task-68 (Retries) completed",
+    "archiveRef": "cairn://id-seq/task-68"
+  },
+  {
+    "eventId": "ev-87",
+    "seq": 50,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "TaskStarted",
+    "taskId": "task-86"
+  }
+]
