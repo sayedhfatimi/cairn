@@ -185,6 +185,56 @@ function buildNextLivingPlan(
   };
 }
 
+/**
+ * A new active, authoritative Pin. `authority` is set only for a `model_autonomous` actor;
+ * the caller supplies `provenance` already cloned and appends any lineage field
+ * (`supersedes`, `mergedFrom`) after the returned keys.
+ */
+function newActivePin(
+  spec: Pick<
+    Pin,
+    "pinId" | "kind" | "placement" | "content" | "provenance" | "createdTaskId"
+  > & { readonly actor?: EpistemicAuthority },
+  at: Pick<BaseCanonicalEvent, "timestamp" | "seq">,
+): Pin {
+  return {
+    pinId: spec.pinId,
+    kind: spec.kind,
+    status: "active",
+    placement: spec.placement,
+    content: spec.content,
+    epistemicStatus: "authoritative",
+    ...(spec.actor === "model_autonomous"
+      ? { authority: "model_autonomous" as const }
+      : {}),
+    provenance: spec.provenance,
+    createdTaskId: spec.createdTaskId,
+    createdAt: at.timestamp,
+    createdSeq: at.seq,
+  };
+}
+
+/** A new open (`"proposed"`, derived) Proposal; payload and provenance are deep-cloned. */
+function newProposal(
+  spec: Pick<
+    Proposal,
+    "proposalId" | "payload" | "provenance" | "createdTaskId"
+  >,
+  at: Pick<BaseCanonicalEvent, "timestamp" | "seq">,
+): Proposal {
+  return {
+    proposalId: spec.proposalId,
+    kind: spec.payload.kind,
+    status: "proposed",
+    epistemicStatus: "derived",
+    payload: deepClone(spec.payload),
+    provenance: deepClone(spec.provenance),
+    createdTaskId: spec.createdTaskId,
+    createdAt: at.timestamp,
+    createdSeq: at.seq,
+  };
+}
+
 function applyLessonAddition(
   state: CanonicalSessionState,
   params: {
@@ -337,19 +387,18 @@ function foldPinSuperseded(
   // Preserve placement: Zone 3 supersede updates Zone 3 immediately (zero contradiction);
   // in-place Zone 4 supersede stays in-place (zero Zone 3 cache miss).
   const newPin: Pin = {
-    pinId: event.newPinId,
-    kind: event.newPinKind,
-    status: "active",
-    placement: oldPin.placement,
-    content: event.newContent,
-    epistemicStatus: "authoritative",
-    ...(actor === "model_autonomous"
-      ? { authority: "model_autonomous" as const }
-      : {}),
-    provenance: deepClone(event.provenance),
-    createdTaskId: event.createdTaskId,
-    createdAt: event.timestamp,
-    createdSeq: event.seq,
+    ...newActivePin(
+      {
+        pinId: event.newPinId,
+        kind: event.newPinKind,
+        placement: oldPin.placement,
+        content: event.newContent,
+        actor,
+        provenance: deepClone(event.provenance),
+        createdTaskId: event.createdTaskId,
+      },
+      event,
+    ),
     supersedes: event.oldPinId,
   };
   nextPins.set(event.newPinId, newPin);
@@ -416,21 +465,23 @@ function foldProposalResolved(
       `ProposalResolved("${event.proposalId}")`,
     );
     const nextPins = new Map(state.pins);
-    nextPins.set(artifact.pinId, {
-      pinId: artifact.pinId,
-      kind: artifact.editedPinKind ?? proposal.payload.pinKind,
-      status: "active",
-      placement: artifact.placement,
-      content,
-      epistemicStatus: "authoritative",
-      provenance: {
-        ...deepClone(proposal.provenance),
-        proposalId: proposal.proposalId,
-      },
-      createdTaskId: proposal.createdTaskId,
-      createdAt: event.timestamp,
-      createdSeq: event.seq,
-    });
+    nextPins.set(
+      artifact.pinId,
+      newActivePin(
+        {
+          pinId: artifact.pinId,
+          kind: artifact.editedPinKind ?? proposal.payload.pinKind,
+          placement: artifact.placement,
+          content,
+          provenance: {
+            ...deepClone(proposal.provenance),
+            proposalId: proposal.proposalId,
+          },
+          createdTaskId: proposal.createdTaskId,
+        },
+        event,
+      ),
+    );
     return {
       ...state,
       proposals: nextProposals,
@@ -620,16 +671,17 @@ function foldConsolidationCommitted(
       }
     }
     nextPins.set(spec.pinId, {
-      pinId: spec.pinId,
-      kind: spec.kind,
-      status: "active",
-      placement: "consolidated",
-      content: spec.content,
-      epistemicStatus: "authoritative",
-      provenance: deepClone(spec.provenance),
-      createdTaskId: spec.createdTaskId,
-      createdAt: event.timestamp,
-      createdSeq: event.seq,
+      ...newActivePin(
+        {
+          pinId: spec.pinId,
+          kind: spec.kind,
+          placement: "consolidated",
+          content: spec.content,
+          provenance: deepClone(spec.provenance),
+          createdTaskId: spec.createdTaskId,
+        },
+        event,
+      ),
       mergedFrom: [...spec.mergedFrom],
     });
   }
@@ -733,17 +785,18 @@ function foldHandoffIngested(
       );
     }
     validateProposalPayload(prop.payload);
-    nextProposals.set(prop.proposalId, {
-      proposalId: prop.proposalId,
-      kind: prop.payload.kind,
-      status: "proposed",
-      epistemicStatus: "derived",
-      payload: deepClone(prop.payload),
-      provenance: deepClone(prop.provenance),
-      createdTaskId: state.activeTaskId ?? prop.provenance.sourceTaskId,
-      createdAt: event.timestamp,
-      createdSeq: event.seq,
-    });
+    nextProposals.set(
+      prop.proposalId,
+      newProposal(
+        {
+          proposalId: prop.proposalId,
+          payload: prop.payload,
+          provenance: prop.provenance,
+          createdTaskId: state.activeTaskId ?? prop.provenance.sourceTaskId,
+        },
+        event,
+      ),
+    );
   }
 
   return {
@@ -902,21 +955,21 @@ function foldPinCreated(
     `PinCreated("${event.pinId}")`,
   );
   const nextPins = new Map(state.pins);
-  nextPins.set(event.pinId, {
-    pinId: event.pinId,
-    kind: event.kind,
-    status: "active",
-    placement: event.placement,
-    content: event.content,
-    epistemicStatus: "authoritative",
-    ...(actor === "model_autonomous"
-      ? { authority: "model_autonomous" as const }
-      : {}),
-    provenance: deepClone(event.provenance),
-    createdTaskId: event.createdTaskId,
-    createdAt: event.timestamp,
-    createdSeq: event.seq,
-  });
+  nextPins.set(
+    event.pinId,
+    newActivePin(
+      {
+        pinId: event.pinId,
+        kind: event.kind,
+        placement: event.placement,
+        content: event.content,
+        actor,
+        provenance: deepClone(event.provenance),
+        createdTaskId: event.createdTaskId,
+      },
+      event,
+    ),
+  );
   return {
     ...state,
     pins: nextPins,
@@ -994,17 +1047,7 @@ function foldProposalCreated(
   }
   validateProposalPayload(event.payload);
   const nextProposals = new Map(state.proposals);
-  nextProposals.set(event.proposalId, {
-    proposalId: event.proposalId,
-    kind: event.payload.kind,
-    status: "proposed",
-    epistemicStatus: "derived",
-    payload: deepClone(event.payload),
-    provenance: deepClone(event.provenance),
-    createdTaskId: event.createdTaskId,
-    createdAt: event.timestamp,
-    createdSeq: event.seq,
-  });
+  nextProposals.set(event.proposalId, newProposal(event, event));
   return {
     ...state,
     proposals: nextProposals,
