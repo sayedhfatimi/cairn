@@ -73,6 +73,30 @@ function errnoCode(err: unknown): string | undefined {
   return (err as NodeJS.ErrnoException).code;
 }
 
+/** Eight base-36 characters for lock tokens and temp-file names. */
+function randomToken(): string {
+  return Math.random().toString(36).slice(2, 10);
+}
+
+/** Writes `content` to a sibling temp file, then renames it over `targetPath`. */
+async function writeFileAtomic(
+  targetPath: string,
+  content: string,
+): Promise<void> {
+  const tmpPath = `${targetPath}.tmp.${process.pid}.${randomToken()}`;
+  try {
+    await writeFile(tmpPath, content, "utf8");
+    await rename(tmpPath, targetPath);
+  } catch (err) {
+    try {
+      await unlink(tmpPath);
+    } catch {
+      // Ignore cleanup failure
+    }
+    throw err;
+  }
+}
+
 function delay(ms: number): Promise<void> {
   return new Promise((res) => {
     setTimeout(res, ms);
@@ -116,7 +140,7 @@ export class JsonlSessionStore implements SessionStore {
     const lockPath = `${filePath}${LOCK_FILE_SUFFIX}`;
     await mkdir(this.directory, { recursive: true });
 
-    const lockToken = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    const lockToken = `${process.pid}-${Date.now()}-${randomToken()}`;
     const reclaimLockPath = `${lockPath}${RECLAIM_LOCK_SUFFIX}`;
     const staleEnabled =
       Number.isFinite(this.lockStaleMs) && this.lockStaleMs > 0;
@@ -381,18 +405,7 @@ export class JsonlSessionStore implements SessionStore {
         if (existing !== null && existing.seq > snapshot.seq) {
           return;
         }
-        const tmpPath = `${snapPath}.tmp.${process.pid}.${Math.random().toString(36).slice(2, 10)}`;
-        try {
-          await writeFile(tmpPath, `${JSON.stringify(snapshot)}\n`, "utf8");
-          await rename(tmpPath, snapPath);
-        } catch (err) {
-          try {
-            await unlink(tmpPath);
-          } catch {
-            // Ignore cleanup failure
-          }
-          throw err;
-        }
+        await writeFileAtomic(snapPath, `${JSON.stringify(snapshot)}\n`);
       });
     } finally {
       releaseQueue?.();
@@ -447,18 +460,7 @@ export class JsonlSessionStore implements SessionStore {
             ...existing.map((e) => JSON.stringify(e)),
             ...events.map((e) => JSON.stringify(e)),
           ];
-          const tmpPath = `${filePath}.tmp.${process.pid}.${Math.random().toString(36).slice(2, 10)}`;
-          try {
-            await writeFile(tmpPath, `${cleanLines.join("\n")}\n`, "utf8");
-            await rename(tmpPath, filePath);
-          } catch (err) {
-            try {
-              await unlink(tmpPath);
-            } catch {
-              // Ignore cleanup failure
-            }
-            throw err;
-          }
+          await writeFileAtomic(filePath, `${cleanLines.join("\n")}\n`);
           return;
         }
 
