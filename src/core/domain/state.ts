@@ -11,6 +11,7 @@ import type {
   MaskBatch,
   Pin,
   Proposal,
+  ProposalKind,
   ProposalPayload,
   RestoredSpan,
   Task,
@@ -18,6 +19,7 @@ import type {
 } from "./entities.js";
 import { EventSequenceError, InvariantViolationError } from "./errors.js";
 import type {
+  AppliedProposalArtifact,
   BaseCanonicalEvent,
   BudgetUpdatedEvent,
   CanonicalEvent,
@@ -410,6 +412,131 @@ function foldPinSuperseded(
   };
 }
 
+/** An approved proposal with its payload and applied artifact narrowed to one kind. */
+interface ApprovedProposal<TKind extends ProposalKind> {
+  readonly event: ProposalResolvedEvent;
+  readonly proposal: Proposal;
+  readonly payload: Extract<ProposalPayload, { readonly kind: TKind }>;
+  readonly artifact: Extract<AppliedProposalArtifact, { readonly kind: TKind }>;
+  /** `state.proposals` with this proposal already marked resolved. */
+  readonly nextProposals: ReadonlyMap<ProposalId, Proposal>;
+}
+
+function applyApprovedPin(
+  state: CanonicalSessionState,
+  {
+    event,
+    proposal,
+    payload,
+    artifact,
+    nextProposals,
+  }: ApprovedProposal<"pin">,
+): CanonicalSessionState {
+  if (state.pins.has(artifact.pinId)) {
+    throw new InvariantViolationError(`Duplicate PinId "${artifact.pinId}".`);
+  }
+  const content = artifact.editedContent ?? payload.content;
+  assertNonEmptyString(content, "Approved pin content");
+  assertValidInPlacePlacement(
+    state,
+    artifact.placement,
+    proposal.createdTaskId,
+    `ProposalResolved("${event.proposalId}")`,
+  );
+  const nextPins = new Map(state.pins);
+  nextPins.set(
+    artifact.pinId,
+    newActivePin(
+      {
+        pinId: artifact.pinId,
+        kind: artifact.editedPinKind ?? payload.pinKind,
+        placement: artifact.placement,
+        content,
+        provenance: {
+          ...deepClone(proposal.provenance),
+          proposalId: proposal.proposalId,
+        },
+        createdTaskId: proposal.createdTaskId,
+      },
+      event,
+    ),
+  );
+  return {
+    ...state,
+    proposals: nextProposals,
+    pins: nextPins,
+  };
+}
+
+function applyApprovedLesson(
+  state: CanonicalSessionState,
+  {
+    event,
+    proposal,
+    payload,
+    artifact,
+    nextProposals,
+  }: ApprovedProposal<"lesson">,
+): CanonicalSessionState {
+  const content = artifact.editedContent ?? payload.content;
+  const replacesLessonIds =
+    artifact.replacesLessonIds ?? payload.replacesLessonIds;
+  const nextLessons = applyLessonAddition(state, {
+    lessonId: artifact.lessonId,
+    content,
+    tokenCount: artifact.tokenCount,
+    sourceTaskId: proposal.provenance.sourceTaskId,
+    provenance: {
+      proposalId: proposal.proposalId,
+      ...(proposal.provenance.sourceTurnId !== undefined
+        ? { sourceTurnId: proposal.provenance.sourceTurnId }
+        : {}),
+    },
+    ...(replacesLessonIds !== undefined ? { replacesLessonIds } : {}),
+    timestamp: event.timestamp,
+    seq: event.seq,
+  });
+  return {
+    ...state,
+    proposals: nextProposals,
+    lessons: nextLessons,
+  };
+}
+
+function applyApprovedPlan(
+  state: CanonicalSessionState,
+  {
+    event,
+    proposal,
+    payload,
+    artifact,
+    nextProposals,
+  }: ApprovedProposal<"plan">,
+): CanonicalSessionState {
+  const content = artifact.editedContent ?? payload.content;
+  const reason = artifact.editedReason ?? payload.reason;
+  assertNonEmptyString(content, "Approved Living Plan content");
+  assertNonEmptyString(reason, "Approved Living Plan reason");
+  const nextPlan = buildNextLivingPlan(
+    state.livingPlan,
+    {
+      content,
+      reason,
+      sourceTaskId: proposal.provenance.sourceTaskId,
+      ...(proposal.provenance.sourceTurnId !== undefined
+        ? { sourceTurnId: proposal.provenance.sourceTurnId }
+        : {}),
+    },
+    event,
+  );
+  return {
+    ...state,
+    proposals: nextProposals,
+    livingPlan: nextPlan,
+    planHistory: [...state.planHistory, nextPlan],
+  };
+}
+
 function foldProposalResolved(
   state: CanonicalSessionState,
   event: ProposalResolvedEvent,
@@ -454,91 +581,31 @@ function foldProposalResolved(
   }
 
   if (artifact.kind === "pin" && proposal.payload.kind === "pin") {
-    if (state.pins.has(artifact.pinId)) {
-      throw new InvariantViolationError(`Duplicate PinId "${artifact.pinId}".`);
-    }
-    const content = artifact.editedContent ?? proposal.payload.content;
-    assertNonEmptyString(content, "Approved pin content");
-    assertValidInPlacePlacement(
-      state,
-      artifact.placement,
-      proposal.createdTaskId,
-      `ProposalResolved("${event.proposalId}")`,
-    );
-    const nextPins = new Map(state.pins);
-    nextPins.set(
-      artifact.pinId,
-      newActivePin(
-        {
-          pinId: artifact.pinId,
-          kind: artifact.editedPinKind ?? proposal.payload.pinKind,
-          placement: artifact.placement,
-          content,
-          provenance: {
-            ...deepClone(proposal.provenance),
-            proposalId: proposal.proposalId,
-          },
-          createdTaskId: proposal.createdTaskId,
-        },
-        event,
-      ),
-    );
-    return {
-      ...state,
-      proposals: nextProposals,
-      pins: nextPins,
-    };
-  }
-
-  if (artifact.kind === "lesson" && proposal.payload.kind === "lesson") {
-    const content = artifact.editedContent ?? proposal.payload.content;
-    const replacesLessonIds =
-      artifact.replacesLessonIds ?? proposal.payload.replacesLessonIds;
-    const nextLessons = applyLessonAddition(state, {
-      lessonId: artifact.lessonId,
-      content,
-      tokenCount: artifact.tokenCount,
-      sourceTaskId: proposal.provenance.sourceTaskId,
-      provenance: {
-        proposalId: proposal.proposalId,
-        ...(proposal.provenance.sourceTurnId !== undefined
-          ? { sourceTurnId: proposal.provenance.sourceTurnId }
-          : {}),
-      },
-      ...(replacesLessonIds !== undefined ? { replacesLessonIds } : {}),
-      timestamp: event.timestamp,
-      seq: event.seq,
-    });
-    return {
-      ...state,
-      proposals: nextProposals,
-      lessons: nextLessons,
-    };
-  }
-
-  if (artifact.kind === "plan" && proposal.payload.kind === "plan") {
-    const content = artifact.editedContent ?? proposal.payload.content;
-    const reason = artifact.editedReason ?? proposal.payload.reason;
-    assertNonEmptyString(content, "Approved Living Plan content");
-    assertNonEmptyString(reason, "Approved Living Plan reason");
-    const nextPlan = buildNextLivingPlan(
-      state.livingPlan,
-      {
-        content,
-        reason,
-        sourceTaskId: proposal.provenance.sourceTaskId,
-        ...(proposal.provenance.sourceTurnId !== undefined
-          ? { sourceTurnId: proposal.provenance.sourceTurnId }
-          : {}),
-      },
+    return applyApprovedPin(state, {
       event,
-    );
-    return {
-      ...state,
-      proposals: nextProposals,
-      livingPlan: nextPlan,
-      planHistory: [...state.planHistory, nextPlan],
-    };
+      proposal,
+      payload: proposal.payload,
+      artifact,
+      nextProposals,
+    });
+  }
+  if (artifact.kind === "lesson" && proposal.payload.kind === "lesson") {
+    return applyApprovedLesson(state, {
+      event,
+      proposal,
+      payload: proposal.payload,
+      artifact,
+      nextProposals,
+    });
+  }
+  if (artifact.kind === "plan" && proposal.payload.kind === "plan") {
+    return applyApprovedPlan(state, {
+      event,
+      proposal,
+      payload: proposal.payload,
+      artifact,
+      nextProposals,
+    });
   }
 
   throw new InvariantViolationError(
@@ -618,10 +685,11 @@ function foldTaskClosed(
   };
 }
 
-function foldConsolidationCommitted(
+/** Validates the source pin list and returns it as a set (every source active and consolidated). */
+function assertConsolidationSources(
   state: CanonicalSessionState,
   event: ConsolidationCommittedEvent,
-): CanonicalSessionState {
+): ReadonlySet<PinId> {
   if (event.sourcePinIds.length === 0) {
     throw new InvariantViolationError(
       "ConsolidationCommitted requires at least one sourcePinId.",
@@ -647,7 +715,18 @@ function foldConsolidationCommitted(
       );
     }
   }
+  return sourceSet;
+}
 
+/**
+ * Adds the merged pins and marks each source pin consolidated into the first merged pin
+ * that lists it (or the first merged pin when none does).
+ */
+function mergeConsolidatedPins(
+  state: CanonicalSessionState,
+  event: ConsolidationCommittedEvent,
+  sourceSet: ReadonlySet<PinId>,
+): ReadonlyMap<PinId, Pin> {
   const mergedTargetForSource = new Map<PinId, PinId>();
   const nextPins = new Map(state.pins);
 
@@ -699,8 +778,15 @@ function foldConsolidationCommitted(
       });
     }
   }
+  return nextPins;
+}
 
-  const nextStubs = new Map(state.stubs);
+/** Rolls `rolledUpStubIds` into the event's range stub; a copy of `stubs` when there is none. */
+function rollUpStubs(
+  stubs: ReadonlyMap<StubId, TaskStub>,
+  event: ConsolidationCommittedEvent,
+): ReadonlyMap<StubId, TaskStub> {
+  const nextStubs = new Map(stubs);
   if (event.rolledUpStubIds !== undefined && event.rolledUpStubIds.length > 0) {
     if (event.rangeStub === undefined) {
       throw new InvariantViolationError(
@@ -748,7 +834,16 @@ function foldConsolidationCommitted(
       createdSeq: event.seq,
     });
   }
+  return nextStubs;
+}
 
+function foldConsolidationCommitted(
+  state: CanonicalSessionState,
+  event: ConsolidationCommittedEvent,
+): CanonicalSessionState {
+  const sourceSet = assertConsolidationSources(state, event);
+  const nextPins = mergeConsolidatedPins(state, event, sourceSet);
+  const nextStubs = rollUpStubs(state.stubs, event);
   return {
     ...state,
     pins: nextPins,
