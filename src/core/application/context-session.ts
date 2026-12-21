@@ -12,6 +12,13 @@ import {
 } from "../compiler/count-texts.js";
 import { makeEventBase, nextEventBase } from "../compiler/event-base.js";
 import {
+  approvedLessonContent,
+  normalizeConsolidationDraft,
+  planApprovedArtifact,
+  requirePendingProposal,
+  selectConsolidationSources,
+} from "../compiler/governance.js";
+import {
   exportHandoff as exportHandoffPure,
   type HandoffFilter,
   planHandoffIngest,
@@ -34,11 +41,7 @@ import {
 import { type BudgetConfig, DEFAULT_BUDGET_CONFIG } from "../domain/budget.js";
 import type { HandoffBundle, PinProvenance } from "../domain/entities.js";
 import { InvariantViolationError } from "../domain/errors.js";
-import type {
-  AppliedProposalArtifact,
-  BaseCanonicalEvent,
-  CanonicalEvent,
-} from "../domain/events.js";
+import type { BaseCanonicalEvent, CanonicalEvent } from "../domain/events.js";
 import {
   type ArchiveRef,
   asLessonId,
@@ -83,10 +86,7 @@ import {
   type IdGenerator,
 } from "../ports/runtime.js";
 import type { SessionStore } from "../ports/session-store.js";
-import type {
-  ConsolidationDraft,
-  SummarizationPort,
-} from "../ports/summarization.js";
+import type { SummarizationPort } from "../ports/summarization.js";
 import { loadResumeState } from "./resume-state.js";
 import type {
   AddLessonOptions,
@@ -853,63 +853,22 @@ export class ContextSession<TWireRequest = unknown> {
     edits?: ApproveProposalEdits,
   ): Promise<void> {
     return this.enqueue(async () => {
-      const proposal = this.currentState.proposals.get(proposalId);
-      if (proposal === undefined) {
-        throw new InvariantViolationError(`Unknown proposal "${proposalId}".`);
-      }
-      if (proposal.status !== "proposed") {
-        throw new InvariantViolationError(
-          `Proposal "${proposalId}" is already resolved (${proposal.status}).`,
-        );
-      }
-
-      let appliedArtifact: AppliedProposalArtifact;
-      if (proposal.payload.kind === "pin") {
-        const placement =
-          this.currentState.activeTaskId !== null &&
-          proposal.createdTaskId === this.currentState.activeTaskId
-            ? "in-place"
-            : "consolidated";
-        appliedArtifact = {
-          kind: "pin",
-          pinId: asPinId(this.idGenerator.next("pin")),
-          placement,
-          ...(edits?.editedContent !== undefined
-            ? { editedContent: edits.editedContent }
-            : {}),
-          ...(edits?.editedPinKind !== undefined
-            ? { editedPinKind: edits.editedPinKind }
-            : {}),
-        };
-      } else if (proposal.payload.kind === "lesson") {
-        const content = edits?.editedContent ?? proposal.payload.content;
-        const tokenCount = await this.tokenCache.count(
-          this.tokenCacheKey,
-          content,
-          (t) => this.provider.countTokens(t),
-        );
-        const replacesLessonIds =
-          edits?.replacesLessonIds ?? proposal.payload.replacesLessonIds;
-        appliedArtifact = {
-          kind: "lesson",
-          lessonId: asLessonId(this.idGenerator.next("lesson")),
-          tokenCount,
-          ...(edits?.editedContent !== undefined
-            ? { editedContent: edits.editedContent }
-            : {}),
-          ...(replacesLessonIds !== undefined ? { replacesLessonIds } : {}),
-        };
-      } else {
-        appliedArtifact = {
-          kind: "plan",
-          ...(edits?.editedContent !== undefined
-            ? { editedContent: edits.editedContent }
-            : {}),
-          ...(edits?.editedReason !== undefined
-            ? { editedReason: edits.editedReason }
-            : {}),
-        };
-      }
+      const proposal = requirePendingProposal(this.currentState, proposalId);
+      const lessonTokenCount =
+        proposal.payload.kind === "lesson"
+          ? await this.tokenCache.count(
+              this.tokenCacheKey,
+              approvedLessonContent(proposal.payload, edits),
+              (t) => this.provider.countTokens(t),
+            )
+          : undefined;
+      const appliedArtifact = planApprovedArtifact({
+        state: this.currentState,
+        proposal,
+        edits,
+        idGenerator: this.idGenerator,
+        ...(lessonTokenCount !== undefined ? { lessonTokenCount } : {}),
+      });
 
       const event: CanonicalEvent = {
         ...this.nextEventBase(),
@@ -1180,30 +1139,17 @@ export class ContextSession<TWireRequest = unknown> {
     options?: ConsolidatePinsOptions,
   ): Promise<ConsolidatePinsResult> {
     return this.enqueue(async () => {
-      const activePins = [...this.currentState.pins.values()]
-        .filter((p) => p.status === "active" && p.placement === "consolidated")
-        .sort((a, b) => a.createdSeq - b.createdSeq);
-
-      if (activePins.length === 0) {
-        throw new InvariantViolationError(
-          "No active consolidated Zone 3 pins available to consolidate.",
-        );
-      }
-
       const includeStubs = options?.includeStubs === true;
-      const activeStubs = includeStubs
-        ? [...this.currentState.stubs.values()]
-            .filter((s) => s.status === "active")
-            .sort((a, b) => a.createdSeq - b.createdSeq)
-        : undefined;
+      const { activePins, activeStubs } = selectConsolidationSources(
+        this.currentState,
+        includeStubs,
+      );
 
       const rawDraft = await this.summarizer.draftConsolidation({
         activePins,
         ...(activeStubs !== undefined ? { taskStubs: activeStubs } : {}),
       });
-      const draft: ConsolidationDraft = includeStubs
-        ? rawDraft
-        : { mergedPins: rawDraft.mergedPins };
+      const draft = normalizeConsolidationDraft(rawDraft, includeStubs);
 
       const diff = buildConsolidationDiff(this.currentState, draft);
 
