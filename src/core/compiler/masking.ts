@@ -167,6 +167,9 @@ export function formatEffectiveTurnForCounting(
   );
 }
 
+/** Default `Stage1CacheEconomics.expectedRemainingTurns`. */
+const DEFAULT_EXPECTED_REMAINING_TURNS = 4;
+
 function skipStage1(
   reason: Stage1MaskSkipReason,
   totalReclaimableTokens = 0,
@@ -472,7 +475,8 @@ function isCacheWriteUnamortized(
       `Invalid cacheWriteToReadRatio: ${String(ratio)} (expected a non-negative number).`,
     );
   }
-  const rawTurns = economics.expectedRemainingTurns ?? 4;
+  const rawTurns =
+    economics.expectedRemainingTurns ?? DEFAULT_EXPECTED_REMAINING_TURNS;
   if (!Number.isFinite(rawTurns) || rawTurns < 0) {
     throw new InvariantViolationError(
       `Invalid expectedRemainingTurns: ${String(rawTurns)} (expected a finite non-negative number).`,

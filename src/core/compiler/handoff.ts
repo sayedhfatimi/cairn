@@ -10,7 +10,6 @@ import {
   asIngestId,
   asProposalId,
   asStubId,
-  asTaskId,
   type PinId,
   type TaskId,
 } from "../domain/ids.js";
@@ -18,6 +17,7 @@ import type { CanonicalSessionState } from "../domain/state.js";
 import { CAIRN_SCHEMA_VERSION } from "../domain/types.js";
 import type { IdGenerator } from "../ports/runtime.js";
 import { nextEventBase } from "./event-base.js";
+import { handoffSourceTaskId } from "./source-task.js";
 
 export interface HandoffFilter {
   readonly includePlan?: boolean;
@@ -222,7 +222,7 @@ export function planHandoffIngest(
   const sourceTaskId =
     parentState.activeTaskId ??
     options.fallbackTaskId ??
-    asTaskId(`handoff-${bundle.sourceSessionId}`);
+    handoffSourceTaskId(bundle.sourceSessionId);
 
   const archiveRefs = collectBundleArchiveRefs(bundle);
   const proposals = buildIngestedProposals(

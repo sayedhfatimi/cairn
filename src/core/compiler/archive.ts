@@ -108,6 +108,15 @@ function safeUtf16Slice(text: string, start: number, end: number): string {
   return text.slice(s, e);
 }
 
+/** Default `RestoreOptions.contextLines`. */
+const DEFAULT_CONTEXT_LINES = 2;
+/** Upper bound on `RestoreOptions.contextLines`. */
+const MAX_CONTEXT_LINES = 20;
+/**
+ * A `maxChars` cap needs more than the truncation notice plus this many characters to keep
+ * a body and the notice; at or below it the content is cut to the cap with no notice.
+ */
+const MIN_BODY_CHARS_WITH_NOTICE = 16;
 const MAX_QUERY_LINE_CHARS = 2_000;
 const LONG_LINE_WINDOW_RADIUS = 500;
 
@@ -153,8 +162,8 @@ function filterArchiveSectionsByQuery(
   }
 
   const safeContext = Number.isFinite(contextLines)
-    ? Math.max(0, Math.min(20, Math.floor(contextLines)))
-    : 2;
+    ? Math.max(0, Math.min(MAX_CONTEXT_LINES, Math.floor(contextLines)))
+    : DEFAULT_CONTEXT_LINES;
   const matchedBlocks: string[] = [];
   let totalChars = 0;
 
@@ -220,7 +229,7 @@ function applyMaxCharsCap(
     `\n\n[Truncated ${omitted} of ${content.length} chars from ${archiveRef}. Narrow with query="term1|term2", includeToolOutputs: false, or a turn-level ArchiveRef.]`;
 
   const maxNotice = buildNotice(content.length);
-  if (cap <= maxNotice.length + 16) {
+  if (cap <= maxNotice.length + MIN_BODY_CHARS_WITH_NOTICE) {
     return safeUtf16Slice(content, 0, cap);
   }
   const bodyBudget = cap - maxNotice.length;
@@ -269,7 +278,7 @@ export function resolveArchiveContent(
   const includeToolOutputs = options?.includeToolOutputs ?? true;
   const excludeNestedRestores = options?.excludeNestedRestores ?? true;
   const query = options?.query?.trim();
-  const contextLines = options?.contextLines ?? 2;
+  const contextLines = options?.contextLines ?? DEFAULT_CONTEXT_LINES;
 
   let turnIds: TurnId[];
   const sections: ArchiveSection[] = [];

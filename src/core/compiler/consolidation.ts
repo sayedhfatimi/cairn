@@ -9,7 +9,6 @@ import {
   asConsolidationId,
   asPinId,
   asStubId,
-  asTaskId,
   type PinId,
   type StubId,
 } from "../domain/ids.js";
@@ -18,6 +17,10 @@ import type { ConsolidationDiff } from "../ports/governance.js";
 import type { IdGenerator } from "../ports/runtime.js";
 import type { ConsolidationDraft } from "../ports/summarization.js";
 import { nextEventBase } from "./event-base.js";
+import {
+  CONSOLIDATION_SOURCE_TASK_ID,
+  resolveSourceTaskId,
+} from "./source-task.js";
 
 export function buildConsolidationDiff(
   state: CanonicalSessionState,
@@ -91,10 +94,10 @@ export function planConsolidationCommit(
     }
   }
 
-  const fallbackTaskId =
-    state.activeTaskId ??
-    state.taskOrder[state.taskOrder.length - 1] ??
-    asTaskId("consolidation");
+  const fallbackTaskId = resolveSourceTaskId(
+    state,
+    CONSOLIDATION_SOURCE_TASK_ID,
+  );
 
   const mergedPins: ConsolidatedPinSpec[] = draft.mergedPins.map(
     (draftPin) => ({

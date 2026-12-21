@@ -63,6 +63,13 @@ export interface SessionInspection {
  */
 export type SessionSnapshot = SessionInspection;
 
+/** Characters per token in the inspection's rough estimate. */
+const ESTIMATED_CHARS_PER_TOKEN = 4;
+
+function estimateTokensFromChars(text: string): number {
+  return Math.ceil(text.length / ESTIMATED_CHARS_PER_TOKEN);
+}
+
 /** Usage telemetry summed over every recorded turn, in recording order. */
 function summarizeCumulativeUsage(
   state: CanonicalSessionState,
@@ -101,18 +108,18 @@ function estimateActiveTaskTokens(
   const compactedTurnIds = collectCompactedTurnIds(state, activeTask.taskId);
   for (const comp of state.compactions) {
     if (comp.taskId !== activeTask.taskId) continue;
-    activeTaskEstimatedTokens += Math.ceil(comp.summaryText.length / 4);
+    activeTaskEstimatedTokens += estimateTokensFromChars(comp.summaryText);
   }
   const masks = collectStage1Masks(state, activeTask.taskId);
   for (const tid of uncompactedTurnIds(activeTask.turnIds, compactedTurnIds)) {
     const rec = state.turns.get(tid);
     if (rec === undefined) continue;
     const text = renderMaskedTurnText(rec.turnGroup, masks, tid);
-    activeTaskEstimatedTokens += Math.ceil(text.length / 4);
+    activeTaskEstimatedTokens += estimateTokensFromChars(text);
   }
   for (const span of state.restoredSpans) {
     if (span.taskId === activeTask.taskId) {
-      activeTaskEstimatedTokens += Math.ceil(span.content.length / 4);
+      activeTaskEstimatedTokens += estimateTokensFromChars(span.content);
     }
   }
   return activeTaskEstimatedTokens;

@@ -40,6 +40,10 @@ import {
   planStage1MaskBatch,
   type Stage1MaskSkipReason,
 } from "../compiler/masking.js";
+import {
+  resolveSourceTaskId,
+  SESSION_SOURCE_TASK_ID,
+} from "../compiler/source-task.js";
 import { type BudgetConfig, DEFAULT_BUDGET_CONFIG } from "../domain/budget.js";
 import type { HandoffBundle, PinProvenance } from "../domain/entities.js";
 import { InvariantViolationError } from "../domain/errors.js";
@@ -297,7 +301,7 @@ export class ContextSession<TWireRequest = unknown> {
     const startInitialTask = options.startInitialTask ?? true;
     const initialTaskId = startInitialTask
       ? asTaskId(idGenerator.next("task"))
-      : asTaskId("session");
+      : SESSION_SOURCE_TASK_ID;
 
     const events: CanonicalEvent[] = [
       {
@@ -500,11 +504,7 @@ export class ContextSession<TWireRequest = unknown> {
   }
 
   private currentSourceTaskId(): TaskId {
-    return (
-      this.currentState.activeTaskId ??
-      this.currentState.taskOrder[this.currentState.taskOrder.length - 1] ??
-      asTaskId("session")
-    );
+    return resolveSourceTaskId(this.currentState, SESSION_SOURCE_TASK_ID);
   }
 
   private async primeForCompilation(
