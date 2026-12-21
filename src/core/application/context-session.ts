@@ -56,8 +56,6 @@ import {
 } from "../domain/ids.js";
 import {
   createStateSnapshot,
-  isValidStateSnapshot,
-  restoreStateFromSnapshot,
   type SessionStateSnapshot,
 } from "../domain/snapshot.js";
 import {
@@ -89,6 +87,7 @@ import type {
   ConsolidationDraft,
   SummarizationPort,
 } from "../ports/summarization.js";
+import { loadResumeState } from "./resume-state.js";
 import type {
   AddLessonOptions,
   ApproveProposalEdits,
@@ -338,64 +337,10 @@ export class ContextSession<TWireRequest = unknown> {
     options: ResumeSessionOptions<TWireRequest>,
   ): Promise<ContextSession<TWireRequest>> {
     ContextSession.validateSnapshotInterval(options.snapshotIntervalEvents);
-    let state: CanonicalSessionState | null = null;
-    let lastSnapshotSeq = 0;
-
-    if (
-      options.store.loadSnapshot !== undefined &&
-      (await options.store.exists(options.sessionId))
-    ) {
-      let rawSnapshot: SessionStateSnapshot | null = null;
-      try {
-        rawSnapshot = await options.store.loadSnapshot(options.sessionId);
-      } catch {
-        rawSnapshot = null;
-      }
-
-      if (isValidStateSnapshot(rawSnapshot, options.sessionId)) {
-        try {
-          const baseState = restoreStateFromSnapshot(rawSnapshot);
-          // Load from seq - 1 so we verify the snapshot's anchor event (seq AND eventId)
-          // still exists in the canonical event log (detecting truncated/rolled-back or
-          // recreated session streams).
-          const tailEvents = await options.store.loadEvents(options.sessionId, {
-            afterSeq: rawSnapshot.seq - 1,
-          });
-          const hasAnchor = tailEvents.some(
-            (e) =>
-              e.seq === rawSnapshot.seq &&
-              e.eventId === rawSnapshot.anchorEventId,
-          );
-          if (hasAnchor) {
-            const delta = tailEvents.filter((e) => e.seq > rawSnapshot.seq);
-            state = foldAll(delta, baseState);
-            lastSnapshotSeq = rawSnapshot.seq;
-          } else {
-            state = null;
-            lastSnapshotSeq = 0;
-          }
-        } catch {
-          // Canonical event log is authoritative; fall back cleanly to full replay on mismatch.
-          state = null;
-          lastSnapshotSeq = 0;
-        }
-      }
-    }
-
-    if (state === null) {
-      const events = await options.store.loadEvents(options.sessionId);
-      if (events.length === 0) {
-        throw new InvariantViolationError(
-          `Cannot resume session "${options.sessionId}": no events found in SessionStore.`,
-        );
-      }
-      state = foldAll(events, createInitialState());
-      if (state.sessionId !== options.sessionId) {
-        throw new InvariantViolationError(
-          `SessionStore returned events for session "${String(state.sessionId)}" when resuming "${options.sessionId}".`,
-        );
-      }
-    }
+    const { state, lastSnapshotSeq } = await loadResumeState(
+      options.store,
+      options.sessionId,
+    );
 
     return new ContextSession(
       state,
