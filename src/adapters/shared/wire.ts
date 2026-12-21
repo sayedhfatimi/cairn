@@ -43,3 +43,11 @@ export function formatZone3Section(survivors: Zone3Survivors): string {
   }
   return sections.join("\n\n");
 }
+
+/**
+ * Default token estimate when no tokenizer is supplied: one token per four characters,
+ * rounded up (0 for the empty string).
+ */
+export function estimateTokensByChars(text: string): number {
+  return Math.ceil(text.length / 4);
+}

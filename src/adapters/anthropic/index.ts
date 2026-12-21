@@ -12,9 +12,22 @@ import {
   type ToolUseBlock,
   type UsageTelemetry,
 } from "../../core/index.js";
-import { formatZone1HeaderText, formatZone3Section } from "../shared/wire.js";
+import {
+  estimateTokensByChars,
+  formatZone1HeaderText,
+  formatZone3Section,
+} from "../shared/wire.js";
 
 export const ANTHROPIC_ADAPTER_ID = "anthropic" as const;
+
+/** Default `capabilities.maxContextWindow` when `maxContextWindow` is not set. */
+const DEFAULT_MAX_CONTEXT_WINDOW = 200_000;
+
+/** Default `capabilities.cacheTTLMs` when `cacheTTLMs` is not set. */
+const DEFAULT_CACHE_TTL_MS = 5 * 60 * 1_000;
+
+/** Default `max_tokens` when `maxTokens` is not set. */
+const DEFAULT_MAX_TOKENS = 8_192;
 
 export interface AnthropicCacheControl {
   readonly type: "ephemeral";
@@ -237,17 +250,16 @@ export class AnthropicMessagesAdapter
       );
     }
     this.modelId = options.modelId;
-    this.maxTokens = options.maxTokens ?? 8_192;
+    this.maxTokens = options.maxTokens ?? DEFAULT_MAX_TOKENS;
     this.capabilities = {
-      maxContextWindow: options.maxContextWindow ?? 200_000,
-      cacheTTLMs: options.cacheTTLMs ?? 5 * 60 * 1_000,
+      maxContextWindow: options.maxContextWindow ?? DEFAULT_MAX_CONTEXT_WINDOW,
+      cacheTTLMs: options.cacheTTLMs ?? DEFAULT_CACHE_TTL_MS,
       supportsExplicitCacheBreakpoints: true,
       cacheWriteToReadRatio:
         options.cacheWriteToReadRatio ??
         inferAnthropicCacheWriteToReadRatio(options.modelId),
     };
-    this.counter =
-      options.countTokens ?? ((text: string) => Math.ceil(text.length / 4));
+    this.counter = options.countTokens ?? estimateTokensByChars;
   }
 
   countTokens(text: string): number | Promise<number> {

@@ -13,9 +13,19 @@ import {
   type ToolUseBlock,
   type UsageTelemetry,
 } from "../../core/index.js";
-import { formatZone1HeaderText, formatZone3Section } from "../shared/wire.js";
+import {
+  estimateTokensByChars,
+  formatZone1HeaderText,
+  formatZone3Section,
+} from "../shared/wire.js";
 
 export const OPENAI_ADAPTER_ID = "openai" as const;
+
+/** Default `capabilities.maxContextWindow` when `maxContextWindow` is not set. */
+const DEFAULT_MAX_CONTEXT_WINDOW = 200_000;
+
+/** Default `capabilities.cacheTTLMs` when `cacheTTLMs` is not set. */
+const DEFAULT_CACHE_TTL_MS = 10 * 60 * 1_000;
 
 export interface OpenAIFunctionTool {
   readonly type: "function";
@@ -225,12 +235,11 @@ export class OpenAIResponsesAdapter
     this.maxOutputTokens = options.maxOutputTokens;
     this.promptCacheKey = options.promptCacheKey;
     this.capabilities = {
-      maxContextWindow: options.maxContextWindow ?? 200_000,
-      cacheTTLMs: options.cacheTTLMs ?? 10 * 60 * 1_000,
+      maxContextWindow: options.maxContextWindow ?? DEFAULT_MAX_CONTEXT_WINDOW,
+      cacheTTLMs: options.cacheTTLMs ?? DEFAULT_CACHE_TTL_MS,
       supportsExplicitCacheBreakpoints: false,
     };
-    this.counter =
-      options.countTokens ?? ((text: string) => Math.ceil(text.length / 4));
+    this.counter = options.countTokens ?? estimateTokensByChars;
   }
 
   countTokens(text: string): number | Promise<number> {

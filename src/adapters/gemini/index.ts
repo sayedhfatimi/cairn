@@ -12,9 +12,19 @@ import {
   type ToolUseBlock,
   type UsageTelemetry,
 } from "../../core/index.js";
-import { formatZone1HeaderText, formatZone3Section } from "../shared/wire.js";
+import {
+  estimateTokensByChars,
+  formatZone1HeaderText,
+  formatZone3Section,
+} from "../shared/wire.js";
 
 export const GEMINI_ADAPTER_ID = "gemini" as const;
+
+/** Default `capabilities.maxContextWindow` when `maxContextWindow` is not set. */
+const DEFAULT_MAX_CONTEXT_WINDOW = 1_000_000;
+
+/** Default `capabilities.cacheTTLMs` when `cacheTTLMs` is not set. */
+const DEFAULT_CACHE_TTL_MS = 15 * 60 * 1_000;
 
 export interface GeminiTextPart {
   readonly text: string;
@@ -220,12 +230,11 @@ export class GeminiGenerateContentAdapter
     this.defaultThoughtSignature =
       options.defaultThoughtSignature ?? "skip_thought_signature_validator";
     this.capabilities = {
-      maxContextWindow: options.maxContextWindow ?? 1_000_000,
-      cacheTTLMs: options.cacheTTLMs ?? 15 * 60 * 1_000,
+      maxContextWindow: options.maxContextWindow ?? DEFAULT_MAX_CONTEXT_WINDOW,
+      cacheTTLMs: options.cacheTTLMs ?? DEFAULT_CACHE_TTL_MS,
       supportsExplicitCacheBreakpoints: false,
     };
-    this.counter =
-      options.countTokens ?? ((text: string) => Math.ceil(text.length / 4));
+    this.counter = options.countTokens ?? estimateTokensByChars;
   }
 
   countTokens(text: string): number | Promise<number> {

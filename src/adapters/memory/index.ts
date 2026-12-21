@@ -29,8 +29,15 @@ import {
   type SummarizationPort,
   type WorkingMaterialEntry,
 } from "../../core/index.js";
+import { estimateTokensByChars } from "../shared/wire.js";
 
 export const MEMORY_ADAPTER_ID = "memory" as const;
+
+/** Default `capabilities.maxContextWindow` when `maxContextWindow` is not set. */
+const DEFAULT_MAX_CONTEXT_WINDOW = 100_000;
+
+/** Default `capabilities.cacheTTLMs` when `cacheTTLMs` is not set. */
+const DEFAULT_CACHE_TTL_MS = 5 * 60 * 1_000;
 
 export class InMemorySessionStore implements SessionStore {
   private readonly streams = new Map<SessionId, CanonicalEvent[]>();
@@ -122,13 +129,12 @@ export class MockProviderAdapter implements ProviderAdapter<MockWireRequest> {
     this.id = options.id ?? "mock-provider";
     this.modelId = options.modelId ?? "mock-model-v1";
     this.capabilities = {
-      maxContextWindow: options.maxContextWindow ?? 100_000,
-      cacheTTLMs: options.cacheTTLMs ?? 5 * 60 * 1_000,
+      maxContextWindow: options.maxContextWindow ?? DEFAULT_MAX_CONTEXT_WINDOW,
+      cacheTTLMs: options.cacheTTLMs ?? DEFAULT_CACHE_TTL_MS,
       supportsExplicitCacheBreakpoints:
         options.supportsExplicitCacheBreakpoints ?? true,
     };
-    this.counter =
-      options.countTokens ?? ((text: string) => Math.ceil(text.length / 4));
+    this.counter = options.countTokens ?? estimateTokensByChars;
   }
 
   countTokens(text: string): number | Promise<number> {
