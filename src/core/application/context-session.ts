@@ -39,6 +39,7 @@ import {
   renderZone1Text,
   renderZone2Text,
 } from "../compiler/render.js";
+import { applyStage1Masks } from "../compiler/working-view.js";
 import type {
   PrefixTelemetry,
   PrepareBlockReason,
@@ -725,7 +726,7 @@ export class ContextSession<TWireRequest = unknown> {
 
     if (state.activeTaskId !== null) {
       const activeTaskId = state.activeTaskId;
-      const masksByTurn = new Map<TurnId, Map<string, string>>();
+      const masksByTurn = new Map<TurnId, Map<ToolCallId, string>>();
       const userTurnMasks = new Map<TurnId, string>();
       for (const batch of state.maskBatches) {
         if (batch.taskId !== activeTaskId) continue;
@@ -749,31 +750,15 @@ export class ContextSession<TWireRequest = unknown> {
         for (const turnId of activeTask.turnIds) {
           const rec = state.turns.get(turnId);
           if (rec === undefined) continue;
-          const userPlaceholder = userTurnMasks.get(turnId);
-          if (
-            rec.turnGroup.kind === "user_turn" &&
-            userPlaceholder !== undefined
-          ) {
-            texts.push(userPlaceholder);
-            continue;
-          }
-          const overlays = masksByTurn.get(turnId);
-          if (
-            rec.turnGroup.kind === "tool_exchange" &&
-            overlays !== undefined &&
-            overlays.size > 0
-          ) {
-            const maskedGroup: AtomicTurnGroup = {
-              ...rec.turnGroup,
-              toolResults: rec.turnGroup.toolResults.map((r) => {
-                const ph = overlays.get(r.toolCallId);
-                return ph !== undefined ? { ...r, content: ph } : r;
-              }),
-            };
-            texts.push(renderTurnGroupText(maskedGroup));
-          } else {
-            texts.push(renderTurnGroupText(rec.turnGroup));
-          }
+          texts.push(
+            renderTurnGroupText(
+              applyStage1Masks(
+                rec.turnGroup,
+                masksByTurn.get(turnId),
+                userTurnMasks.get(turnId),
+              ),
+            ),
+          );
         }
       }
 

@@ -17,6 +17,7 @@ import {
 } from "../domain/types.js";
 import type { IdGenerator } from "../ports/runtime.js";
 import { renderTurnGroupText } from "./render.js";
+import { applyStage1Masks } from "./working-view.js";
 
 export interface Stage1CacheEconomics {
   /** Ratio of cache-write cost to cache-read cost (e.g. 25 for Claude 5.x, 12.5 for Claude 4.x). */
@@ -154,24 +155,9 @@ export function formatEffectiveTurnForCounting(
   overlays: ReadonlyMap<ToolCallId, string> | undefined,
   userTurnPlaceholder?: string,
 ): string {
-  if (turnGroup.kind === "user_turn" && userTurnPlaceholder !== undefined) {
-    return userTurnPlaceholder;
-  }
-  if (
-    turnGroup.kind === "tool_exchange" &&
-    overlays !== undefined &&
-    overlays.size > 0
-  ) {
-    const maskedGroup: AtomicTurnGroup = {
-      ...turnGroup,
-      toolResults: turnGroup.toolResults.map((r) => {
-        const ph = overlays.get(r.toolCallId);
-        return ph !== undefined ? { ...r, content: ph } : r;
-      }),
-    };
-    return renderTurnGroupText(maskedGroup);
-  }
-  return renderTurnGroupText(turnGroup);
+  return renderTurnGroupText(
+    applyStage1Masks(turnGroup, overlays, userTurnPlaceholder),
+  );
 }
 
 export function planStage1MaskBatch(

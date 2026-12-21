@@ -44,6 +44,7 @@ import {
   renderZone1Text,
   renderZone2Text,
 } from "./render.js";
+import { applyStage1Masks } from "./working-view.js";
 
 export {
   formatLessonForCounting,
@@ -108,49 +109,27 @@ function applyMaskOverlayToTurnGroup(
   readonly appliedOverlays: readonly MaskedToolOverlay[];
   readonly appliedUserTurnOverlay?: MaskedTurnOverlay;
 } {
+  const turnGroup = applyStage1Masks(group, toolOverlays, userTurnOverlay);
+  if (turnGroup === group) {
+    return { turnGroup: group, appliedOverlays: [] };
+  }
   if (group.kind === "user_turn" && userTurnOverlay !== undefined) {
     return {
-      turnGroup: {
-        ...group,
-        content: [{ kind: "text", text: userTurnOverlay.placeholder }],
-      },
+      turnGroup,
       appliedOverlays: [],
       appliedUserTurnOverlay: userTurnOverlay,
     };
   }
-
-  if (
-    group.kind !== "tool_exchange" ||
-    toolOverlays === undefined ||
-    toolOverlays.size === 0
-  ) {
-    return { turnGroup: group, appliedOverlays: [] };
-  }
-
-  const applied: MaskedToolOverlay[] = [];
-  const nextResults = group.toolResults.map((result) => {
-    const overlay = toolOverlays.get(result.toolCallId);
-    if (overlay === undefined) {
-      return result;
+  const appliedOverlays: MaskedToolOverlay[] = [];
+  if (group.kind === "tool_exchange" && toolOverlays !== undefined) {
+    for (const result of group.toolResults) {
+      const overlay = toolOverlays.get(result.toolCallId);
+      if (overlay !== undefined) {
+        appliedOverlays.push(overlay);
+      }
     }
-    applied.push(overlay);
-    return {
-      ...result,
-      content: overlay.placeholder,
-    };
-  });
-
-  if (applied.length === 0) {
-    return { turnGroup: group, appliedOverlays: [] };
   }
-
-  return {
-    turnGroup: {
-      ...group,
-      toolResults: nextResults,
-    },
-    appliedOverlays: applied,
-  };
+  return { turnGroup, appliedOverlays };
 }
 
 function buildZone3(state: CanonicalSessionState): Zone3Survivors | null {

@@ -9,37 +9,11 @@ import {
 import type { CanonicalSessionState } from "../domain/state.js";
 import { type AtomicTurnGroup, CAIRN_SCHEMA_VERSION } from "../domain/types.js";
 import type { IdGenerator } from "../ports/runtime.js";
+import { applyStage1Masks } from "./working-view.js";
 
 export interface CompactionSpan {
   readonly turnIds: readonly TurnId[];
   readonly turns: readonly AtomicTurnGroup[];
-}
-
-function applyMasksForCompaction(
-  group: AtomicTurnGroup,
-  maskByTool: ReadonlyMap<ToolCallId, string> | undefined,
-  userTurnPlaceholder: string | undefined,
-): AtomicTurnGroup {
-  if (group.kind === "user_turn" && userTurnPlaceholder !== undefined) {
-    return {
-      ...group,
-      content: [{ kind: "text", text: userTurnPlaceholder }],
-    };
-  }
-  if (
-    group.kind !== "tool_exchange" ||
-    maskByTool === undefined ||
-    maskByTool.size === 0
-  ) {
-    return group;
-  }
-  return {
-    ...group,
-    toolResults: group.toolResults.map((res) => {
-      const placeholder = maskByTool.get(res.toolCallId);
-      return placeholder !== undefined ? { ...res, content: placeholder } : res;
-    }),
-  };
 }
 
 export function planStage2CompactionSpans(
@@ -166,7 +140,7 @@ export function planStage2CompactionSpans(
 
     currentIds.push(recorded.turnGroup.turnId);
     currentTurns.push(
-      applyMasksForCompaction(
+      applyStage1Masks(
         recorded.turnGroup,
         masksByTurn.get(recorded.turnGroup.turnId),
         userTurnMasks.get(recorded.turnGroup.turnId),
