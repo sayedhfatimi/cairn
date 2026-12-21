@@ -297,7 +297,7 @@ function applyLessonAddition(
   return nextLessons;
 }
 
-function assertValidControllerMode(mode: unknown): ControllerMode {
+function parseControllerMode(mode: unknown): ControllerMode {
   if (isOneOf(CONTROLLER_MODES, mode)) {
     return mode;
   }
@@ -306,7 +306,7 @@ function assertValidControllerMode(mode: unknown): ControllerMode {
   );
 }
 
-function assertValidActor(actor: unknown): EpistemicAuthority {
+function resolveActor(actor: unknown): EpistemicAuthority {
   if (actor === undefined) return "human";
   if (isOneOf(EPISTEMIC_AUTHORITIES, actor)) {
     return actor;
@@ -345,7 +345,7 @@ function foldPinSuperseded(
   state: CanonicalSessionState,
   event: PinSupersededEvent,
 ): CanonicalSessionState {
-  const actor = assertValidActor(event.actor);
+  const actor = resolveActor(event.actor);
   assertActorPermitted(
     actor,
     state.controllerMode === "autonomous",
@@ -615,7 +615,7 @@ function foldTaskClosed(
   state: CanonicalSessionState,
   event: TaskClosedEvent,
 ): CanonicalSessionState {
-  const actor = assertValidActor(event.actor);
+  const actor = resolveActor(event.actor);
   assertActorPermitted(
     actor,
     state.controllerMode !== "human",
@@ -926,7 +926,7 @@ function foldSessionOpened(
 
   const controllerMode =
     event.controllerMode !== undefined
-      ? assertValidControllerMode(event.controllerMode)
+      ? parseControllerMode(event.controllerMode)
       : "human";
 
   return {
@@ -1032,7 +1032,7 @@ function foldPinCreated(
   state: CanonicalSessionState,
   event: PinCreatedEvent,
 ): CanonicalSessionState {
-  const actor = assertValidActor(event.actor);
+  const actor = resolveActor(event.actor);
   assertActorPermitted(
     actor,
     state.controllerMode === "autonomous",
@@ -1074,7 +1074,7 @@ function foldPinUnpinned(
   state: CanonicalSessionState,
   event: PinUnpinnedEvent,
 ): CanonicalSessionState {
-  const actor = assertValidActor(event.actor);
+  const actor = resolveActor(event.actor);
   assertActorPermitted(
     actor,
     state.controllerMode === "autonomous",
@@ -1337,7 +1337,7 @@ function foldPolicyUpdated(
   }
   const nextControllerMode =
     event.controllerMode !== undefined
-      ? assertValidControllerMode(event.controllerMode)
+      ? parseControllerMode(event.controllerMode)
       : state.controllerMode;
   return {
     ...state,
@@ -1367,11 +1367,11 @@ export function fold(
   }
 
   // Handlers never touch the sequence cursor; every accepted event advances it here, once.
-  const nextState = foldInner(state, event);
+  const nextState = applyEvent(state, event);
   return { ...nextState, lastSeq: event.seq, lastEventId: event.eventId };
 }
 
-function foldInner(
+function applyEvent(
   state: CanonicalSessionState,
   event: CanonicalEvent,
 ): CanonicalSessionState {

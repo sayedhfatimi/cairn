@@ -23,7 +23,7 @@ export type IngestId = Branded<string, "IngestId">;
 export type RequestId = Branded<string, "RequestId">;
 export type ArchiveRef = Branded<string, "ArchiveRef">;
 
-function assertIdSegment(value: string, label: string): string {
+function parseIdSegment(value: string, label: string): string {
   const trimmed = value.trim();
   if (trimmed.length === 0) {
     throw new InvariantViolationError(`${label} must be a non-empty string.`);
@@ -39,7 +39,7 @@ function assertIdSegment(value: string, label: string): string {
 /**
  * Sanitizes a host-supplied id into a valid id segment: trims it, replaces every `/`
  * (reserved by the `cairn://` ArchiveRef grammar) with `_`, and returns `fallback` when
- * nothing is left. The inverse half of the segment rule `assertIdSegment` enforces.
+ * nothing is left. The inverse half of the segment rule `parseIdSegment` enforces.
  */
 export function sanitizeIdSegment(raw: string, fallback = "id"): string {
   const cleaned = raw.trim().replaceAll("/", "_");
@@ -47,63 +47,63 @@ export function sanitizeIdSegment(raw: string, fallback = "id"): string {
 }
 
 export function asSessionId(value: string): SessionId {
-  return assertIdSegment(value, "SessionId") as SessionId;
+  return parseIdSegment(value, "SessionId") as SessionId;
 }
 
 export function asTaskId(value: string): TaskId {
-  return assertIdSegment(value, "TaskId") as TaskId;
+  return parseIdSegment(value, "TaskId") as TaskId;
 }
 
 export function asTurnId(value: string): TurnId {
-  return assertIdSegment(value, "TurnId") as TurnId;
+  return parseIdSegment(value, "TurnId") as TurnId;
 }
 
 export function asToolCallId(value: string): ToolCallId {
-  return assertIdSegment(value, "ToolCallId") as ToolCallId;
+  return parseIdSegment(value, "ToolCallId") as ToolCallId;
 }
 
 export function asPinId(value: string): PinId {
-  return assertIdSegment(value, "PinId") as PinId;
+  return parseIdSegment(value, "PinId") as PinId;
 }
 
 export function asLessonId(value: string): LessonId {
-  return assertIdSegment(value, "LessonId") as LessonId;
+  return parseIdSegment(value, "LessonId") as LessonId;
 }
 
 export function asProposalId(value: string): ProposalId {
-  return assertIdSegment(value, "ProposalId") as ProposalId;
+  return parseIdSegment(value, "ProposalId") as ProposalId;
 }
 
 export function asStubId(value: string): StubId {
-  return assertIdSegment(value, "StubId") as StubId;
+  return parseIdSegment(value, "StubId") as StubId;
 }
 
 export function asEventId(value: string): EventId {
-  return assertIdSegment(value, "EventId") as EventId;
+  return parseIdSegment(value, "EventId") as EventId;
 }
 
 export function asBatchId(value: string): BatchId {
-  return assertIdSegment(value, "BatchId") as BatchId;
+  return parseIdSegment(value, "BatchId") as BatchId;
 }
 
 export function asCompactionId(value: string): CompactionId {
-  return assertIdSegment(value, "CompactionId") as CompactionId;
+  return parseIdSegment(value, "CompactionId") as CompactionId;
 }
 
 export function asRestoreId(value: string): RestoreId {
-  return assertIdSegment(value, "RestoreId") as RestoreId;
+  return parseIdSegment(value, "RestoreId") as RestoreId;
 }
 
 export function asConsolidationId(value: string): ConsolidationId {
-  return assertIdSegment(value, "ConsolidationId") as ConsolidationId;
+  return parseIdSegment(value, "ConsolidationId") as ConsolidationId;
 }
 
 export function asIngestId(value: string): IngestId {
-  return assertIdSegment(value, "IngestId") as IngestId;
+  return parseIdSegment(value, "IngestId") as IngestId;
 }
 
 export function asRequestId(value: string): RequestId {
-  return assertIdSegment(value, "RequestId") as RequestId;
+  return parseIdSegment(value, "RequestId") as RequestId;
 }
 
 const ARCHIVE_PREFIX = "cairn://";
@@ -122,13 +122,13 @@ export function makeArchiveRef(
   toolCallId?: ToolCallId,
 ): ArchiveRef {
   const parts: string[] = [
-    assertIdSegment(sessionId, "SessionId"),
-    assertIdSegment(taskId, "TaskId"),
+    parseIdSegment(sessionId, "SessionId"),
+    parseIdSegment(taskId, "TaskId"),
   ];
   if (turnId !== undefined) {
-    parts.push(assertIdSegment(turnId, "TurnId"));
+    parts.push(parseIdSegment(turnId, "TurnId"));
     if (toolCallId !== undefined) {
-      parts.push(assertIdSegment(toolCallId, "ToolCallId"));
+      parts.push(parseIdSegment(toolCallId, "ToolCallId"));
     }
   } else if (toolCallId !== undefined) {
     throw new InvariantViolationError(
