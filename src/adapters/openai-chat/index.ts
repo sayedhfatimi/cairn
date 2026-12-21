@@ -1,24 +1,35 @@
 import {
   asToolCallId,
   canonicalStringify,
-  createParsedProviderResponse,
   type ParsedProviderResponse,
   type ParseResponseOptions,
   type ProviderAdapter,
   type ProviderCapabilities,
   type RequestProjection,
-  renderLessonLine,
-  renderPinLine,
-  renderStubLine,
-  renderWorkingEntryText,
   renderZone2Text,
   type TextBlock,
+  type ToolExchangeGroup,
   type ToolUseBlock,
   type UsageTelemetry,
-  type Zone3Survivors,
 } from "../../core/index.js";
+import {
+  buildUsageTelemetry,
+  estimateTokensByChars,
+  finalizeParsedResponse,
+  formatZone1HeaderText,
+  formatZone3Section,
+  mapToolDefinitions,
+  parseToolArgumentsJson,
+  visitZone4,
+} from "../shared/wire.js";
 
 export const OPENAI_CHAT_ADAPTER_ID = "openai-chat" as const;
+
+/** Default `capabilities.maxContextWindow` when `maxContextWindow` is not set. */
+const DEFAULT_MAX_CONTEXT_WINDOW = 128_000;
+
+/** Default `capabilities.cacheTTLMs` when `cacheTTLMs` is not set. */
+const DEFAULT_CACHE_TTL_MS = 10 * 60 * 1_000;
 
 export interface OpenAIChatTool {
   readonly type: "function";
@@ -89,17 +100,6 @@ export interface OpenAIChatCompletionsResponse {
   } | null;
 }
 
-function safeParseToolArgs(raw: unknown): unknown {
-  if (typeof raw !== "string") return raw ?? {};
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return {};
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    return { raw };
-  }
-}
-
 /** Pure inbound parser mapping an OpenAI Chat Completions JSON reply into cairn canonical turns + telemetry. */
 export function parseOpenAIChatResponse(
   response: OpenAIChatCompletionsResponse,
@@ -136,34 +136,25 @@ export function parseOpenAIChatResponse(
       kind: "tool_use",
       toolCallId: asToolCallId(callId),
       name,
-      input: safeParseToolArgs(call?.function?.arguments),
+      input: parseToolArgumentsJson(call?.function?.arguments),
     });
   }
 
-  const cachedTokens = response.usage?.prompt_tokens_details?.cached_tokens;
   const usage: UsageTelemetry | null =
     response.usage != null
-      ? {
-          inputTokens: response.usage.prompt_tokens ?? 0,
-          outputTokens: response.usage.completion_tokens ?? 0,
-          ...(typeof cachedTokens === "number" && Number.isFinite(cachedTokens)
-            ? { cacheReadTokens: cachedTokens }
-            : {}),
-          ...(typeof response.model === "string" && response.model.length > 0
-            ? { modelId: response.model }
-            : {}),
-        }
+      ? buildUsageTelemetry({
+          inputTokens: response.usage.prompt_tokens,
+          outputTokens: response.usage.completion_tokens,
+          cacheReadTokens: response.usage.prompt_tokens_details?.cached_tokens,
+          modelId: response.model,
+        })
       : null;
 
-  return createParsedProviderResponse({
-    turnId: options.turnId,
-    timestamp: options.timestamp ?? Date.now(),
+  return finalizeParsedResponse(options, {
     textBlocks,
     toolUses,
     usage,
-    ...(typeof choice?.finish_reason === "string"
-      ? { stopReason: choice.finish_reason }
-      : {}),
+    stopReason: choice?.finish_reason,
   });
 }
 
@@ -180,24 +171,54 @@ export interface OpenAIChatAdapterOptions {
   readonly countTokens?: (text: string) => number | Promise<number>;
 }
 
-function formatZone3Section(survivors: Zone3Survivors): string {
-  const sections: string[] = [];
-  if (survivors.activePins.length > 0) {
-    sections.push(
-      `## Active Pins\n${survivors.activePins.map(renderPinLine).join("\n")}`,
-    );
+/** Text blocks as one string content, joined by newlines. */
+function joinTextBlocks(content: readonly TextBlock[]): string {
+  return content.map((b) => b.text).join("\n");
+}
+
+/** Zone 1 header, then Zone 2 and Zone 3 when present, as system-message texts. */
+function systemSectionTexts(projection: RequestProjection): string[] {
+  const systemSections: string[] = [];
+  systemSections.push(formatZone1HeaderText(projection.zone1Header));
+
+  if (projection.zone2LivingPlan !== null) {
+    systemSections.push(renderZone2Text(projection.zone2LivingPlan));
   }
-  if (survivors.activeLessons.length > 0) {
-    sections.push(
-      `## Lessons\n${survivors.activeLessons.map(renderLessonLine).join("\n")}`,
-    );
+
+  if (projection.zone3Survivors !== null) {
+    systemSections.push(formatZone3Section(projection.zone3Survivors));
   }
-  if (survivors.taskStubs.length > 0) {
-    sections.push(
-      `## Completed & Archived Tasks\n${survivors.taskStubs.map(renderStubLine).join("\n")}`,
-    );
+  return systemSections;
+}
+
+/** A tool exchange as one assistant message with tool_calls, then one tool message per result. */
+function toolExchangeMessages(group: ToolExchangeGroup): OpenAIChatMessage[] {
+  const preamble =
+    group.assistantPreamble !== undefined && group.assistantPreamble.length > 0
+      ? joinTextBlocks(group.assistantPreamble)
+      : null;
+  const messages: OpenAIChatMessage[] = [
+    {
+      role: "assistant",
+      content: preamble,
+      tool_calls: group.toolUses.map((u) => ({
+        id: u.toolCallId,
+        type: "function",
+        function: {
+          name: u.name,
+          arguments: canonicalStringify(u.input ?? {}),
+        },
+      })),
+    },
+  ];
+  for (const result of group.toolResults) {
+    messages.push({
+      role: "tool",
+      tool_call_id: result.toolCallId,
+      content: result.content,
+    });
   }
-  return sections.join("\n\n");
+  return messages;
 }
 
 export class OpenAIChatCompletionsAdapter
@@ -216,12 +237,11 @@ export class OpenAIChatCompletionsAdapter
     this.maxTokens = options.maxTokens;
     this.coalesceSystemMessages = options.coalesceSystemMessages ?? false;
     this.capabilities = {
-      maxContextWindow: options.maxContextWindow ?? 128_000,
-      cacheTTLMs: options.cacheTTLMs ?? 10 * 60 * 1_000,
+      maxContextWindow: options.maxContextWindow ?? DEFAULT_MAX_CONTEXT_WINDOW,
+      cacheTTLMs: options.cacheTTLMs ?? DEFAULT_CACHE_TTL_MS,
       supportsExplicitCacheBreakpoints: false,
     };
-    this.counter =
-      options.countTokens ?? ((text: string) => Math.ceil(text.length / 4));
+    this.counter = options.countTokens ?? estimateTokensByChars;
   }
 
   countTokens(text: string): number | Promise<number> {
@@ -232,23 +252,7 @@ export class OpenAIChatCompletionsAdapter
     const messages: OpenAIChatMessage[] = [];
 
     // Zones 1–3 serialize as stable leading system messages for prefix-cache compatibility across OpenAI-compatible providers
-    const systemSections: string[] = [];
-    const headerParts: string[] = [projection.zone1Header.systemPrompt];
-    if (
-      projection.zone1Header.standingRules !== undefined &&
-      projection.zone1Header.standingRules.length > 0
-    ) {
-      headerParts.push(projection.zone1Header.standingRules.join("\n"));
-    }
-    systemSections.push(headerParts.join("\n\n"));
-
-    if (projection.zone2LivingPlan !== null) {
-      systemSections.push(renderZone2Text(projection.zone2LivingPlan));
-    }
-
-    if (projection.zone3Survivors !== null) {
-      systemSections.push(formatZone3Section(projection.zone3Survivors));
-    }
+    const systemSections = systemSectionTexts(projection);
 
     if (this.coalesceSystemMessages) {
       messages.push({
@@ -261,78 +265,39 @@ export class OpenAIChatCompletionsAdapter
       }
     }
 
-    for (const entry of projection.zone4WorkingMaterial) {
-      switch (entry.kind) {
-        case "turn_group": {
-          const group = entry.turnGroup;
-          if (group.kind === "user_turn") {
-            messages.push({
-              role: "user",
-              content: group.content.map((b) => b.text).join("\n"),
-            });
-          } else if (group.kind === "assistant_turn") {
-            messages.push({
-              role: "assistant",
-              content: group.content.map((b) => b.text).join("\n"),
-            });
-          } else {
-            const preamble =
-              group.assistantPreamble !== undefined &&
-              group.assistantPreamble.length > 0
-                ? group.assistantPreamble.map((b) => b.text).join("\n")
-                : null;
-            messages.push({
-              role: "assistant",
-              content: preamble,
-              tool_calls: group.toolUses.map((u) => ({
-                id: u.toolCallId,
-                type: "function",
-                function: {
-                  name: u.name,
-                  arguments: canonicalStringify(u.input ?? {}),
-                },
-              })),
-            });
-            for (const result of group.toolResults) {
-              messages.push({
-                role: "tool",
-                tool_call_id: result.toolCallId,
-                content: result.content,
-              });
-            }
-          }
-          break;
+    visitZone4(projection.zone4WorkingMaterial, {
+      userTurn: (group) => {
+        messages.push({ role: "user", content: joinTextBlocks(group.content) });
+      },
+      assistantTurn: (group) => {
+        messages.push({
+          role: "assistant",
+          content: joinTextBlocks(group.content),
+        });
+      },
+      toolExchange: (group) => {
+        for (const message of toolExchangeMessages(group)) {
+          messages.push(message);
         }
-        case "pending_input":
-          messages.push({
-            role: "user",
-            content: entry.content.map((b) => b.text).join("\n"),
-          });
-          break;
-        case "compaction_summary":
-        case "restored_span":
-        case "in_place_pin":
-        case "provisional_proposal":
-          messages.push({
-            role: "user",
-            content: renderWorkingEntryText(entry),
-          });
-          break;
-      }
-    }
-
-    const tools: OpenAIChatTool[] | undefined =
-      projection.zone1Header.toolDefinitions !== undefined &&
-      projection.zone1Header.toolDefinitions.length > 0
-        ? projection.zone1Header.toolDefinitions.map((t) => ({
-            type: "function",
-            function: {
-              name: t.name,
-              description: t.description,
-              parameters: t.inputSchema,
-            },
-          }))
-        : undefined;
+      },
+      pendingInput: (content) => {
+        messages.push({ role: "user", content: joinTextBlocks(content) });
+      },
+      renderedEntry: (text) => {
+        messages.push({ role: "user", content: text });
+      },
+    });
+    const tools: OpenAIChatTool[] | undefined = mapToolDefinitions(
+      projection.zone1Header,
+      (t) => ({
+        type: "function",
+        function: {
+          name: t.name,
+          description: t.description,
+          parameters: t.inputSchema,
+        },
+      }),
+    );
 
     return {
       model: this.modelId,

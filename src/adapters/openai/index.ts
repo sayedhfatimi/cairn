@@ -1,24 +1,35 @@
 import {
   asToolCallId,
   canonicalStringify,
-  createParsedProviderResponse,
   type ParsedProviderResponse,
   type ParseResponseOptions,
   type ProviderAdapter,
   type ProviderCapabilities,
   type RequestProjection,
-  renderLessonLine,
-  renderPinLine,
-  renderStubLine,
-  renderWorkingEntryText,
   renderZone2Text,
   type TextBlock,
+  type ToolExchangeGroup,
   type ToolUseBlock,
   type UsageTelemetry,
-  type Zone3Survivors,
 } from "../../core/index.js";
+import {
+  buildUsageTelemetry,
+  estimateTokensByChars,
+  finalizeParsedResponse,
+  formatZone1HeaderText,
+  formatZone3Section,
+  mapToolDefinitions,
+  parseToolArgumentsJson,
+  visitZone4,
+} from "../shared/wire.js";
 
 export const OPENAI_ADAPTER_ID = "openai" as const;
+
+/** Default `capabilities.maxContextWindow` when `maxContextWindow` is not set. */
+const DEFAULT_MAX_CONTEXT_WINDOW = 200_000;
+
+/** Default `capabilities.cacheTTLMs` when `cacheTTLMs` is not set. */
+const DEFAULT_CACHE_TTL_MS = 10 * 60 * 1_000;
 
 export interface OpenAIFunctionTool {
   readonly type: "function";
@@ -114,19 +125,6 @@ export interface OpenAIResponsesResponse {
   } | null;
 }
 
-function safeParseJsonArguments(raw: unknown): unknown {
-  if (typeof raw !== "string") {
-    return raw ?? {};
-  }
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return {};
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    return { raw };
-  }
-}
-
 /** Pure inbound parser mapping an OpenAI Responses API JSON reply into cairn canonical turns + telemetry. */
 export function parseOpenAIResponsesResponse(
   response: OpenAIResponsesResponse,
@@ -162,7 +160,7 @@ export function parseOpenAIResponsesResponse(
           kind: "tool_use",
           toolCallId: asToolCallId(callId),
           name: item.name,
-          input: safeParseJsonArguments(item.arguments),
+          input: parseToolArgumentsJson(item.arguments),
         });
       }
     }
@@ -176,30 +174,21 @@ export function parseOpenAIResponsesResponse(
     textBlocks.push({ kind: "text", text: response.output_text });
   }
 
-  const cachedTokens = response.usage?.input_tokens_details?.cached_tokens;
   const usage: UsageTelemetry | null =
     response.usage != null
-      ? {
-          inputTokens: response.usage.input_tokens ?? 0,
-          outputTokens: response.usage.output_tokens ?? 0,
-          ...(typeof cachedTokens === "number" && Number.isFinite(cachedTokens)
-            ? { cacheReadTokens: cachedTokens }
-            : {}),
-          ...(typeof response.model === "string" && response.model.length > 0
-            ? { modelId: response.model }
-            : {}),
-        }
+      ? buildUsageTelemetry({
+          inputTokens: response.usage.input_tokens,
+          outputTokens: response.usage.output_tokens,
+          cacheReadTokens: response.usage.input_tokens_details?.cached_tokens,
+          modelId: response.model,
+        })
       : null;
 
-  return createParsedProviderResponse({
-    turnId: options.turnId,
-    timestamp: options.timestamp ?? Date.now(),
+  return finalizeParsedResponse(options, {
     textBlocks,
     toolUses,
     usage,
-    ...(typeof response.status === "string"
-      ? { stopReason: response.status }
-      : {}),
+    stopReason: response.status,
   });
 }
 
@@ -213,24 +202,64 @@ export interface OpenAIAdapterOptions {
   readonly countTokens?: (text: string) => number | Promise<number>;
 }
 
-function formatZone3Section(survivors: Zone3Survivors): string {
-  const sections: string[] = [];
-  if (survivors.activePins.length > 0) {
-    sections.push(
-      `## Active Pins\n${survivors.activePins.map(renderPinLine).join("\n")}`,
-    );
+/** A developer message carrying one Zone 2 or Zone 3 text block. */
+function developerMessage(text: string): OpenAIDeveloperMessageItem {
+  return {
+    type: "message",
+    role: "developer",
+    content: [{ type: "input_text", text }],
+  };
+}
+
+function userMessage(content: readonly TextBlock[]): OpenAIUserMessageItem {
+  return {
+    type: "message",
+    role: "user",
+    content: content.map((b) => ({
+      type: "input_text",
+      text: b.text,
+    })),
+  };
+}
+
+function assistantMessage(
+  content: readonly TextBlock[],
+): OpenAIAssistantMessageItem {
+  return {
+    type: "message",
+    role: "assistant",
+    content: content.map((b) => ({
+      type: "output_text",
+      text: b.text,
+    })),
+  };
+}
+
+/** A tool exchange as its optional preamble message, the function_calls, then the outputs. */
+function toolExchangeItems(group: ToolExchangeGroup): OpenAIInputItem[] {
+  const items: OpenAIInputItem[] = [];
+  if (
+    group.assistantPreamble !== undefined &&
+    group.assistantPreamble.length > 0
+  ) {
+    items.push(assistantMessage(group.assistantPreamble));
   }
-  if (survivors.activeLessons.length > 0) {
-    sections.push(
-      `## Lessons\n${survivors.activeLessons.map(renderLessonLine).join("\n")}`,
-    );
+  for (const use of group.toolUses) {
+    items.push({
+      type: "function_call",
+      call_id: use.toolCallId,
+      name: use.name,
+      arguments: canonicalStringify(use.input ?? {}),
+    });
   }
-  if (survivors.taskStubs.length > 0) {
-    sections.push(
-      `## Completed & Archived Tasks\n${survivors.taskStubs.map(renderStubLine).join("\n")}`,
-    );
+  for (const result of group.toolResults) {
+    items.push({
+      type: "function_call_output",
+      call_id: result.toolCallId,
+      output: result.content,
+    });
   }
-  return sections.join("\n\n");
+  return items;
 }
 
 export class OpenAIResponsesAdapter
@@ -248,12 +277,11 @@ export class OpenAIResponsesAdapter
     this.maxOutputTokens = options.maxOutputTokens;
     this.promptCacheKey = options.promptCacheKey;
     this.capabilities = {
-      maxContextWindow: options.maxContextWindow ?? 200_000,
-      cacheTTLMs: options.cacheTTLMs ?? 10 * 60 * 1_000,
+      maxContextWindow: options.maxContextWindow ?? DEFAULT_MAX_CONTEXT_WINDOW,
+      cacheTTLMs: options.cacheTTLMs ?? DEFAULT_CACHE_TTL_MS,
       supportsExplicitCacheBreakpoints: false,
     };
-    this.counter =
-      options.countTokens ?? ((text: string) => Math.ceil(text.length / 4));
+    this.counter = options.countTokens ?? estimateTokensByChars;
   }
 
   countTokens(text: string): number | Promise<number> {
@@ -261,140 +289,56 @@ export class OpenAIResponsesAdapter
   }
 
   serialize(projection: RequestProjection): OpenAIResponsesRequest {
-    const instructionParts: string[] = [projection.zone1Header.systemPrompt];
-    if (
-      projection.zone1Header.standingRules !== undefined &&
-      projection.zone1Header.standingRules.length > 0
-    ) {
-      instructionParts.push(projection.zone1Header.standingRules.join("\n"));
-    }
-
     const input: OpenAIInputItem[] = [];
 
     // Zones 2 & 3 emit as deterministic leading developer messages to maximize OpenAI automatic prefix caching
     if (projection.zone2LivingPlan !== null) {
-      input.push({
-        type: "message",
-        role: "developer",
-        content: [
-          {
-            type: "input_text",
-            text: renderZone2Text(projection.zone2LivingPlan),
-          },
-        ],
-      });
+      input.push(developerMessage(renderZone2Text(projection.zone2LivingPlan)));
     }
 
     if (projection.zone3Survivors !== null) {
-      input.push({
-        type: "message",
-        role: "developer",
-        content: [
-          {
-            type: "input_text",
-            text: formatZone3Section(projection.zone3Survivors),
-          },
-        ],
-      });
+      input.push(
+        developerMessage(formatZone3Section(projection.zone3Survivors)),
+      );
     }
 
     // Zone 4 working material items
-    for (const entry of projection.zone4WorkingMaterial) {
-      switch (entry.kind) {
-        case "turn_group": {
-          const group = entry.turnGroup;
-          if (group.kind === "user_turn") {
-            input.push({
-              type: "message",
-              role: "user",
-              content: group.content.map((b) => ({
-                type: "input_text",
-                text: b.text,
-              })),
-            });
-          } else if (group.kind === "assistant_turn") {
-            input.push({
-              type: "message",
-              role: "assistant",
-              content: group.content.map((b) => ({
-                type: "output_text",
-                text: b.text,
-              })),
-            });
-          } else {
-            if (
-              group.assistantPreamble !== undefined &&
-              group.assistantPreamble.length > 0
-            ) {
-              input.push({
-                type: "message",
-                role: "assistant",
-                content: group.assistantPreamble.map((b) => ({
-                  type: "output_text",
-                  text: b.text,
-                })),
-              });
-            }
-            for (const use of group.toolUses) {
-              input.push({
-                type: "function_call",
-                call_id: use.toolCallId,
-                name: use.name,
-                arguments: canonicalStringify(use.input ?? {}),
-              });
-            }
-            for (const result of group.toolResults) {
-              input.push({
-                type: "function_call_output",
-                call_id: result.toolCallId,
-                output: result.content,
-              });
-            }
-          }
-          break;
+    visitZone4(projection.zone4WorkingMaterial, {
+      userTurn: (group) => {
+        input.push(userMessage(group.content));
+      },
+      assistantTurn: (group) => {
+        input.push(assistantMessage(group.content));
+      },
+      toolExchange: (group) => {
+        for (const item of toolExchangeItems(group)) {
+          input.push(item);
         }
-        case "pending_input":
-          input.push({
-            type: "message",
-            role: "user",
-            content: entry.content.map((b) => ({
-              type: "input_text",
-              text: b.text,
-            })),
-          });
-          break;
-        case "compaction_summary":
-        case "restored_span":
-        case "in_place_pin":
-        case "provisional_proposal":
-          input.push({
-            type: "message",
-            role: "user",
-            content: [
-              {
-                type: "input_text",
-                text: renderWorkingEntryText(entry),
-              },
-            ],
-          });
-          break;
-      }
-    }
-
-    const tools: OpenAIFunctionTool[] | undefined =
-      projection.zone1Header.toolDefinitions !== undefined &&
-      projection.zone1Header.toolDefinitions.length > 0
-        ? projection.zone1Header.toolDefinitions.map((t) => ({
-            type: "function",
-            name: t.name,
-            description: t.description,
-            parameters: t.inputSchema,
-          }))
-        : undefined;
+      },
+      pendingInput: (content) => {
+        input.push(userMessage(content));
+      },
+      renderedEntry: (text) => {
+        input.push({
+          type: "message",
+          role: "user",
+          content: [{ type: "input_text", text }],
+        });
+      },
+    });
+    const tools: OpenAIFunctionTool[] | undefined = mapToolDefinitions(
+      projection.zone1Header,
+      (t) => ({
+        type: "function",
+        name: t.name,
+        description: t.description,
+        parameters: t.inputSchema,
+      }),
+    );
 
     return {
       model: this.modelId,
-      instructions: instructionParts.join("\n\n"),
+      instructions: formatZone1HeaderText(projection.zone1Header),
       ...(tools !== undefined ? { tools } : {}),
       input,
       ...(this.maxOutputTokens !== undefined

@@ -1,0 +1,662 @@
+{
+  "serialize": {
+    "anthropic": {
+      "model": "claude-sonnet-4-5",
+      "max_tokens": 8192,
+      "system": [
+        {
+          "type": "text",
+          "text": "Edge prompt.",
+          "cache_control": { "type": "ephemeral" }
+        },
+        { "type": "text", "text": "[Living Plan rev 2]\nPlan" },
+        { "type": "text", "text": "", "cache_control": { "type": "ephemeral" } }
+      ],
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "e-r1",
+              "content": "late result",
+              "is_error": true
+            },
+            { "type": "text", "text": "Question" },
+            { "type": "text", "text": "after" }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            { "type": "text", "text": "pre" },
+            {
+              "type": "tool_use",
+              "id": "e-u1",
+              "name": "first",
+              "input": { "value": [1, 2] }
+            },
+            {
+              "type": "tool_use",
+              "id": "e-u2",
+              "name": "second",
+              "input": { "value": null }
+            },
+            {
+              "type": "tool_use",
+              "id": "e-u3",
+              "name": "third",
+              "input": { "a": 1 }
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            { "type": "tool_result", "tool_use_id": "e-u1", "content": "one" },
+            {
+              "type": "tool_result",
+              "tool_use_id": "e-u3",
+              "content": "three"
+            },
+            {
+              "type": "text",
+              "text": "[Mid-Task Summary (derived, unpinned) e-c1]: summary"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "e-u4",
+              "name": "fourth",
+              "input": { "value": 7 }
+            },
+            { "type": "tool_use", "id": "e-u5", "name": "fifth", "input": {} }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            { "type": "tool_result", "tool_use_id": "e-u4", "content": "four" }
+          ]
+        }
+      ]
+    },
+    "openai": {
+      "model": "gpt-5",
+      "instructions": "Edge prompt.",
+      "input": [
+        {
+          "type": "message",
+          "role": "developer",
+          "content": [
+            { "type": "input_text", "text": "[Living Plan rev 2]\nPlan" }
+          ]
+        },
+        {
+          "type": "message",
+          "role": "developer",
+          "content": [{ "type": "input_text", "text": "" }]
+        },
+        {
+          "type": "message",
+          "role": "user",
+          "content": [{ "type": "input_text", "text": "Question" }]
+        },
+        {
+          "type": "function_call_output",
+          "call_id": "e-r1",
+          "output": "late result"
+        },
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            { "type": "input_text", "text": "" },
+            { "type": "input_text", "text": "after" }
+          ]
+        },
+        {
+          "type": "message",
+          "role": "assistant",
+          "content": [{ "type": "output_text", "text": "" }]
+        },
+        {
+          "type": "message",
+          "role": "assistant",
+          "content": [
+            { "type": "output_text", "text": "" },
+            { "type": "output_text", "text": "pre" }
+          ]
+        },
+        {
+          "type": "function_call",
+          "call_id": "e-u1",
+          "name": "first",
+          "arguments": "[1,2]"
+        },
+        {
+          "type": "function_call",
+          "call_id": "e-u2",
+          "name": "second",
+          "arguments": "{}"
+        },
+        {
+          "type": "function_call",
+          "call_id": "e-u3",
+          "name": "third",
+          "arguments": "{\"a\":1}"
+        },
+        { "type": "function_call_output", "call_id": "e-u1", "output": "one" },
+        {
+          "type": "function_call_output",
+          "call_id": "e-u3",
+          "output": "three"
+        },
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "[Mid-Task Summary (derived, unpinned) e-c1]: summary"
+            }
+          ]
+        },
+        {
+          "type": "function_call",
+          "call_id": "e-u4",
+          "name": "fourth",
+          "arguments": "7"
+        },
+        {
+          "type": "function_call",
+          "call_id": "e-u5",
+          "name": "fifth",
+          "arguments": "{}"
+        },
+        { "type": "function_call_output", "call_id": "e-u4", "output": "four" }
+      ]
+    },
+    "openaiChat": {
+      "model": "gpt-4o",
+      "messages": [
+        { "role": "system", "content": "Edge prompt." },
+        { "role": "system", "content": "[Living Plan rev 2]\nPlan" },
+        { "role": "system", "content": "" },
+        { "role": "user", "content": "Question" },
+        { "role": "assistant", "content": null, "tool_calls": [] },
+        { "role": "tool", "tool_call_id": "e-r1", "content": "late result" },
+        { "role": "user", "content": "\nafter" },
+        { "role": "assistant", "content": "" },
+        {
+          "role": "assistant",
+          "content": "\npre",
+          "tool_calls": [
+            {
+              "id": "e-u1",
+              "type": "function",
+              "function": { "name": "first", "arguments": "[1,2]" }
+            },
+            {
+              "id": "e-u2",
+              "type": "function",
+              "function": { "name": "second", "arguments": "{}" }
+            },
+            {
+              "id": "e-u3",
+              "type": "function",
+              "function": { "name": "third", "arguments": "{\"a\":1}" }
+            }
+          ]
+        },
+        { "role": "tool", "tool_call_id": "e-u1", "content": "one" },
+        { "role": "tool", "tool_call_id": "e-u3", "content": "three" },
+        {
+          "role": "user",
+          "content": "[Mid-Task Summary (derived, unpinned) e-c1]: summary"
+        },
+        {
+          "role": "assistant",
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "e-u4",
+              "type": "function",
+              "function": { "name": "fourth", "arguments": "7" }
+            },
+            {
+              "id": "e-u5",
+              "type": "function",
+              "function": { "name": "fifth", "arguments": "{}" }
+            }
+          ]
+        },
+        { "role": "tool", "tool_call_id": "e-u4", "content": "four" }
+      ]
+    },
+    "gemini": {
+      "model": "gemini-3-pro",
+      "systemInstruction": {
+        "parts": [
+          { "text": "Edge prompt." },
+          { "text": "[Living Plan rev 2]\nPlan" },
+          { "text": "" }
+        ]
+      },
+      "contents": [
+        {
+          "role": "user",
+          "parts": [
+            { "text": "Question" },
+            {
+              "functionResponse": {
+                "id": "e-r1",
+                "name": "unknown_tool",
+                "response": { "output": "late result", "isError": true }
+              }
+            },
+            { "text": "" },
+            { "text": "after" }
+          ]
+        },
+        {
+          "role": "model",
+          "parts": [
+            { "text": "" },
+            { "text": "" },
+            { "text": "pre" },
+            {
+              "functionCall": {
+                "id": "e-u1",
+                "name": "first",
+                "args": { "value": [1, 2] }
+              }
+            },
+            {
+              "functionCall": {
+                "id": "e-u2",
+                "name": "second",
+                "args": { "value": null }
+              },
+              "thoughtSignature": "sig-2"
+            },
+            {
+              "functionCall": {
+                "id": "e-u3",
+                "name": "third",
+                "args": { "a": 1 }
+              }
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "parts": [
+            {
+              "functionResponse": {
+                "id": "e-u1",
+                "name": "first",
+                "response": { "output": "one" }
+              }
+            },
+            {
+              "functionResponse": {
+                "id": "e-u3",
+                "name": "third",
+                "response": { "output": "three" }
+              }
+            },
+            { "text": "[Mid-Task Summary (derived, unpinned) e-c1]: summary" }
+          ]
+        },
+        {
+          "role": "model",
+          "parts": [
+            {
+              "functionCall": {
+                "id": "e-u4",
+                "name": "fourth",
+                "args": { "value": 7 }
+              },
+              "thoughtSignature": "skip_thought_signature_validator"
+            },
+            {
+              "functionCall": {
+                "id": "e-u5",
+                "name": "fifth",
+                "args": { "value": "__undefined__" }
+              }
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "parts": [
+            {
+              "functionResponse": {
+                "id": "e-u4",
+                "name": "fourth",
+                "response": { "output": "four" }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "geminiNoFallback": {
+      "model": "gemini-2.0-flash",
+      "systemInstruction": {
+        "parts": [
+          { "text": "Edge prompt." },
+          { "text": "[Living Plan rev 2]\nPlan" },
+          { "text": "" }
+        ]
+      },
+      "contents": [
+        {
+          "role": "user",
+          "parts": [
+            { "text": "Question" },
+            {
+              "functionResponse": {
+                "id": "e-r1",
+                "name": "unknown_tool",
+                "response": { "output": "late result", "isError": true }
+              }
+            },
+            { "text": "" },
+            { "text": "after" }
+          ]
+        },
+        {
+          "role": "model",
+          "parts": [
+            { "text": "" },
+            { "text": "" },
+            { "text": "pre" },
+            {
+              "functionCall": {
+                "id": "e-u1",
+                "name": "first",
+                "args": { "value": [1, 2] }
+              }
+            },
+            {
+              "functionCall": {
+                "id": "e-u2",
+                "name": "second",
+                "args": { "value": null }
+              },
+              "thoughtSignature": "sig-2"
+            },
+            {
+              "functionCall": {
+                "id": "e-u3",
+                "name": "third",
+                "args": { "a": 1 }
+              }
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "parts": [
+            {
+              "functionResponse": {
+                "id": "e-u1",
+                "name": "first",
+                "response": { "output": "one" }
+              }
+            },
+            {
+              "functionResponse": {
+                "id": "e-u3",
+                "name": "third",
+                "response": { "output": "three" }
+              }
+            },
+            { "text": "[Mid-Task Summary (derived, unpinned) e-c1]: summary" }
+          ]
+        },
+        {
+          "role": "model",
+          "parts": [
+            {
+              "functionCall": {
+                "id": "e-u4",
+                "name": "fourth",
+                "args": { "value": 7 }
+              }
+            },
+            {
+              "functionCall": {
+                "id": "e-u5",
+                "name": "fifth",
+                "args": { "value": "__undefined__" }
+              }
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "parts": [
+            {
+              "functionResponse": {
+                "id": "e-u4",
+                "name": "fourth",
+                "response": { "output": "four" }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "geminiCustomFallback": {
+      "model": "gemini-3-pro",
+      "systemInstruction": {
+        "parts": [
+          { "text": "Edge prompt." },
+          { "text": "[Living Plan rev 2]\nPlan" },
+          { "text": "" }
+        ]
+      },
+      "contents": [
+        { "role": "user", "parts": [{ "text": "[Session context resumed]" }] },
+        {
+          "role": "model",
+          "parts": [
+            {
+              "functionCall": {
+                "id": "e-u4",
+                "name": "fourth",
+                "args": { "value": 7 }
+              },
+              "thoughtSignature": "custom-sig"
+            },
+            {
+              "functionCall": {
+                "id": "e-u5",
+                "name": "fifth",
+                "args": { "value": "__undefined__" }
+              }
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "parts": [
+            {
+              "functionResponse": {
+                "id": "e-u4",
+                "name": "fourth",
+                "response": { "output": "four" }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "validate": {
+    "anthropic": [
+      "First message must have role \"user\".",
+      "Message 0: duplicate tool_use \"a1\".",
+      "Message 0: orphaned tool_use \"a2\" missing from message 1.",
+      "Message 1: orphaned tool_result \"a3\" missing from message 0.",
+      "Message 1: tool_result \"a3\" appears after non-tool_result content.",
+      "Message 1: tool_result \"a3\" appears after non-tool_result content.",
+      "Message 1: duplicate tool_result \"a3\".",
+      "Strict alternation violated at message index 2: consecutive \"user\" messages.",
+      "Strict alternation violated at message index 3: consecutive \"user\" messages.",
+      "Message 3: orphaned tool_result \"z9\" has no preceding assistant tool_use.",
+      "Message 4: assistant tool_use has no immediately following user message.",
+      "Strict alternation violated at message index 5: consecutive \"assistant\" messages.",
+      "Strict alternation violated at message index 6: consecutive \"assistant\" messages.",
+      "Message 6: assistant tool_use has no immediately following user message."
+    ],
+    "anthropicValid": [],
+    "openai": [
+      "Orphaned function_call_output call_id \"o0\" at input index 0.",
+      "Duplicate function_call call_id \"o1\".",
+      "Orphaned function_call_output call_id \"o1\" at input index 5.",
+      "Orphaned function_call \"o2\" with no matching function_call_output."
+    ],
+    "openaiChat": [
+      "Message 0: orphaned tool message for tool_call_id \"t0\".",
+      "Message 1: duplicate tool_call id \"t1\".",
+      "Message 3: assistant tool_calls [t2] were not followed immediately by matching tool messages.",
+      "Orphaned tool_calls at end of messages: [t3]."
+    ],
+    "gemini": [
+      "Content 0: orphaned functionResponse \"g0\" has no preceding model functionCall.",
+      "Content 2: functionResponse \"g1\" name \"wrong\" does not match functionCall name \"a\".",
+      "Content 1: orphaned functionCall \"g2\" missing from content 2.",
+      "Content 2: orphaned functionResponse \"g9\" missing from content 1.",
+      "Content 3: model functionCall has no immediately following user turn."
+    ]
+  },
+  "parse": {
+    "anthropicNullUsage": {
+      "textBlocks": [{ "kind": "text", "text": "hi" }],
+      "toolUses": [
+        { "kind": "tool_use", "toolCallId": "u1", "name": "x", "input": {} },
+        { "kind": "tool_use", "toolCallId": "u2", "name": "y", "input": {} }
+      ],
+      "assistantTurn": null,
+      "usage": null
+    },
+    "anthropicUsage": {
+      "textBlocks": [],
+      "toolUses": [],
+      "assistantTurn": null,
+      "usage": { "inputTokens": 0, "outputTokens": 0, "cacheWriteTokens": 5 },
+      "stopReason": "end_turn"
+    },
+    "openai": {
+      "textBlocks": [{ "kind": "text", "text": "fallback" }],
+      "toolUses": [
+        { "kind": "tool_use", "toolCallId": "fc-id", "name": "a", "input": {} },
+        {
+          "kind": "tool_use",
+          "toolCallId": "c2",
+          "name": "b",
+          "input": { "raw": "{x" }
+        },
+        {
+          "kind": "tool_use",
+          "toolCallId": "c3",
+          "name": "c",
+          "input": { "k": 1 }
+        },
+        { "kind": "tool_use", "toolCallId": "c5", "name": "d", "input": {} }
+      ],
+      "assistantTurn": null,
+      "usage": { "inputTokens": 3, "outputTokens": 0, "modelId": "gpt-x" },
+      "stopReason": "completed"
+    },
+    "openaiChat": {
+      "textBlocks": [{ "kind": "text", "text": "a" }],
+      "toolUses": [
+        {
+          "kind": "tool_use",
+          "toolCallId": "p-1-call-1",
+          "name": "n1",
+          "input": [1]
+        },
+        { "kind": "tool_use", "toolCallId": "k3", "name": "n3", "input": {} }
+      ],
+      "assistantTurn": null,
+      "usage": { "inputTokens": 0, "outputTokens": 0 },
+      "stopReason": "tool_calls"
+    },
+    "gemini": {
+      "textBlocks": [{ "kind": "text", "text": "answer" }],
+      "toolUses": [
+        {
+          "kind": "tool_use",
+          "toolCallId": "p-1-call-3",
+          "name": "f1",
+          "input": {}
+        },
+        {
+          "kind": "tool_use",
+          "toolCallId": "p-1-call-4",
+          "name": "f2",
+          "input": { "a": 1 },
+          "providerMetadata": { "thoughtSignature": "s2" }
+        }
+      ],
+      "assistantTurn": null,
+      "usage": { "inputTokens": 0, "outputTokens": 0, "modelId": "gemini-x" },
+      "stopReason": "STOP"
+    }
+  },
+  "count": {
+    "anthropic": {
+      "counts": [0, 1, 1, 2, 101],
+      "capabilities": {
+        "maxContextWindow": 200000,
+        "cacheTTLMs": 300000,
+        "supportsExplicitCacheBreakpoints": true,
+        "cacheWriteToReadRatio": 12.5
+      }
+    },
+    "openai": {
+      "counts": [0, 1, 1, 2, 101],
+      "capabilities": {
+        "maxContextWindow": 200000,
+        "cacheTTLMs": 600000,
+        "supportsExplicitCacheBreakpoints": false
+      }
+    },
+    "openaiChat": {
+      "counts": [0, 1, 1, 2, 101],
+      "capabilities": {
+        "maxContextWindow": 128000,
+        "cacheTTLMs": 600000,
+        "supportsExplicitCacheBreakpoints": false
+      }
+    },
+    "gemini": {
+      "counts": [0, 1, 1, 2, 101],
+      "capabilities": {
+        "maxContextWindow": 1000000,
+        "cacheTTLMs": 900000,
+        "supportsExplicitCacheBreakpoints": false
+      }
+    },
+    "mock": {
+      "counts": [0, 1, 1, 2, 101],
+      "capabilities": {
+        "maxContextWindow": 100000,
+        "cacheTTLMs": 300000,
+        "supportsExplicitCacheBreakpoints": true
+      }
+    },
+    "mockCountCalls": 5
+  }
+}
