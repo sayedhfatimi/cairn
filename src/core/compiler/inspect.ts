@@ -63,6 +63,61 @@ export interface SessionInspection {
  */
 export type SessionSnapshot = SessionInspection;
 
+/** Usage telemetry summed over every recorded turn, in recording order. */
+function summarizeCumulativeUsage(
+  state: CanonicalSessionState,
+): CumulativeUsageSummary {
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let cacheReadTokens = 0;
+  let cacheWriteTokens = 0;
+  let recordedTurnCount = 0;
+
+  for (const recorded of state.turns.values()) {
+    recordedTurnCount += 1;
+    if (recorded.usageTelemetry !== undefined) {
+      inputTokens += recorded.usageTelemetry.inputTokens;
+      outputTokens += recorded.usageTelemetry.outputTokens;
+      cacheReadTokens += recorded.usageTelemetry.cacheReadTokens ?? 0;
+      cacheWriteTokens += recorded.usageTelemetry.cacheWriteTokens ?? 0;
+    }
+  }
+
+  return {
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    recordedTurnCount,
+  };
+}
+
+/** chars/4 estimate of the active task's working material (see `activeTaskEstimatedTokens`). */
+function estimateActiveTaskTokens(
+  state: CanonicalSessionState,
+  activeTask: Task,
+): number {
+  let activeTaskEstimatedTokens = 0;
+  const compactedTurnIds = collectCompactedTurnIds(state, activeTask.taskId);
+  for (const comp of state.compactions) {
+    if (comp.taskId !== activeTask.taskId) continue;
+    activeTaskEstimatedTokens += Math.ceil(comp.summaryText.length / 4);
+  }
+  const masks = collectStage1Masks(state, activeTask.taskId);
+  for (const tid of uncompactedTurnIds(activeTask.turnIds, compactedTurnIds)) {
+    const rec = state.turns.get(tid);
+    if (rec === undefined) continue;
+    const text = renderMaskedTurnText(rec.turnGroup, masks, tid);
+    activeTaskEstimatedTokens += Math.ceil(text.length / 4);
+  }
+  for (const span of state.restoredSpans) {
+    if (span.taskId === activeTask.taskId) {
+      activeTaskEstimatedTokens += Math.ceil(span.content.length / 4);
+    }
+  }
+  return activeTaskEstimatedTokens;
+}
+
 export function inspectSession(
   state: CanonicalSessionState,
 ): SessionInspection {
@@ -99,45 +154,9 @@ export function inspectSession(
     .filter((p) => p.status === "proposed")
     .sort((a, b) => a.createdSeq - b.createdSeq);
 
-  let inputTokens = 0;
-  let outputTokens = 0;
-  let cacheReadTokens = 0;
-  let cacheWriteTokens = 0;
-  let recordedTurnCount = 0;
-
-  for (const recorded of state.turns.values()) {
-    recordedTurnCount += 1;
-    if (recorded.usageTelemetry !== undefined) {
-      inputTokens += recorded.usageTelemetry.inputTokens;
-      outputTokens += recorded.usageTelemetry.outputTokens;
-      cacheReadTokens += recorded.usageTelemetry.cacheReadTokens ?? 0;
-      cacheWriteTokens += recorded.usageTelemetry.cacheWriteTokens ?? 0;
-    }
-  }
-
-  let activeTaskEstimatedTokens = 0;
-  if (activeTask !== null) {
-    const compactedTurnIds = collectCompactedTurnIds(state, activeTask.taskId);
-    for (const comp of state.compactions) {
-      if (comp.taskId !== activeTask.taskId) continue;
-      activeTaskEstimatedTokens += Math.ceil(comp.summaryText.length / 4);
-    }
-    const masks = collectStage1Masks(state, activeTask.taskId);
-    for (const tid of uncompactedTurnIds(
-      activeTask.turnIds,
-      compactedTurnIds,
-    )) {
-      const rec = state.turns.get(tid);
-      if (rec === undefined) continue;
-      const text = renderMaskedTurnText(rec.turnGroup, masks, tid);
-      activeTaskEstimatedTokens += Math.ceil(text.length / 4);
-    }
-    for (const span of state.restoredSpans) {
-      if (span.taskId === activeTask.taskId) {
-        activeTaskEstimatedTokens += Math.ceil(span.content.length / 4);
-      }
-    }
-  }
+  const cumulativeUsage = summarizeCumulativeUsage(state);
+  const activeTaskEstimatedTokens =
+    activeTask !== null ? estimateActiveTaskTokens(state, activeTask) : 0;
 
   return {
     opened: state.opened,
@@ -162,12 +181,6 @@ export function inspectSession(
     lastRequestAt: state.lastRequestAt,
     lastPrefixFingerprint: state.lastPrefixFingerprint,
     lastModelId: state.lastModelId,
-    cumulativeUsage: {
-      inputTokens,
-      outputTokens,
-      cacheReadTokens,
-      cacheWriteTokens,
-      recordedTurnCount,
-    },
+    cumulativeUsage,
   };
 }

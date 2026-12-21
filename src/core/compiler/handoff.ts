@@ -111,16 +111,7 @@ export interface IngestHandoffOptions {
   readonly fallbackTaskId?: TaskId;
 }
 
-export function planHandoffIngest(
-  parentState: CanonicalSessionState,
-  bundle: HandoffBundle,
-  options: IngestHandoffOptions,
-): HandoffIngestedEvent {
-  if (!parentState.opened || parentState.sessionId === null) {
-    throw new InvariantViolationError(
-      "Cannot ingest handoff into an unopened session.",
-    );
-  }
+function assertValidHandoffBundle(bundle: HandoffBundle): void {
   if (bundle.schemaVersion !== CAIRN_SCHEMA_VERSION) {
     throw new InvariantViolationError(
       `Unsupported HandoffBundle schemaVersion: ${String(bundle.schemaVersion)}.`,
@@ -151,13 +142,10 @@ export function planHandoffIngest(
       "HandoffBundle must contain activePins, activeLessons, and taskStubs arrays.",
     );
   }
+}
 
-  const { idGenerator, now, includePlanProposal = false } = options;
-  const sourceTaskId =
-    parentState.activeTaskId ??
-    options.fallbackTaskId ??
-    asTaskId(`handoff-${bundle.sourceSessionId}`);
-
+/** Every stub's archive refs, first occurrence order, without duplicates. */
+function collectBundleArchiveRefs(bundle: HandoffBundle): ArchiveRef[] {
   const archiveRefs: ArchiveRef[] = [];
   const seenRefs = new Set<ArchiveRef>();
   for (const stub of bundle.taskStubs) {
@@ -168,7 +156,16 @@ export function planHandoffIngest(
       }
     }
   }
+  return archiveRefs;
+}
 
+/** One proposal per pin, then per lesson, then (opt-in) the plan; draws a `prop` id each. */
+function buildIngestedProposals(
+  bundle: HandoffBundle,
+  sourceTaskId: TaskId,
+  idGenerator: IdGenerator,
+  includePlanProposal: boolean,
+): IngestedProposalSpec[] {
   const proposals: IngestedProposalSpec[] = [];
 
   for (const pin of bundle.activePins) {
@@ -205,6 +202,35 @@ export function planHandoffIngest(
       provenance: { sourceTaskId },
     });
   }
+
+  return proposals;
+}
+
+export function planHandoffIngest(
+  parentState: CanonicalSessionState,
+  bundle: HandoffBundle,
+  options: IngestHandoffOptions,
+): HandoffIngestedEvent {
+  if (!parentState.opened || parentState.sessionId === null) {
+    throw new InvariantViolationError(
+      "Cannot ingest handoff into an unopened session.",
+    );
+  }
+  assertValidHandoffBundle(bundle);
+
+  const { idGenerator, now, includePlanProposal = false } = options;
+  const sourceTaskId =
+    parentState.activeTaskId ??
+    options.fallbackTaskId ??
+    asTaskId(`handoff-${bundle.sourceSessionId}`);
+
+  const archiveRefs = collectBundleArchiveRefs(bundle);
+  const proposals = buildIngestedProposals(
+    bundle,
+    sourceTaskId,
+    idGenerator,
+    includePlanProposal,
+  );
 
   return {
     ...nextEventBase(parentState, idGenerator, now),
