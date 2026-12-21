@@ -1,4 +1,7 @@
-export class ManualClock {
+import type { Clock } from "../../core/index.js";
+
+/** A Clock that only moves when told to (tests, deterministic fixtures). */
+export class ManualClock implements Clock {
   private currentMs: number;
 
   constructor(startMs = 1_000) {
