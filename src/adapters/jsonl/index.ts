@@ -2,6 +2,7 @@ import type { Stats } from "node:fs";
 import {
   access,
   appendFile,
+  type FileHandle,
   mkdir,
   open,
   readdir,
@@ -140,29 +141,123 @@ async function tryCreateLockFile(
 }
 
 /**
+ * What a reclaim attempt asks the acquire loop to do next: "retry-now" after the stale
+ * lock was handled (removed, gone or found fresh again), "wait" when another process
+ * holds a fresh `.reclaim` guard or took ours over.
+ */
+type ReclaimOutcome = "retry-now" | "wait";
+
+/**
+ * Takes the `.reclaim` guard exclusively and writes this holder's token into it. Returns
+ * "taken" when the guard is ours, "busy" when another holder's guard exists (EEXIST).
+ * Any failure after creating the guard (write or close) removes it again and rethrows,
+ * so a failed attempt never leaves the guard behind.
+ */
+async function tryTakeReclaimGuard(
+  reclaimLockPath: string,
+  token: string,
+): Promise<"taken" | "busy"> {
+  let handle: FileHandle;
+  try {
+    handle = await open(reclaimLockPath, "wx");
+  } catch (err) {
+    if (errnoCode(err) === "EEXIST") {
+      return "busy";
+    }
+    throw err;
+  }
+  try {
+    try {
+      await handle.writeFile(
+        JSON.stringify({ pid: process.pid, token, createdAt: Date.now() }),
+        "utf8",
+      );
+    } finally {
+      await handle.close();
+    }
+  } catch (err) {
+    // Just created by us: no other holder can own it unless it aged past lockStaleMs.
+    await unlink(reclaimLockPath).catch(() => undefined);
+    throw err;
+  }
+  return "taken";
+}
+
+/** True when the file at `path` still carries `token`; false if it is gone or changed. */
+async function fileCarriesToken(path: string, token: string): Promise<boolean> {
+  try {
+    return (await readFile(path, "utf8")).includes(token);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Removes a `.reclaim` guard left by a holder that died (or whose cleanup failed) once
+ * it is at least `lockStaleMs` old. Returns "removed" (or already gone) or "fresh" when
+ * the guard is younger and must be waited for.
+ */
+async function removeAbandonedReclaimGuard(
+  reclaimLockPath: string,
+  lockStaleMs: number,
+): Promise<"removed" | "fresh"> {
+  let guardStat: Stats;
+  try {
+    guardStat = await stat(reclaimLockPath);
+  } catch {
+    return "removed";
+  }
+  if (Date.now() - guardStat.mtimeMs < lockStaleMs) {
+    return "fresh";
+  }
+  await unlink(reclaimLockPath).catch(() => undefined);
+  return "removed";
+}
+
+/**
  * Removes a stale lock file under the `.reclaim` guard, so two processes never race to
- * unlink each other's freshly acquired lock: takes the guard exclusively, re-checks the
- * lock's age, unlinks it if still stale, then drops the guard. Never throws; if the guard
- * is held (another process is reclaiming) or anything changed, it does nothing.
+ * unlink each other's freshly acquired lock: takes the guard exclusively (removing an
+ * abandoned guard at least `lockStaleMs` old first), re-checks the lock's age, confirms
+ * the guard still carries this attempt's token, unlinks the lock if still stale, then
+ * drops the guard only if it is still ours. Never throws.
  */
 async function reclaimStaleLock(
   lockPath: string,
   reclaimLockPath: string,
   lockStaleMs: number,
-): Promise<void> {
-  let reclaimAcquired = false;
+  token: string,
+): Promise<ReclaimOutcome> {
+  let guardTaken = false;
   try {
-    const reclaimHandle = await open(reclaimLockPath, "wx");
-    await reclaimHandle.close();
-    reclaimAcquired = true;
-    const recheck = await stat(lockPath);
-    if (Date.now() - recheck.mtimeMs >= lockStaleMs) {
-      await unlink(lockPath);
+    let guard = await tryTakeReclaimGuard(reclaimLockPath, token);
+    if (guard === "busy") {
+      if (
+        (await removeAbandonedReclaimGuard(reclaimLockPath, lockStaleMs)) ===
+        "fresh"
+      ) {
+        return "wait";
+      }
+      guard = await tryTakeReclaimGuard(reclaimLockPath, token);
+      if (guard === "busy") {
+        return "wait";
+      }
     }
+    guardTaken = true;
+    const recheck = await stat(lockPath);
+    if (Date.now() - recheck.mtimeMs < lockStaleMs) {
+      return "retry-now";
+    }
+    // A peer that judged our guard abandoned may have replaced it; then it reclaims.
+    if (!(await fileCarriesToken(reclaimLockPath, token))) {
+      return "wait";
+    }
+    await unlink(lockPath);
+    return "retry-now";
   } catch {
-    // Another process is reclaiming or lock already changed; retry cleanly.
+    // Lock already changed or the guard could not be taken; retry cleanly.
+    return "retry-now";
   } finally {
-    if (reclaimAcquired) {
+    if (guardTaken && (await fileCarriesToken(reclaimLockPath, token))) {
       await unlink(reclaimLockPath).catch(() => undefined);
     }
   }
@@ -293,7 +388,8 @@ export class JsonlSessionStore implements SessionStore {
   /**
    * Tries to create the lock file `lockMaxRetries + 1` times, `lockRetryDelayMs` apart.
    * A contended lock that is stale (`lockStaleMs`) is reclaimed and retried at once, as is
-   * one that vanished between attempts; otherwise the attempt waits. Throws on timeout.
+   * one that vanished between attempts; otherwise the attempt waits, including while
+   * another process holds a fresh `.reclaim` guard. Throws on timeout.
    */
   private async acquireFileLock(
     lockPath: string,
@@ -309,7 +405,8 @@ export class JsonlSessionStore implements SessionStore {
       }
       if (
         staleEnabled &&
-        (await this.reclaimIfStale(lockPath, reclaimLockPath)) === "retry-now"
+        (await this.reclaimIfStale(lockPath, reclaimLockPath, lockToken)) ===
+          "retry-now"
       ) {
         continue;
       }
@@ -324,13 +421,15 @@ export class JsonlSessionStore implements SessionStore {
   }
 
   /**
-   * After a contended attempt: "retry-now" when the lock was stale (a reclaim was tried)
-   * or could not be stat-ed (released concurrently); "wait" when it is held and fresh.
+   * After a contended attempt: "retry-now" when the lock could not be stat-ed (released
+   * concurrently) or was stale and a reclaim ran; "wait" when it is held and fresh, or
+   * when another process holds a fresh `.reclaim` guard.
    */
   private async reclaimIfStale(
     lockPath: string,
     reclaimLockPath: string,
-  ): Promise<"retry-now" | "wait"> {
+    lockToken: string,
+  ): Promise<ReclaimOutcome> {
     let lockStat: Stats;
     try {
       lockStat = await stat(lockPath);
@@ -339,8 +438,12 @@ export class JsonlSessionStore implements SessionStore {
       return "retry-now";
     }
     if (Date.now() - lockStat.mtimeMs >= this.lockStaleMs) {
-      await reclaimStaleLock(lockPath, reclaimLockPath, this.lockStaleMs);
-      return "retry-now";
+      return reclaimStaleLock(
+        lockPath,
+        reclaimLockPath,
+        this.lockStaleMs,
+        lockToken,
+      );
     }
     return "wait";
   }
