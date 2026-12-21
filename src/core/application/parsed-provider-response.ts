@@ -13,7 +13,7 @@ import type { ParsedProviderResponse } from "../ports/provider-adapter.js";
 /**
  * Builds the `ParsedProviderResponse` a `ProviderAdapter.parseResponse` returns from the
  * text blocks, tool calls and usage the adapter extracted. Exported from `./core` through
- * `ports/provider-adapter.ts`.
+ * the application barrel.
  */
 export function createParsedProviderResponse(params: {
   readonly turnId: TurnId;

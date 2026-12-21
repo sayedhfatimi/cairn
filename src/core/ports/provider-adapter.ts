@@ -9,10 +9,6 @@ import type {
   UsageTelemetry,
 } from "../domain/types.js";
 
-// Runtime helper kept importable from this port module (and so from `./core`) unchanged;
-// it lives in the application layer so ports/ holds only contracts.
-export { createParsedProviderResponse } from "../application/parsed-provider-response.js";
-
 export interface ProviderCapabilities {
   readonly maxContextWindow: number;
   readonly cacheTTLMs: number;
