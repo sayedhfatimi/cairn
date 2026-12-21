@@ -1,4 +1,10 @@
 import {
+  planRestore,
+  type ResolvedArchiveContent,
+  type RestoreOptions,
+  resolveArchiveContent,
+} from "../compiler/archive.js";
+import {
   buildCompactionEvent,
   planStage2CompactionSpans,
 } from "../compiler/compaction.js";
@@ -6,6 +12,10 @@ import {
   type CompileProjectionResult,
   compileProjection,
 } from "../compiler/compile.js";
+import {
+  buildConsolidationDiff,
+  planConsolidationCommit,
+} from "../compiler/consolidation.js";
 import {
   collectCompilationCountTexts,
   collectStage1CountTexts,
@@ -24,15 +34,7 @@ import {
   planHandoffIngest,
 } from "../compiler/handoff.js";
 import { inspectSession, type SessionInspection } from "../compiler/inspect.js";
-import {
-  buildConsolidationDiff,
-  planCloseTask,
-  planConsolidationCommit,
-  planRestore,
-  type ResolvedArchiveContent,
-  type RestoreOptions,
-  resolveArchiveContent,
-} from "../compiler/lifecycle.js";
+import { planCloseTask } from "../compiler/lifecycle.js";
 import {
   type MaskableTurnClassifier,
   planStage1MaskBatch,

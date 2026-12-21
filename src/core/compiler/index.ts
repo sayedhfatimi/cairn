@@ -1,5 +1,7 @@
+export * from "./archive.js";
 export * from "./compaction.js";
 export * from "./compile.js";
+export * from "./consolidation.js";
 export * from "./fingerprint.js";
 export * from "./handoff.js";
 export * from "./inspect.js";
