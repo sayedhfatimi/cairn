@@ -1,3 +1,4 @@
+import type { Stats } from "node:fs";
 import {
   access,
   appendFile,
@@ -98,9 +99,122 @@ async function writeFileAtomic(
 }
 
 function delay(ms: number): Promise<void> {
-  return new Promise((res) => {
-    setTimeout(res, ms);
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
   });
+}
+
+/**
+ * One attempt to create the advisory lock file exclusively and write its owner record
+ * (`{ pid, token, createdAt }`). Returns false when another holder's lock exists (EEXIST);
+ * any other failure is thrown. A failed owner-record write removes the half-created lock.
+ */
+async function tryCreateLockFile(
+  lockPath: string,
+  lockToken: string,
+): Promise<boolean> {
+  try {
+    const handle = await open(lockPath, "wx");
+    try {
+      await handle.writeFile(
+        JSON.stringify({
+          pid: process.pid,
+          token: lockToken,
+          createdAt: Date.now(),
+        }),
+        "utf8",
+      );
+    } catch (writeErr) {
+      await handle.close().catch(() => undefined);
+      await unlink(lockPath).catch(() => undefined);
+      throw writeErr;
+    }
+    await handle.close();
+    return true;
+  } catch (err) {
+    if (errnoCode(err) !== "EEXIST") {
+      throw err;
+    }
+    return false;
+  }
+}
+
+/**
+ * Removes a stale lock file under the `.reclaim` guard, so two processes never race to
+ * unlink each other's freshly acquired lock: takes the guard exclusively, re-checks the
+ * lock's age, unlinks it if still stale, then drops the guard. Never throws; if the guard
+ * is held (another process is reclaiming) or anything changed, it does nothing.
+ */
+async function reclaimStaleLock(
+  lockPath: string,
+  reclaimLockPath: string,
+  lockStaleMs: number,
+): Promise<void> {
+  let reclaimAcquired = false;
+  try {
+    const reclaimHandle = await open(reclaimLockPath, "wx");
+    await reclaimHandle.close();
+    reclaimAcquired = true;
+    const recheck = await stat(lockPath);
+    if (Date.now() - recheck.mtimeMs >= lockStaleMs) {
+      await unlink(lockPath);
+    }
+  } catch {
+    // Another process is reclaiming or lock already changed; retry cleanly.
+  } finally {
+    if (reclaimAcquired) {
+      await unlink(reclaimLockPath).catch(() => undefined);
+    }
+  }
+}
+
+/** Removes the lock file only if it still carries this holder's token. Never throws. */
+async function releaseLockFile(
+  lockPath: string,
+  lockToken: string,
+): Promise<void> {
+  try {
+    const content = await readFile(lockPath, "utf8");
+    if (content.includes(lockToken)) {
+      await unlink(lockPath);
+    }
+  } catch {
+    // Ignore if already removed
+  }
+}
+
+/** A session file as read from disk. */
+interface JsonlSessionFile {
+  readonly hasHeader: boolean;
+  readonly events: readonly CanonicalEvent[];
+  readonly hadTruncatedTail: boolean;
+  readonly endsWithNewline: boolean;
+}
+
+/** Throws unless `headerLine` is this session's `{ cairnFormatVersion, sessionId }` header. */
+function assertJsonlHeader(
+  headerLine: string | undefined,
+  filePath: string,
+  sessionId: SessionId,
+): void {
+  let header: unknown;
+  try {
+    header = JSON.parse(headerLine ?? "");
+  } catch {
+    throw new InvariantViolationError(
+      `Corrupt JSONL header on line 1 of "${filePath}".`,
+    );
+  }
+
+  if (
+    !isJsonObject(header) ||
+    header.cairnFormatVersion !== JSONL_FORMAT_VERSION ||
+    header.sessionId !== sessionId
+  ) {
+    throw new InvariantViolationError(
+      `Invalid JSONL header in "${filePath}": expected cairnFormatVersion=${JSONL_FORMAT_VERSION} and sessionId="${sessionId}".`,
+    );
+  }
 }
 
 export class JsonlSessionStore implements SessionStore {
@@ -167,89 +281,68 @@ export class JsonlSessionStore implements SessionStore {
     await mkdir(this.directory, { recursive: true });
 
     const lockToken = `${process.pid}-${Date.now()}-${randomToken()}`;
-    const reclaimLockPath = `${lockPath}${RECLAIM_LOCK_SUFFIX}`;
-    const staleEnabled =
-      Number.isFinite(this.lockStaleMs) && this.lockStaleMs > 0;
-
-    let acquired = false;
-    for (let attempt = 0; attempt <= this.lockMaxRetries; attempt += 1) {
-      try {
-        const handle = await open(lockPath, "wx");
-        try {
-          await handle.writeFile(
-            JSON.stringify({
-              pid: process.pid,
-              token: lockToken,
-              createdAt: Date.now(),
-            }),
-            "utf8",
-          );
-        } catch (writeErr) {
-          await handle.close().catch(() => undefined);
-          await unlink(lockPath).catch(() => undefined);
-          throw writeErr;
-        }
-        await handle.close();
-        acquired = true;
-        break;
-      } catch (err) {
-        const code = errnoCode(err);
-        if (code !== "EEXIST") {
-          throw err;
-        }
-        // Reclaim stale lock files safely using an atomic reclaim guard to avoid
-        // two processes racing to unlink each other's freshly acquired lock.
-        if (staleEnabled) {
-          try {
-            const st = await stat(lockPath);
-            if (Date.now() - st.mtimeMs >= this.lockStaleMs) {
-              let reclaimAcquired = false;
-              try {
-                const rh = await open(reclaimLockPath, "wx");
-                await rh.close();
-                reclaimAcquired = true;
-                const recheck = await stat(lockPath);
-                if (Date.now() - recheck.mtimeMs >= this.lockStaleMs) {
-                  await unlink(lockPath);
-                }
-              } catch {
-                // Another process is reclaiming or lock already changed; retry cleanly.
-              } finally {
-                if (reclaimAcquired) {
-                  await unlink(reclaimLockPath).catch(() => undefined);
-                }
-              }
-              continue;
-            }
-          } catch {
-            // Lock may have been released concurrently; retry immediately.
-            continue;
-          }
-        }
-        if (attempt < this.lockMaxRetries) {
-          await delay(this.lockRetryDelayMs);
-        }
-      }
-    }
-
-    if (!acquired) {
-      throw new InvariantViolationError(
-        `Timed out acquiring JSONL advisory lock "${lockPath}".`,
-      );
-    }
+    await this.acquireFileLock(lockPath, lockToken);
 
     try {
       return await fn();
     } finally {
-      try {
-        const content = await readFile(lockPath, "utf8");
-        if (content.includes(lockToken)) {
-          await unlink(lockPath);
-        }
-      } catch {
-        // Ignore if already removed
+      await releaseLockFile(lockPath, lockToken);
+    }
+  }
+
+  /**
+   * Retries creating the lock file up to `lockMaxRetries` times, `lockRetryDelayMs` apart.
+   * A contended lock that is stale (`lockStaleMs`) is reclaimed and retried at once, as is
+   * one that vanished between attempts; otherwise the attempt waits. Throws on timeout.
+   */
+  private async acquireFileLock(
+    lockPath: string,
+    lockToken: string,
+  ): Promise<void> {
+    const reclaimLockPath = `${lockPath}${RECLAIM_LOCK_SUFFIX}`;
+    const staleEnabled =
+      Number.isFinite(this.lockStaleMs) && this.lockStaleMs > 0;
+
+    for (let attempt = 0; attempt <= this.lockMaxRetries; attempt += 1) {
+      if (await tryCreateLockFile(lockPath, lockToken)) {
+        return;
+      }
+      if (
+        staleEnabled &&
+        (await this.reclaimIfStale(lockPath, reclaimLockPath)) === "retry-now"
+      ) {
+        continue;
+      }
+      if (attempt < this.lockMaxRetries) {
+        await delay(this.lockRetryDelayMs);
       }
     }
+
+    throw new InvariantViolationError(
+      `Timed out acquiring JSONL advisory lock "${lockPath}".`,
+    );
+  }
+
+  /**
+   * After a contended attempt: "retry-now" when the lock was stale (a reclaim was tried)
+   * or could not be stat-ed (released concurrently); "wait" when it is held and fresh.
+   */
+  private async reclaimIfStale(
+    lockPath: string,
+    reclaimLockPath: string,
+  ): Promise<"retry-now" | "wait"> {
+    let lockStat: Stats;
+    try {
+      lockStat = await stat(lockPath);
+    } catch {
+      // Lock may have been released concurrently; retry immediately.
+      return "retry-now";
+    }
+    if (Date.now() - lockStat.mtimeMs >= this.lockStaleMs) {
+      await reclaimStaleLock(lockPath, reclaimLockPath, this.lockStaleMs);
+      return "retry-now";
+    }
+    return "wait";
   }
 
   async listSessions(): Promise<readonly SessionId[]> {
@@ -286,12 +379,9 @@ export class JsonlSessionStore implements SessionStore {
     }
   }
 
-  private async readSessionFile(sessionId: SessionId): Promise<{
-    readonly hasHeader: boolean;
-    readonly events: readonly CanonicalEvent[];
-    readonly hadTruncatedTail: boolean;
-    readonly endsWithNewline: boolean;
-  }> {
+  private async readSessionFile(
+    sessionId: SessionId,
+  ): Promise<JsonlSessionFile> {
     const filePath = this.sessionFilePath(sessionId);
     let raw: string;
     try {
@@ -324,26 +414,28 @@ export class JsonlSessionStore implements SessionStore {
       };
     }
 
-    const headerLine = lines[0];
-    let header: unknown;
-    try {
-      header = JSON.parse(headerLine ?? "");
-    } catch {
-      throw new InvariantViolationError(
-        `Corrupt JSONL header on line 1 of "${filePath}".`,
-      );
-    }
+    assertJsonlHeader(lines[0], filePath, sessionId);
+    const { events, hadTruncatedTail } = this.parseEventLines(lines, filePath);
+    return {
+      hasHeader: true,
+      events,
+      hadTruncatedTail,
+      endsWithNewline,
+    };
+  }
 
-    if (
-      !isJsonObject(header) ||
-      header.cairnFormatVersion !== JSONL_FORMAT_VERSION ||
-      header.sessionId !== sessionId
-    ) {
-      throw new InvariantViolationError(
-        `Invalid JSONL header in "${filePath}": expected cairnFormatVersion=${JSONL_FORMAT_VERSION} and sessionId="${sessionId}".`,
-      );
-    }
-
+  /**
+   * Decodes the event lines after the header (`lines[0]`). A corrupt or non-object line
+   * throws, except the final line when `recoverTruncatedTail` is set: it is dropped and
+   * reported as a truncated tail. Line numbers count non-blank lines, header = 1.
+   */
+  private parseEventLines(
+    lines: readonly string[],
+    filePath: string,
+  ): {
+    readonly events: readonly CanonicalEvent[];
+    readonly hadTruncatedTail: boolean;
+  } {
     const events: CanonicalEvent[] = [];
     let hadTruncatedTail = false;
     for (let i = 1; i < lines.length; i += 1) {
@@ -373,13 +465,7 @@ export class JsonlSessionStore implements SessionStore {
       // Stored lines are trusted as canonical events (shape is not re-validated here).
       events.push(parsed as unknown as CanonicalEvent);
     }
-
-    return {
-      hasHeader: true,
-      events,
-      hadTruncatedTail,
-      endsWithNewline,
-    };
+    return { events, hadTruncatedTail };
   }
 
   async loadEvents(
@@ -436,50 +522,56 @@ export class JsonlSessionStore implements SessionStore {
     const filePath = this.sessionFilePath(sessionId);
 
     await this.withSessionWriteQueue(sessionId, () =>
-      this.withFileLock(filePath, async () => {
-        const {
-          hasHeader,
-          events: existing,
-          hadTruncatedTail,
-          endsWithNewline,
-        } = await this.readSessionFile(sessionId);
-        const actualSeq = existing.length;
-        if (actualSeq !== expectedSeq) {
-          throw new ConcurrencyConflictError(sessionId, expectedSeq, actualSeq);
-        }
-        if (events.length === 0) {
-          return;
-        }
-
-        const header: JsonlSessionHeader = {
-          cairnFormatVersion: JSONL_FORMAT_VERSION,
-          sessionId,
-        };
-
-        // If a truncated final line was recovered or the file lacked a trailing newline,
-        // atomically rewrite the clean stream before appending so we never turn a recovered
-        // tail into mid-file corruption.
-        if (hadTruncatedTail || (hasHeader && !endsWithNewline)) {
-          const cleanLines: string[] = [
-            JSON.stringify(header),
-            ...existing.map((e) => JSON.stringify(e)),
-            ...events.map((e) => JSON.stringify(e)),
-          ];
-          await writeFileAtomic(filePath, `${cleanLines.join("\n")}\n`);
-          return;
-        }
-
-        const linesToWrite: string[] = [];
-        if (!hasHeader) {
-          linesToWrite.push(JSON.stringify(header));
-        }
-
-        for (const event of events) {
-          linesToWrite.push(JSON.stringify(event));
-        }
-
-        await appendFile(filePath, `${linesToWrite.join("\n")}\n`, "utf8");
-      }),
+      this.withFileLock(filePath, () =>
+        this.appendUnderLock(sessionId, filePath, expectedSeq, events),
+      ),
     );
+  }
+
+  /** The append itself; the caller holds the write queue and the file lock. */
+  private async appendUnderLock(
+    sessionId: SessionId,
+    filePath: string,
+    expectedSeq: number,
+    events: readonly CanonicalEvent[],
+  ): Promise<void> {
+    const file = await this.readSessionFile(sessionId);
+    const existing = file.events;
+    const actualSeq = existing.length;
+    if (actualSeq !== expectedSeq) {
+      throw new ConcurrencyConflictError(sessionId, expectedSeq, actualSeq);
+    }
+    if (events.length === 0) {
+      return;
+    }
+
+    const header: JsonlSessionHeader = {
+      cairnFormatVersion: JSONL_FORMAT_VERSION,
+      sessionId,
+    };
+
+    // If a truncated final line was recovered or the file lacked a trailing newline,
+    // atomically rewrite the clean stream before appending so we never turn a recovered
+    // tail into mid-file corruption.
+    if (file.hadTruncatedTail || (file.hasHeader && !file.endsWithNewline)) {
+      const cleanLines: string[] = [
+        JSON.stringify(header),
+        ...existing.map((e) => JSON.stringify(e)),
+        ...events.map((e) => JSON.stringify(e)),
+      ];
+      await writeFileAtomic(filePath, `${cleanLines.join("\n")}\n`);
+      return;
+    }
+
+    const linesToWrite: string[] = [];
+    if (!file.hasHeader) {
+      linesToWrite.push(JSON.stringify(header));
+    }
+
+    for (const event of events) {
+      linesToWrite.push(JSON.stringify(event));
+    }
+
+    await appendFile(filePath, `${linesToWrite.join("\n")}\n`, "utf8");
   }
 }
