@@ -276,7 +276,9 @@ export class OpenAIChatCompletionsAdapter
         });
       },
       toolExchange: (group) => {
-        messages.push(...toolExchangeMessages(group));
+        for (const message of toolExchangeMessages(group)) {
+          messages.push(message);
+        }
       },
       pendingInput: (content) => {
         messages.push({ role: "user", content: joinTextBlocks(content) });

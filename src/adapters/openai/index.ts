@@ -311,7 +311,9 @@ export class OpenAIResponsesAdapter
         input.push(assistantMessage(group.content));
       },
       toolExchange: (group) => {
-        input.push(...toolExchangeItems(group));
+        for (const item of toolExchangeItems(group)) {
+          input.push(item);
+        }
       },
       pendingInput: (content) => {
         input.push(userMessage(content));
