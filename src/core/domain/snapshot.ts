@@ -142,10 +142,8 @@ function isValidLivingPlan(value: unknown): boolean {
   if (!isPlainObject(value)) return false;
   return (
     isPositiveInt(value.revision) &&
-    typeof value.content === "string" &&
-    value.content.trim().length > 0 &&
-    typeof value.reason === "string" &&
-    value.reason.trim().length > 0 &&
+    isNonEmptyString(value.content) &&
+    isNonEmptyString(value.reason) &&
     isNonEmptyString(value.sourceTaskId) &&
     value.epistemicStatus === "authoritative" &&
     isFiniteNumber(value.updatedAt) &&
@@ -486,16 +484,15 @@ export function isValidStateSnapshot(
   if (!isPlainObject(value)) {
     return false;
   }
-  const snap = value;
-  if (!isValidSnapshotHeader(snap, expectedSessionId)) {
+  if (!isValidSnapshotHeader(value, expectedSessionId)) {
     return false;
   }
-  if (!isPlainObject(snap.state)) {
+  if (!isPlainObject(value.state)) {
     return false;
   }
-  const state = snap.state;
+  const state = value.state;
   return (
-    hasValidStateCollections(state, snap) &&
+    hasValidStateCollections(state, value) &&
     hasValidActiveTask(state) &&
     hasValidStateScalars(state)
   );
@@ -576,31 +573,32 @@ export function restoreStateFromSnapshot(
     );
   }
 
-  const s = snapshot.state;
+  const serialized = snapshot.state;
   return {
-    opened: s.opened,
-    sessionId: s.sessionId,
-    approvalMode: s.approvalMode,
-    coldCacheMode: s.coldCacheMode,
-    controllerMode: s.controllerMode ?? "human",
-    budget: { ...s.budget },
-    lastSeq: s.lastSeq,
-    lastEventId: s.lastEventId,
-    activeTaskId: s.activeTaskId,
-    livingPlan: s.livingPlan === null ? null : deepClone(s.livingPlan),
-    planHistory: deepClone([...s.planHistory]),
-    tasks: new Map(s.tasks.map(([k, v]) => [k, deepClone(v)])),
-    taskOrder: [...s.taskOrder],
-    turns: new Map(s.turns.map(([k, v]) => [k, deepClone(v)])),
-    pins: new Map(s.pins.map(([k, v]) => [k, deepClone(v)])),
-    lessons: new Map(s.lessons.map(([k, v]) => [k, deepClone(v)])),
-    stubs: new Map(s.stubs.map(([k, v]) => [k, deepClone(v)])),
-    proposals: new Map(s.proposals.map(([k, v]) => [k, deepClone(v)])),
-    maskBatches: deepClone([...s.maskBatches]),
-    compactions: deepClone([...s.compactions]),
-    restoredSpans: deepClone([...s.restoredSpans]),
-    lastRequestAt: s.lastRequestAt,
-    lastPrefixFingerprint: s.lastPrefixFingerprint,
-    lastModelId: s.lastModelId,
+    opened: serialized.opened,
+    sessionId: serialized.sessionId,
+    approvalMode: serialized.approvalMode,
+    coldCacheMode: serialized.coldCacheMode,
+    controllerMode: serialized.controllerMode ?? "human",
+    budget: { ...serialized.budget },
+    lastSeq: serialized.lastSeq,
+    lastEventId: serialized.lastEventId,
+    activeTaskId: serialized.activeTaskId,
+    livingPlan:
+      serialized.livingPlan === null ? null : deepClone(serialized.livingPlan),
+    planHistory: deepClone([...serialized.planHistory]),
+    tasks: new Map(serialized.tasks.map(([k, v]) => [k, deepClone(v)])),
+    taskOrder: [...serialized.taskOrder],
+    turns: new Map(serialized.turns.map(([k, v]) => [k, deepClone(v)])),
+    pins: new Map(serialized.pins.map(([k, v]) => [k, deepClone(v)])),
+    lessons: new Map(serialized.lessons.map(([k, v]) => [k, deepClone(v)])),
+    stubs: new Map(serialized.stubs.map(([k, v]) => [k, deepClone(v)])),
+    proposals: new Map(serialized.proposals.map(([k, v]) => [k, deepClone(v)])),
+    maskBatches: deepClone([...serialized.maskBatches]),
+    compactions: deepClone([...serialized.compactions]),
+    restoredSpans: deepClone([...serialized.restoredSpans]),
+    lastRequestAt: serialized.lastRequestAt,
+    lastPrefixFingerprint: serialized.lastPrefixFingerprint,
+    lastModelId: serialized.lastModelId,
   };
 }

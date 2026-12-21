@@ -135,10 +135,8 @@ export function createInitialState(): CanonicalSessionState {
 }
 
 function validateProposalPayload(payload: ProposalPayload): void {
-  if (payload.kind === "pin") {
-    assertNonEmptyString(payload.content, "Proposal pin content");
-  } else if (payload.kind === "lesson") {
-    assertNonEmptyString(payload.content, "Proposal lesson content");
+  if (payload.kind === "pin" || payload.kind === "lesson") {
+    assertNonEmptyString(payload.content, `Proposal ${payload.kind} content`);
   } else {
     assertNonEmptyString(payload.content, "Proposal plan content");
     assertNonEmptyString(payload.reason, "Proposal plan reason");
