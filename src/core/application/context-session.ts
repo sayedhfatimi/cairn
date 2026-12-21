@@ -7,6 +7,10 @@ import {
   compileProjection,
 } from "../compiler/compile.js";
 import {
+  collectCompilationCountTexts,
+  collectStage1CountTexts,
+} from "../compiler/count-texts.js";
+import {
   exportHandoff as exportHandoffPure,
   type HandoffFilter,
   planHandoffIngest,
@@ -22,29 +26,11 @@ import {
   resolveArchiveContent,
 } from "../compiler/lifecycle.js";
 import {
-  formatMaskPlaceholder,
-  formatUserTurnMaskPlaceholder,
   type MaskableTurnClassifier,
   planStage1MaskBatch,
   type Stage1CacheEconomics,
   type Stage1MaskSkipReason,
 } from "../compiler/masking.js";
-import {
-  renderLessonLine,
-  renderPinLine,
-  renderStubLine,
-  renderTurnGroupText,
-  renderWorkingEntryText,
-  renderZone1Text,
-  renderZone2Text,
-} from "../compiler/render.js";
-import {
-  collectCompactedTurnIds,
-  collectStage1Masks,
-  hasToolMask,
-  renderMaskedTurnText,
-  uncompactedTurnIds,
-} from "../compiler/working-view.js";
 import type {
   PrefixTelemetry,
   PrepareBlockReason,
@@ -73,17 +59,14 @@ import {
   asRequestId,
   asTaskId,
   type LessonId,
-  makeArchiveRef,
   type PinId,
   type ProposalId,
   type RestoreId,
   type SessionId,
   type StubId,
   type TaskId,
-  type ToolCallId,
   type TurnId,
 } from "../domain/ids.js";
-import { PROVISIONAL_MARKER } from "../domain/model-text.js";
 import type { RequestProjection } from "../domain/projection.js";
 import {
   createStateSnapshot,
@@ -683,242 +666,38 @@ export class ContextSession<TWireRequest = unknown> {
     harnessHeader: HarnessHeader,
     pendingInput?: readonly TextBlock[],
   ): Promise<void> {
-    const state = this.currentState;
-    const texts: string[] = [renderZone1Text(harnessHeader)];
-
-    if (state.livingPlan !== null) {
-      texts.push(
-        renderZone2Text({
-          revision: state.livingPlan.revision,
-          content: state.livingPlan.content,
-        }),
-      );
-    }
-
-    for (const pin of state.pins.values()) {
-      if (pin.status !== "active") continue;
-      if (pin.placement === "consolidated") {
-        texts.push(renderPinLine(pin));
-      } else if (pin.createdTaskId === state.activeTaskId) {
-        texts.push(
-          renderWorkingEntryText({
-            kind: "in_place_pin",
-            pinId: pin.pinId,
-            pinKind: pin.kind,
-            content: pin.content,
-            ...(pin.authority !== undefined
-              ? { authority: pin.authority }
-              : {}),
-            ...(pin.provenance.sourceTurnId !== undefined
-              ? { sourceTurnId: pin.provenance.sourceTurnId }
-              : {}),
-          }),
-        );
-      }
-    }
-
-    for (const lesson of state.lessons.values()) {
-      if (lesson.status === "active") {
-        texts.push(renderLessonLine(lesson));
-      }
-    }
-
-    for (const stub of state.stubs.values()) {
-      if (stub.status === "active") {
-        texts.push(renderStubLine(stub));
-      }
-    }
-
-    if (state.activeTaskId !== null) {
-      const activeTaskId = state.activeTaskId;
-      const masks = collectStage1Masks(state, activeTaskId);
-
-      const activeTask = state.tasks.get(activeTaskId);
-      if (activeTask !== undefined) {
-        for (const turnId of activeTask.turnIds) {
-          const rec = state.turns.get(turnId);
-          if (rec === undefined) continue;
-          texts.push(renderMaskedTurnText(rec.turnGroup, masks, turnId));
-        }
-      }
-
-      for (const comp of state.compactions) {
-        if (comp.taskId !== activeTaskId) continue;
-        texts.push(
-          renderWorkingEntryText({
-            kind: "compaction_summary",
-            compactionId: comp.compactionId,
-            summaryText: comp.summaryText,
-            provenanceTurnIds: comp.provenanceTurnIds,
-            epistemicStatus: "derived",
-          }),
-        );
-      }
-
-      for (const restored of state.restoredSpans) {
-        if (restored.taskId !== activeTaskId) continue;
-        texts.push(
-          renderWorkingEntryText({
-            kind: "restored_span",
-            restoreId: restored.restoreId,
-            archiveRef: restored.archiveRef,
-            sourceTaskId: restored.sourceTaskId,
-            content: restored.content,
-          }),
-        );
-      }
-
-      if (state.approvalMode === "provisional") {
-        for (const prop of state.proposals.values()) {
-          if (
-            prop.status === "proposed" &&
-            prop.createdTaskId === activeTaskId
-          ) {
-            const content =
-              prop.payload.kind === "plan"
-                ? `${prop.payload.content} (reason: ${prop.payload.reason})`
-                : prop.payload.content;
-            texts.push(
-              renderWorkingEntryText({
-                kind: "provisional_proposal",
-                proposalId: prop.proposalId,
-                proposalKind: prop.kind,
-                marker: PROVISIONAL_MARKER,
-                content,
-              }),
-            );
-          }
-        }
-      }
-    }
-
-    if (pendingInput !== undefined && pendingInput.length > 0) {
-      texts.push(
-        renderWorkingEntryText({
-          kind: "pending_input",
-          content: pendingInput,
-        }),
-      );
-    }
-
-    await this.tokenCache.prime(this.tokenCacheKey, texts, (t) =>
-      this.provider.countTokens(t),
+    await this.tokenCache.prime(
+      this.tokenCacheKey,
+      collectCompilationCountTexts(
+        this.currentState,
+        harnessHeader,
+        pendingInput,
+      ),
+      (t) => this.provider.countTokens(t),
     );
   }
 
   private async primeForStage1Masking(
     maskableTurnClassifier?: MaskableTurnClassifier,
   ): Promise<void> {
-    const state = this.currentState;
-    if (state.activeTaskId === null || state.sessionId === null) return;
-    const activeTaskId = state.activeTaskId;
-    const activeTask = state.tasks.get(activeTaskId);
-    if (activeTask === undefined) return;
-
-    const visibleTurnIds = uncompactedTurnIds(
-      activeTask.turnIds,
-      collectCompactedTurnIds(state, activeTaskId),
+    const counts = collectStage1CountTexts(
+      this.currentState,
+      maskableTurnClassifier,
     );
-    const staleCount = Math.max(
-      0,
-      visibleTurnIds.length - state.budget.maskRecencyTurns,
-    );
-    const staleTurnSet = new Set<TurnId>(visibleTurnIds.slice(0, staleCount));
+    if (counts === null) return;
 
-    const existingMasks = collectStage1Masks(state, activeTaskId);
-
-    const rawContents: string[] = [];
-    const placeholderPairs: (
-      | {
-          readonly kind: "tool_result";
-          readonly turnId: TurnId;
-          readonly toolCallId: ToolCallId;
-          readonly content: string;
-        }
-      | {
-          readonly kind: "user_turn";
-          readonly turnId: TurnId;
-          readonly content: string;
-          readonly label?: string;
-        }
-    )[] = [];
-
-    for (const turnId of visibleTurnIds) {
-      const rec = state.turns.get(turnId);
-      if (rec === undefined) continue;
-      rawContents.push(
-        renderMaskedTurnText(rec.turnGroup, existingMasks, turnId),
-      );
-
-      if (!staleTurnSet.has(turnId)) {
-        continue;
-      }
-
-      if (rec.turnGroup.kind === "user_turn") {
-        if (
-          maskableTurnClassifier !== undefined &&
-          !existingMasks.userTurnMasks.has(turnId)
-        ) {
-          const classified = maskableTurnClassifier(rec.turnGroup);
-          if (classified) {
-            const rawText = renderTurnGroupText(rec.turnGroup);
-            rawContents.push(rawText);
-            const label =
-              typeof classified === "object" ? classified.label : undefined;
-            placeholderPairs.push({
-              kind: "user_turn",
-              turnId,
-              content: rawText,
-              ...(label !== undefined ? { label } : {}),
-            });
-          }
-        }
-        continue;
-      }
-
-      if (rec.turnGroup.kind !== "tool_exchange") {
-        continue;
-      }
-      for (const result of rec.turnGroup.toolResults) {
-        if (hasToolMask(existingMasks, turnId, result.toolCallId)) continue;
-        rawContents.push(result.content);
-        placeholderPairs.push({
-          kind: "tool_result",
-          turnId,
-          toolCallId: result.toolCallId,
-          content: result.content,
-        });
-      }
-    }
-
-    await this.tokenCache.prime(this.tokenCacheKey, rawContents, (t) =>
+    await this.tokenCache.prime(this.tokenCacheKey, counts.rawTexts, (t) =>
       this.provider.countTokens(t),
     );
 
-    if (placeholderPairs.length === 0) return;
+    if (counts.placeholderCount === 0) return;
 
-    const lookup = this.tokenCache.createSyncLookup(this.tokenCacheKey);
-    const placeholders: string[] = [];
-    for (const item of placeholderPairs) {
-      const originalTokens = lookup(item.content);
-      if (item.kind === "user_turn") {
-        const ref = makeArchiveRef(state.sessionId, activeTaskId, item.turnId);
-        placeholders.push(
-          formatUserTurnMaskPlaceholder(originalTokens, ref, item.label),
-        );
-      } else {
-        const ref = makeArchiveRef(
-          state.sessionId,
-          activeTaskId,
-          item.turnId,
-          item.toolCallId,
-        );
-        placeholders.push(formatMaskPlaceholder(originalTokens, ref));
-      }
-    }
-
-    await this.tokenCache.prime(this.tokenCacheKey, placeholders, (t) =>
-      this.provider.countTokens(t),
+    await this.tokenCache.prime(
+      this.tokenCacheKey,
+      counts.placeholderTexts(
+        this.tokenCache.createSyncLookup(this.tokenCacheKey),
+      ),
+      (t) => this.provider.countTokens(t),
     );
   }
 

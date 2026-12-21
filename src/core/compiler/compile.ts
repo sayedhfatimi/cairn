@@ -10,14 +10,13 @@ import type {
   ZoneTokenBreakdown,
 } from "../domain/advisories.js";
 import { resolveZone4NudgeThreshold } from "../domain/budget.js";
-import type { ProposalPayload } from "../domain/entities.js";
 import { InvariantViolationError } from "../domain/errors.js";
 import type { ToolCallId, TurnId } from "../domain/ids.js";
 import {
   assertNoOrphanedToolBlocks,
   validateAtomicTurnGroup,
 } from "../domain/invariants.js";
-import { CAIRN_TOOL_NAMES, PROVISIONAL_MARKER } from "../domain/model-text.js";
+import { CAIRN_TOOL_NAMES } from "../domain/model-text.js";
 import type {
   MaskedToolOverlay,
   MaskedTurnOverlay,
@@ -49,7 +48,11 @@ import {
   collectCompactedTurnIds,
   collectStage1Masks,
   compactionAnchorSeq,
+  compactionSummaryEntry,
+  inPlacePinEntry,
   isActiveInPlacePin,
+  provisionalProposalEntry,
+  restoredSpanEntry,
   type Stage1Masks,
 } from "./working-view.js";
 
@@ -95,17 +98,6 @@ export type CompileProjectionResult =
       readonly telemetry: PrefixTelemetry;
       readonly advisories: readonly RequestAdvisory[];
     };
-
-function formatProposalContent(payload: ProposalPayload): string {
-  switch (payload.kind) {
-    case "pin":
-      return payload.content;
-    case "lesson":
-      return payload.content;
-    case "plan":
-      return `${payload.content} (reason: ${payload.reason})`;
-  }
-}
 
 function applyMaskOverlayToTurnGroup(
   group: AtomicTurnGroup,
@@ -191,13 +183,7 @@ function buildZone4(
       if (comp.taskId !== activeTaskId) continue;
       entries.push({
         sortSeq: compactionAnchorSeq(state, comp),
-        entry: {
-          kind: "compaction_summary",
-          compactionId: comp.compactionId,
-          summaryText: comp.summaryText,
-          provenanceTurnIds: comp.provenanceTurnIds,
-          epistemicStatus: "derived",
-        },
+        entry: compactionSummaryEntry(comp),
       });
     }
 
@@ -230,18 +216,7 @@ function buildZone4(
       if (isActiveInPlacePin(pin, activeTaskId)) {
         entries.push({
           sortSeq: pin.createdSeq,
-          entry: {
-            kind: "in_place_pin",
-            pinId: pin.pinId,
-            pinKind: pin.kind,
-            content: pin.content,
-            ...(pin.authority !== undefined
-              ? { authority: pin.authority }
-              : {}),
-            ...(pin.provenance.sourceTurnId !== undefined
-              ? { sourceTurnId: pin.provenance.sourceTurnId }
-              : {}),
-          },
+          entry: inPlacePinEntry(pin),
         });
       }
     }
@@ -250,13 +225,7 @@ function buildZone4(
       if (restored.taskId !== activeTaskId) continue;
       entries.push({
         sortSeq: restored.createdSeq,
-        entry: {
-          kind: "restored_span",
-          restoreId: restored.restoreId,
-          archiveRef: restored.archiveRef,
-          sourceTaskId: restored.sourceTaskId,
-          content: restored.content,
-        },
+        entry: restoredSpanEntry(restored),
       });
     }
 
@@ -268,13 +237,7 @@ function buildZone4(
         ) {
           entries.push({
             sortSeq: proposal.createdSeq,
-            entry: {
-              kind: "provisional_proposal",
-              proposalId: proposal.proposalId,
-              proposalKind: proposal.kind,
-              marker: PROVISIONAL_MARKER,
-              content: formatProposalContent(proposal.payload),
-            },
+            entry: provisionalProposalEntry(proposal),
           });
         }
       }

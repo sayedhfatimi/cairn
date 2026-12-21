@@ -1,5 +1,14 @@
-import type { CompactionRecord, MaskTarget, Pin } from "../domain/entities.js";
+import type {
+  CompactionRecord,
+  MaskTarget,
+  Pin,
+  Proposal,
+  ProposalPayload,
+  RestoredSpan,
+} from "../domain/entities.js";
 import type { TaskId, ToolCallId, TurnId } from "../domain/ids.js";
+import { PROVISIONAL_MARKER } from "../domain/model-text.js";
+import type { WorkingMaterialEntry } from "../domain/projection.js";
 import type { CanonicalSessionState } from "../domain/state.js";
 import type { AtomicTurnGroup } from "../domain/types.js";
 import { renderTurnGroupText } from "./render.js";
@@ -160,4 +169,67 @@ export function isActiveInPlacePin(pin: Pin, taskId: TaskId | null): boolean {
     pin.placement === "in-place" &&
     pin.createdTaskId === taskId
   );
+}
+
+// Zone 4 entries for one record each, shared by `compileProjection` and the token-count
+// enumeration so both see the same entry (and so the same rendered text).
+
+export function compactionSummaryEntry(
+  comp: CompactionRecord,
+): WorkingMaterialEntry {
+  return {
+    kind: "compaction_summary",
+    compactionId: comp.compactionId,
+    summaryText: comp.summaryText,
+    provenanceTurnIds: comp.provenanceTurnIds,
+    epistemicStatus: "derived",
+  };
+}
+
+export function inPlacePinEntry(pin: Pin): WorkingMaterialEntry {
+  return {
+    kind: "in_place_pin",
+    pinId: pin.pinId,
+    pinKind: pin.kind,
+    content: pin.content,
+    ...(pin.authority !== undefined ? { authority: pin.authority } : {}),
+    ...(pin.provenance.sourceTurnId !== undefined
+      ? { sourceTurnId: pin.provenance.sourceTurnId }
+      : {}),
+  };
+}
+
+export function restoredSpanEntry(
+  restored: RestoredSpan,
+): WorkingMaterialEntry {
+  return {
+    kind: "restored_span",
+    restoreId: restored.restoreId,
+    archiveRef: restored.archiveRef,
+    sourceTaskId: restored.sourceTaskId,
+    content: restored.content,
+  };
+}
+
+function formatProposalContent(payload: ProposalPayload): string {
+  switch (payload.kind) {
+    case "pin":
+      return payload.content;
+    case "lesson":
+      return payload.content;
+    case "plan":
+      return `${payload.content} (reason: ${payload.reason})`;
+  }
+}
+
+export function provisionalProposalEntry(
+  proposal: Proposal,
+): WorkingMaterialEntry {
+  return {
+    kind: "provisional_proposal",
+    proposalId: proposal.proposalId,
+    proposalKind: proposal.kind,
+    marker: PROVISIONAL_MARKER,
+    content: formatProposalContent(proposal.payload),
+  };
 }
