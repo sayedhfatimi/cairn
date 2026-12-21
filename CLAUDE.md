@@ -8,7 +8,7 @@ Specs, plans, decisions, trackers, and session logs live in `dev-vault` under `p
 
 - Project home: `~/Projects/dev-vault/projects/cairn/cairn.md`
 - Design spec: `~/Projects/dev-vault/projects/cairn/specs/2026-12-18-embeddable-context-manager.md`
-- Active implementation plan: `~/Projects/dev-vault/projects/cairn/plans/2026-12-19-cairn-v1.md`
+- Open work (issue tracker): `~/Projects/dev-vault/projects/cairn/issues/open.md`
 - Standing rules: `~/Projects/dev-vault/_shared/working-rules.md`
 
 ## Tooling & quality gate

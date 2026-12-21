@@ -77,7 +77,7 @@
   },
   "scripts": {
     "build": "rm -rf dist && tsc --project ./tsconfig.build.json",
-    "prepublishOnly": "npm run build",
+    "prepublishOnly": "bun run build",
     "typecheck": "tsc --noEmit && tsc --noEmit --project ./tsconfig.core.json",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",

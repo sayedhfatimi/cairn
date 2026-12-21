@@ -2,6 +2,44 @@
 
 All notable changes to `@sayedhfatimi/cairn` are documented in this file.
 
+## Unreleased
+
+### Core (`@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core`)
+
+Refactor pass 1, public surface: additive exports for host harness plugins, named types and two renames with deprecated aliases. No behaviour change: model-visible text, persisted formats and id order are byte-identical (pinned by the new golden tests).
+
+- **Harness primitives (`ids.ts`, `budget.ts`, `cache-pricing.ts`, `harness-cursor.ts`, `keyed-mutex.ts`, `passthrough-adapter.ts`):**
+  - `sanitizeIdSegment(raw, fallback = "id")`: trims a host id and replaces `/` with `_` (falls back when empty).
+  - `sanitizeBudgetPatch(raw)`: keeps only known `BudgetConfig` keys with finite values `>= 0` (integers for `maskRecencyTurns` / `compactionKeepRecentTurns`); `{}` for non-objects, arrays and `null`. It shares one key table with `validateBudgetConfig()`, whose check order and messages are unchanged.
+  - `KeyedMutex` (`run(key, fn)`: FIFO per key, concurrent across keys, a rejection does not block the queue).
+  - `inferCacheWriteToReadRatio(modelId)`: multi-vendor cache write/read pricing table (Claude 5.x 25, Claude 3.x/4.x 12.5, GPT-5/o3/o4 and Gemini Flash 10, GPT-4o 2, otherwise 4). `inferAnthropicCacheWriteToReadRatio` is unchanged.
+  - `ProjectionPassthroughAdapter<TId>` and `ProjectionPassthroughAdapterOptions<TId>`: a `ProviderAdapter<RequestProjection>` for hosts that serialize themselves (identity `serialize()`, ~4 chars per token).
+  - `HarnessCursorBase`, `isNonNegativeInt`, `readNonNegativeInt`, `hasValidNudgeAnchor`.
+- **Model-visible constants (`model-text.ts`):**
+  - `CAIRN_TOOL_NAMES` / `CairnToolName`: the ten `cairn_*` tool names, in plugin registration order.
+  - `PROVISIONAL_MARKER` (`ProvisionalProposalWorkingEntry.marker` is typed from it).
+  - `formatRestoreToolResult(ref, content)` (the `cairn_restore` result text, `(empty)` when there is no content) and `extractLegacyRestoreIds(text)`.
+  - Restore-output labels recognised by `isRestoredArchiveOutput()`: `RESTORE_TOOL_RESULT_LABEL`, `RESTORE_TOOL_RESULT_READ_ONLY_TAG`, `LEGACY_RESTORE_ID_TAG`, `RESTORED_ARCHIVE_LABEL`, `FILTERED_ARCHIVE_LABEL`.
+- **Renderers (`compiler/render.ts`):** `renderZone1Text`, `renderZone2Text`, `renderPinLine`, `renderLessonLine`, `renderStubLine`, `renderTurnGroupText`, `renderWorkingEntryText`. **Deprecated:** `formatZone1ForCounting`, `formatZone2ForCounting`, `formatPinForCounting`, `formatLessonForCounting`, `formatStubForCounting`, `formatTurnGroupForCounting`, `formatWorkingEntryForCounting` (the same functions under their old names).
+- **Union tuples:** `APPROVAL_MODES`, `COLD_CACHE_MODES`, `CONTROLLER_MODES`, `EPISTEMIC_AUTHORITIES`, `PIN_KINDS`, `PIN_STATUSES`, `PIN_PLACEMENTS`, `LESSON_STATUSES`, `TASK_STATUSES`, `TASK_STUB_OUTCOMES`, `TASK_STUB_STATUSES`, `PROPOSAL_KINDS`, `PROPOSAL_STATUSES`, `MASK_TARGET_KINDS` (each union type is now derived from its tuple; members unchanged) and the guard `isOneOf(values, value)`.
+- **Named types:**
+  - `LessonStatus`, `TaskStubStatus`, `TaskCloseOutcome`, `ProposalResolution`.
+  - `InitialPlanSpec`, `IngestedProposalSpec` (`HandoffIngestedEvent.stub` is now typed as the existing `RangeStubSpec`, same shape), `ColdCacheNotice` (base of `ColdCacheAdvisory` / `ColdCacheConfirmation`).
+  - `SessionDependencies<TWireRequest>`, shared by `OpenSessionOptions` and `ResumeSessionOptions` (shapes unchanged).
+  - `ContextSession` parameter types: `PinParams`, `ProposePinParams`, `ProposeDistilledPinParams`, `ProposeLessonOptions`, `ApproveProposalEdits`, `UnpinOptions`, `SupersedePinReplacement`, `AddLessonOptions`, `CompactWorkingMaterialOptions` (now a real exported type, as the 0.6.0 notes already named it), `CloseTaskOptions`, `ConsolidatePinsOptions`, `IngestHandoffSessionOptions`.
+  - `SessionInspection` (the `inspect()` / `inspectSession()` result). **Deprecated:** `SessionSnapshot`, now a type alias of `SessionInspection` (so it can no longer be augmented as an interface).
+- **Internal moves (no export added or removed):** projection types now live in `domain/projection.ts`, advisory and telemetry types in `domain/advisories.ts`; `domain/types.ts` no longer re-exports the error classes (import them from `./core` or `domain/errors.ts`).
+
+### Adapters
+
+- **`@sayedhfatimi/cairn/adapters/summarizers`:** `SummarizerBudgetOptions` (the four output/input budget options shared by `LlmSummarizerOptions` and `BaseFetchSummarizerOptions`).
+- **`@sayedhfatimi/cairn/adapters/memory`:** `DeterministicSummarizer.calls` entries are now a union discriminated by `op` (`input` is `CompactSpanInput`, `DistillPinInput` or `ConsolidationDraftInput` instead of `unknown`).
+
+### Tooling
+
+- `prepublishOnly` runs `bun run build`.
+- **Verification:** golden tests pin every wire adapter's `serialize()` output, the model-visible zone, advisory, restore and summarizer text, and the JSONL / snapshot / SQLite / handoff formats written by 0.8.1 (`tests/golden/`); 187 tests, Biome + `tsc` + `tsc.core` clean.
+
 ## 0.8.1 (2026-12-21)
 
 ### Core (`@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core`)
