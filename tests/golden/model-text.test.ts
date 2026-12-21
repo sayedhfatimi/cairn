@@ -64,6 +64,20 @@ const expectedAll = UPDATE_GOLDENS
   ? undefined
   : (readJsonFixture(FIXTURE) as Record<string, unknown>);
 
+/** Marks `undefined` values so a present-but-undefined key never equals an omitted one. */
+const UNDEFINED_MARKER = "__golden_undefined__";
+
+/**
+ * Exact JSON form of a golden value: key order is kept (JSON.parse of the fixture keeps
+ * the order it was written in) and `undefined`-valued keys or array slots show up as
+ * `UNDEFINED_MARKER` instead of being dropped, which `toEqual` would ignore.
+ */
+function exactJson(value: unknown): string | undefined {
+  return JSON.stringify(value, (_key, v: unknown) =>
+    v === undefined ? UNDEFINED_MARKER : v,
+  );
+}
+
 function golden(key: string, actual: unknown): void {
   visited.add(key);
   if (UPDATE_GOLDENS) {
@@ -73,7 +87,7 @@ function golden(key: string, actual: unknown): void {
   }
   expect(expectedAll).toBeDefined();
   expect(Object.hasOwn(expectedAll ?? {}, key)).toBe(true);
-  expect(actual).toEqual(expectedAll?.[key]);
+  expect(exactJson(actual)).toBe(exactJson(expectedAll?.[key]));
 }
 
 const countByChars = (text: string): number => Math.ceil(text.length / 4);
@@ -722,6 +736,15 @@ describe("golden: fetch summarizer factories", () => {
     }
 
     golden("summarizer.fetch.requests", result);
+  });
+});
+
+describe("golden: exact comparison helper", () => {
+  test("pins key order and present-but-undefined keys", () => {
+    expect(exactJson({ a: 1, b: 2 })).not.toBe(exactJson({ b: 2, a: 1 }));
+    expect(exactJson({ a: 1, b: undefined })).not.toBe(exactJson({ a: 1 }));
+    expect(exactJson([undefined])).not.toBe(exactJson([null]));
+    expect(exactJson({ a: [1, "x"] })).toBe(exactJson({ a: [1, "x"] }));
   });
 });
 
