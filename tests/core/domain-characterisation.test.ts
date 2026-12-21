@@ -13,8 +13,12 @@ import { DEFAULT_BUDGET_CONFIG } from "../../src/core/domain/budget.js";
 import type { CanonicalEvent } from "../../src/core/domain/events.js";
 import {
   type ArchiveRef,
+  asConsolidationId,
+  asLessonId,
   asPinId,
+  asProposalId,
   asSessionId,
+  asStubId,
   asTaskId,
   asToolCallId,
   asTurnId,
@@ -24,6 +28,7 @@ import {
 } from "../../src/core/domain/ids.js";
 import {
   createStateSnapshot,
+  isValidStateSnapshot,
   restoreStateFromSnapshot,
 } from "../../src/core/domain/snapshot.js";
 import { createInitialState, fold } from "../../src/core/domain/state.js";
@@ -38,6 +43,8 @@ import {
   snapshotCases,
   snapshotErrorCases,
   snapshotVerdict,
+  TASK_0,
+  TASK_1,
 } from "./domain-characterisation.cases.js";
 
 const FIXTURE = join(
@@ -204,5 +211,213 @@ describe("fold edge cases outside the fixture", () => {
       type: "BogusEvent",
     } as unknown as CanonicalEvent;
     expect(() => fold(full, unknown)).toThrow(TypeError);
+  });
+});
+
+describe("fold paths found by the pass-1 reviews", () => {
+  test("optional sourceTurnId: absent stays absent, stray initialPlan field is dropped", () => {
+    const opened = apply(createInitialState(), {
+      type: "SessionOpened",
+      sessionId: SESSION,
+      approvalMode: "strict",
+      coldCacheMode: "advisory",
+      budget: DEFAULT_BUDGET_CONFIG,
+      initialPlan: {
+        content: "c",
+        reason: "r",
+        sourceTaskId: TASK_0,
+        sourceTurnId: "stray",
+      } as never,
+    });
+    expect(Object.keys(opened.livingPlan ?? {})).toEqual([
+      "revision",
+      "content",
+      "reason",
+      "sourceTaskId",
+      "epistemicStatus",
+      "updatedAt",
+      "updatedSeq",
+    ]);
+    const updated = apply(opened, {
+      type: "PlanUpdated",
+      content: "c2",
+      reason: "r2",
+      sourceTaskId: TASK_0,
+      sourceTurnId: undefined,
+    } as never);
+    expect(updated.livingPlan?.revision).toBe(2);
+    expect("sourceTurnId" in (updated.livingPlan ?? {})).toBe(false);
+
+    const base = buildBaseState();
+    const withPlanProposal = apply(base, {
+      type: "ProposalCreated",
+      proposalId: asProposalId("prop-plan-2"),
+      payload: { kind: "plan", content: "p", reason: "q" },
+      provenance: { sourceTaskId: TASK_1 },
+      createdTaskId: TASK_1,
+    });
+    const approved = apply(withPlanProposal, {
+      type: "ProposalResolved",
+      proposalId: asProposalId("prop-plan-2"),
+      decision: "approved",
+      appliedArtifact: { kind: "plan" },
+    });
+    expect(approved.livingPlan).toEqual({
+      revision: 2,
+      content: "p",
+      reason: "q",
+      sourceTaskId: TASK_1,
+      epistemicStatus: "authoritative",
+      updatedAt: approved.livingPlan?.updatedAt as number,
+      updatedSeq: approved.lastSeq,
+    });
+  });
+
+  test("explicit undefined optional event fields fold like omitted ones", () => {
+    const base = buildBaseState();
+    const viaUndefined = apply(base, {
+      type: "LessonAdded",
+      lessonId: asLessonId("lesson-u"),
+      content: "L",
+      tokenCount: 1,
+      sourceTaskId: TASK_1,
+      provenance: undefined,
+      replacesLessonIds: undefined,
+    } as never);
+    expect(
+      Object.keys(viaUndefined.lessons.get(asLessonId("lesson-u")) ?? {}),
+    ).toEqual([
+      "lessonId",
+      "content",
+      "tokenCount",
+      "status",
+      "epistemicStatus",
+      "sourceTaskId",
+      "createdAt",
+      "createdSeq",
+    ]);
+    const pin = apply(base, {
+      type: "PinCreated",
+      pinId: asPinId("pin-u"),
+      kind: "verbatim",
+      content: "P",
+      placement: "consolidated",
+      provenance: { sourceTaskId: TASK_1 },
+      createdTaskId: TASK_1,
+      actor: undefined,
+    } as never).pins.get(asPinId("pin-u"));
+    expect(pin && "authority" in pin).toBe(false);
+  });
+
+  test("new pins and proposals never share provenance or payload with the event", () => {
+    const base = buildBaseState();
+    const provenance = { sourceTaskId: TASK_1 };
+    const payload = {
+      kind: "pin" as const,
+      pinKind: "verbatim" as const,
+      content: "x",
+    };
+    const state = apply(
+      base,
+      {
+        type: "PinCreated",
+        pinId: asPinId("pin-a"),
+        kind: "verbatim",
+        content: "P",
+        placement: "consolidated",
+        provenance,
+        createdTaskId: TASK_1,
+      },
+      {
+        type: "ProposalCreated",
+        proposalId: asProposalId("prop-a"),
+        payload,
+        provenance,
+        createdTaskId: TASK_1,
+      },
+    );
+    expect(state.pins.get(asPinId("pin-a"))?.provenance).not.toBe(provenance);
+    const proposal = state.proposals.get(asProposalId("prop-a"));
+    expect(proposal?.payload).not.toBe(payload);
+    expect(proposal?.provenance).not.toBe(provenance);
+  });
+
+  test("first failing check wins when several fail at once", () => {
+    const base = buildBaseState();
+    const human = buildBaseState("human");
+    const merged = (pinId: string) => ({
+      pinId: asPinId(pinId),
+      kind: "verbatim" as const,
+      content: "M",
+      provenance: { sourceTaskId: TASK_1 },
+      createdTaskId: TASK_1,
+      mergedFrom: [asPinId("pin-human")],
+    });
+    const consolidate = (over: object) => () =>
+      fold(
+        base,
+        next(base, {
+          type: "ConsolidationCommitted",
+          consolidationId: asConsolidationId("cons-m"),
+          sourcePinIds: [asPinId("pin-human")],
+          mergedPins: [merged("pin-m")],
+          ...over,
+        } as never),
+      );
+    expect(
+      describeError(
+        consolidate({
+          mergedPins: [merged("pin-model")],
+          rolledUpStubIds: [asStubId("stub-missing")],
+        }),
+      ),
+    ).toBe('InvariantViolationError: Duplicate PinId "pin-model".');
+    expect(
+      describeError(
+        consolidate({ mergedPins: [merged("pin-m"), merged("pin-m")] }),
+      ),
+    ).toBe('InvariantViolationError: Duplicate PinId "pin-m".');
+    expect(
+      describeError(
+        consolidate({
+          rolledUpStubIds: [asStubId("stub-0"), asStubId("stub-0")],
+          rangeStub: {
+            stubId: asStubId("stub-r"),
+            summaryLine: "R",
+            archiveRefs: [],
+          },
+        }),
+      ),
+    ).toBe(
+      'InvariantViolationError: Cannot roll up stub "stub-0": missing or already rolled up.',
+    );
+    expect(
+      describeError(() =>
+        fold(
+          human,
+          next(human, {
+            type: "PinCreated",
+            pinId: asPinId("pin-human"),
+            kind: "verbatim",
+            content: "",
+            placement: "consolidated",
+            provenance: { sourceTaskId: TASK_1 },
+            createdTaskId: TASK_1,
+            actor: "model_autonomous",
+          }),
+        ),
+      ),
+    ).toBe(
+      'InvariantViolationError: Autonomous pin creation is disabled in controllerMode "human" (requires "autonomous").',
+    );
+  });
+
+  test("snapshot with non-array tasks and a set activeTaskId is rejected", () => {
+    const snap = JSON.parse(
+      JSON.stringify(createStateSnapshot(buildFullState(), 0)),
+    ) as { state: Record<string, unknown> };
+    expect(snap.state.activeTaskId).toBe("task-2");
+    snap.state.tasks = "not-an-array";
+    expect(isValidStateSnapshot(snap)).toBe(false);
   });
 });
