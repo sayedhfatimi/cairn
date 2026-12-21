@@ -237,16 +237,17 @@ function newProposal(
 
 function applyLessonAddition(
   state: CanonicalSessionState,
-  params: {
-    readonly lessonId: LessonId;
-    readonly content: string;
-    readonly tokenCount: number;
-    readonly sourceTaskId: TaskId;
-    readonly provenance?: Lesson["provenance"];
-    readonly replacesLessonIds?: readonly LessonId[];
-    readonly timestamp: number;
-    readonly seq: number;
-  },
+  params: Pick<
+    LessonAddedEvent,
+    | "lessonId"
+    | "content"
+    | "tokenCount"
+    | "sourceTaskId"
+    | "provenance"
+    | "replacesLessonIds"
+    | "timestamp"
+    | "seq"
+  >,
 ): ReadonlyMap<LessonId, Lesson> {
   assertNonEmptyString(params.content, "Lesson content");
   if (state.lessons.has(params.lessonId)) {
@@ -1017,19 +1018,7 @@ function foldLessonAdded(
   state: CanonicalSessionState,
   event: LessonAddedEvent,
 ): CanonicalSessionState {
-  const e: LessonAddedEvent = event;
-  const nextLessons = applyLessonAddition(state, {
-    lessonId: e.lessonId,
-    content: e.content,
-    tokenCount: e.tokenCount,
-    sourceTaskId: e.sourceTaskId,
-    ...(e.provenance !== undefined ? { provenance: e.provenance } : {}),
-    ...(e.replacesLessonIds !== undefined
-      ? { replacesLessonIds: e.replacesLessonIds }
-      : {}),
-    timestamp: e.timestamp,
-    seq: e.seq,
-  });
+  const nextLessons = applyLessonAddition(state, event);
   return {
     ...state,
     lessons: nextLessons,
