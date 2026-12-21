@@ -53,6 +53,26 @@ export interface JsonlSessionStoreOptions {
 
 const SAFE_SESSION_FILENAME = /^[A-Za-z0-9._-]+$/;
 
+/** On-disk names: `<sessionId>.jsonl`, `<sessionId>.snapshot.json`, `<file>.lock`, `<lock>.reclaim`. */
+const SESSION_FILE_EXT = ".jsonl";
+const SNAPSHOT_FILE_EXT = ".snapshot.json";
+const LOCK_FILE_SUFFIX = ".lock";
+const RECLAIM_LOCK_SUFFIX = ".reclaim";
+
+/** A session id usable as a file stem: `[A-Za-z0-9._-]` only, not `.`, and no `..` anywhere. */
+function isSafeSessionFileStem(stem: string): boolean {
+  return (
+    SAFE_SESSION_FILENAME.test(stem) &&
+    stem !== "." &&
+    stem !== ".." &&
+    !stem.includes("..")
+  );
+}
+
+function errnoCode(err: unknown): string | undefined {
+  return (err as NodeJS.ErrnoException).code;
+}
+
 function delay(ms: number): Promise<void> {
   return new Promise((res) => {
     setTimeout(res, ms);
@@ -76,33 +96,28 @@ export class JsonlSessionStore implements SessionStore {
   }
 
   private sessionFilePath(sessionId: SessionId): string {
-    if (
-      !SAFE_SESSION_FILENAME.test(sessionId) ||
-      sessionId === "." ||
-      sessionId === ".." ||
-      sessionId.includes("..")
-    ) {
+    if (!isSafeSessionFileStem(sessionId)) {
       throw new InvariantViolationError(
         `Unsafe SessionId for JsonlSessionStore filename: "${sessionId}".`,
       );
     }
-    return join(this.directory, `${sessionId}.jsonl`);
+    return join(this.directory, `${sessionId}${SESSION_FILE_EXT}`);
   }
 
   private snapshotFilePath(sessionId: SessionId): string {
     const basePath = this.sessionFilePath(sessionId);
-    return `${basePath.slice(0, -".jsonl".length)}.snapshot.json`;
+    return `${basePath.slice(0, -SESSION_FILE_EXT.length)}${SNAPSHOT_FILE_EXT}`;
   }
 
   private async withFileLock<T>(
     filePath: string,
     fn: () => Promise<T>,
   ): Promise<T> {
-    const lockPath = `${filePath}.lock`;
+    const lockPath = `${filePath}${LOCK_FILE_SUFFIX}`;
     await mkdir(this.directory, { recursive: true });
 
     const lockToken = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-    const reclaimLockPath = `${lockPath}.reclaim`;
+    const reclaimLockPath = `${lockPath}${RECLAIM_LOCK_SUFFIX}`;
     const staleEnabled =
       Number.isFinite(this.lockStaleMs) && this.lockStaleMs > 0;
 
@@ -128,7 +143,7 @@ export class JsonlSessionStore implements SessionStore {
         acquired = true;
         break;
       } catch (err) {
-        const code = (err as NodeJS.ErrnoException).code;
+        const code = errnoCode(err);
         if (code !== "EEXIST") {
           throw err;
         }
@@ -192,7 +207,7 @@ export class JsonlSessionStore implements SessionStore {
     try {
       entries = await readdir(this.directory);
     } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
+      const code = errnoCode(err);
       if (code === "ENOENT") {
         return [];
       }
@@ -201,14 +216,9 @@ export class JsonlSessionStore implements SessionStore {
 
     const sessions: SessionId[] = [];
     for (const entry of entries) {
-      if (!entry.endsWith(".jsonl")) continue;
-      const base = entry.slice(0, -".jsonl".length);
-      if (
-        SAFE_SESSION_FILENAME.test(base) &&
-        base !== "." &&
-        base !== ".." &&
-        !base.includes("..")
-      ) {
+      if (!entry.endsWith(SESSION_FILE_EXT)) continue;
+      const base = entry.slice(0, -SESSION_FILE_EXT.length);
+      if (isSafeSessionFileStem(base)) {
         sessions.push(asSessionId(base));
       }
     }
@@ -237,7 +247,7 @@ export class JsonlSessionStore implements SessionStore {
     try {
       raw = await readFile(filePath, "utf8");
     } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
+      const code = errnoCode(err);
       if (code === "ENOENT") {
         return {
           hasHeader: false,
@@ -342,7 +352,7 @@ export class JsonlSessionStore implements SessionStore {
     try {
       raw = await readFile(snapPath, "utf8");
     } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
+      const code = errnoCode(err);
       if (code === "ENOENT") {
         return null;
       }
