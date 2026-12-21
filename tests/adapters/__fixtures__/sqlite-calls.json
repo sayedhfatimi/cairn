@@ -1,0 +1,91 @@
+[
+  {
+    "op": "exec",
+    "sql": "\nCREATE TABLE IF NOT EXISTS cairn_sessions (\n  session_id TEXT PRIMARY KEY NOT NULL,\n  created_at INTEGER NOT NULL,\n  updated_at INTEGER NOT NULL\n);\n\nCREATE TABLE IF NOT EXISTS cairn_events (\n  session_id TEXT NOT NULL,\n  seq INTEGER NOT NULL,\n  event_id TEXT NOT NULL,\n  event_type TEXT NOT NULL,\n  timestamp INTEGER NOT NULL,\n  payload_json TEXT NOT NULL,\n  PRIMARY KEY (session_id, seq)\n);\n\nCREATE TABLE IF NOT EXISTS cairn_snapshots (\n  session_id TEXT PRIMARY KEY NOT NULL,\n  seq INTEGER NOT NULL,\n  snapshot_version INTEGER NOT NULL,\n  created_at INTEGER NOT NULL,\n  payload_json TEXT NOT NULL\n);\n"
+  },
+  {
+    "op": "all",
+    "sql": "SELECT session_id FROM cairn_sessions ORDER BY session_id ASC"
+  },
+  {
+    "op": "all",
+    "sql": "SELECT COUNT(*) AS cnt FROM cairn_sessions WHERE session_id = ?",
+    "params": ["q"]
+  },
+  {
+    "op": "all",
+    "sql": "SELECT seq, payload_json FROM cairn_events WHERE session_id = ? ORDER BY seq ASC",
+    "params": ["q"]
+  },
+  {
+    "op": "all",
+    "sql": "SELECT seq, payload_json FROM cairn_events WHERE session_id = ? AND seq > ? ORDER BY seq ASC",
+    "params": ["q", 0]
+  },
+  {
+    "op": "all",
+    "sql": "SELECT payload_json FROM cairn_snapshots WHERE session_id = ?",
+    "params": ["q"]
+  },
+  {
+    "op": "run",
+    "sql": "INSERT INTO cairn_snapshots (session_id, seq, snapshot_version, created_at, payload_json)\n         VALUES (?, ?, ?, ?, ?)\n         ON CONFLICT(session_id) DO UPDATE SET\n           seq = excluded.seq,\n           snapshot_version = excluded.snapshot_version,\n           created_at = excluded.created_at,\n           payload_json = excluded.payload_json\n         WHERE excluded.seq >= cairn_snapshots.seq",
+    "params": [
+      "q",
+      1,
+      1,
+      5001,
+      "{\"snapshotVersion\":1,\"schemaVersion\":1,\"sessionId\":\"q\",\"seq\":1,\"anchorEventId\":\"ev-3\",\"createdAt\":5001,\"state\":{\"opened\":true,\"sessionId\":\"q\",\"approvalMode\":\"strict\",\"coldCacheMode\":\"advisory\",\"controllerMode\":\"human\",\"budget\":{\"outputReserve\":8192,\"lessonsCap\":1500,\"pinsSoftCap\":8000,\"minWorkingHeadroom\":16384,\"compactionThreshold\":48000,\"minReclaimTokens\":2000,\"maskRecencyTurns\":2,\"minMaskTargetTokens\":400,\"compactionKeepRecentTurns\":1,\"coldCacheThresholdTokens\":4000},\"lastSeq\":1,\"lastEventId\":\"ev-3\",\"activeTaskId\":\"task-1\",\"livingPlan\":null,\"planHistory\":[],\"tasks\":[[\"task-1\",{\"taskId\":\"task-1\",\"status\":\"active\",\"startedAt\":1000,\"startedSeq\":2,\"turnIds\":[]}]],\"taskOrder\":[\"task-1\"],\"turns\":[],\"pins\":[],\"lessons\":[],\"stubs\":[],\"proposals\":[],\"maskBatches\":[],\"compactions\":[],\"restoredSpans\":[],\"lastRequestAt\":null,\"lastPrefixFingerprint\":null,\"lastModelId\":null}}"
+    ]
+  },
+  { "op": "exec", "sql": "BEGIN IMMEDIATE" },
+  {
+    "op": "all",
+    "sql": "SELECT MAX(seq) AS max_seq FROM cairn_events WHERE session_id = ?",
+    "params": ["q"]
+  },
+  {
+    "op": "run",
+    "sql": "INSERT INTO cairn_sessions (session_id, created_at, updated_at)\n             VALUES (?, ?, ?)\n             ON CONFLICT(session_id) DO UPDATE SET updated_at = excluded.updated_at",
+    "params": ["q", 1001, 1002]
+  },
+  {
+    "op": "run",
+    "sql": "INSERT INTO cairn_events (session_id, seq, event_id, event_type, timestamp, payload_json)\n               VALUES (?, ?, ?, ?, ?, ?)",
+    "params": [
+      "q",
+      1,
+      "e1",
+      "TurnRecorded",
+      1001,
+      "{\"eventId\":\"e1\",\"seq\":1,\"timestamp\":1001,\"type\":\"TurnRecorded\",\"sessionId\":\"q\"}"
+    ]
+  },
+  {
+    "op": "run",
+    "sql": "INSERT INTO cairn_events (session_id, seq, event_id, event_type, timestamp, payload_json)\n               VALUES (?, ?, ?, ?, ?, ?)",
+    "params": [
+      "q",
+      2,
+      "e2",
+      "TurnRecorded",
+      1002,
+      "{\"eventId\":\"e2\",\"seq\":2,\"timestamp\":1002,\"type\":\"TurnRecorded\",\"sessionId\":\"q\"}"
+    ]
+  },
+  { "op": "exec", "sql": "COMMIT" },
+  { "op": "exec", "sql": "BEGIN IMMEDIATE" },
+  {
+    "op": "all",
+    "sql": "SELECT MAX(seq) AS max_seq FROM cairn_events WHERE session_id = ?",
+    "params": ["q"]
+  },
+  { "op": "exec", "sql": "COMMIT" },
+  { "op": "exec", "sql": "BEGIN IMMEDIATE" },
+  {
+    "op": "all",
+    "sql": "SELECT MAX(seq) AS max_seq FROM cairn_events WHERE session_id = ?",
+    "params": ["q"]
+  },
+  { "op": "exec", "sql": "ROLLBACK" }
+]
