@@ -32,9 +32,9 @@ import {
 import type { ConsolidationDiff } from "../ports/governance.js";
 import type { IdGenerator } from "../ports/runtime.js";
 import type { ConsolidationDraft } from "../ports/summarization.js";
-import { renderTurnGroupText } from "./compile.js";
 import { canonicalStringify } from "./fingerprint.js";
 import { isCairnRestoreToolName, isRestoredArchiveOutput } from "./masking.js";
+import { renderTurnGroupText } from "./render.js";
 
 export interface PlanCloseTaskInput {
   readonly state: CanonicalSessionState;

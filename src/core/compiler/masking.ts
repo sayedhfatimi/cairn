@@ -16,7 +16,7 @@ import {
   type UserTurnGroup,
 } from "../domain/types.js";
 import type { IdGenerator } from "../ports/runtime.js";
-import { renderTurnGroupText } from "./compile.js";
+import { renderTurnGroupText } from "./render.js";
 
 export interface Stage1CacheEconomics {
   /** Ratio of cache-write cost to cache-read cost (e.g. 25 for Claude 5.x, 12.5 for Claude 4.x). */

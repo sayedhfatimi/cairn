@@ -4,12 +4,11 @@ import type { AtomicTurnGroup, HarnessHeader } from "../domain/types.js";
 import { canonicalStringify } from "./fingerprint.js";
 import type { WorkingMaterialEntry, Zone2LivingPlan } from "./projection.js";
 
-/**
- * Canonical text renderers for model-visible zone content. The wire adapters send these
- * exact strings and `compileProjection` counts tokens over them, so their bytes are part
- * of the KV-cache prefix.
- */
+// Canonical text renderers for model-visible zone content. The wire adapters send these
+// exact strings and `compileProjection` counts tokens over them, so their bytes are part
+// of the KV-cache prefix.
 
+/** Zone 1 text: system prompt, standing rules, canonical JSON of the tool definitions. */
 export function renderZone1Text(header: HarnessHeader): string {
   const parts: string[] = [header.systemPrompt];
   if (header.standingRules !== undefined && header.standingRules.length > 0) {

@@ -5,13 +5,6 @@ import {
 import {
   type CompileProjectionResult,
   compileProjection,
-  renderLessonLine,
-  renderPinLine,
-  renderStubLine,
-  renderTurnGroupText,
-  renderWorkingEntryText,
-  renderZone1Text,
-  renderZone2Text,
 } from "../compiler/compile.js";
 import {
   exportHandoff as exportHandoffPure,
@@ -38,6 +31,15 @@ import {
   type Stage1MaskSkipReason,
 } from "../compiler/masking.js";
 import type { RequestProjection } from "../compiler/projection.js";
+import {
+  renderLessonLine,
+  renderPinLine,
+  renderStubLine,
+  renderTurnGroupText,
+  renderWorkingEntryText,
+  renderZone1Text,
+  renderZone2Text,
+} from "../compiler/render.js";
 import {
   type BudgetConfig,
   DEFAULT_BUDGET_CONFIG,
