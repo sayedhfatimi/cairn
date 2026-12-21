@@ -340,6 +340,68 @@ describe("fold paths found by the pass-1 reviews", () => {
     const proposal = state.proposals.get(asProposalId("prop-a"));
     expect(proposal?.payload).not.toBe(payload);
     expect(proposal?.provenance).not.toBe(provenance);
+
+    const supersedeProvenance = { sourceTaskId: TASK_1 };
+    const mergedProvenance = { sourceTaskId: TASK_1 };
+    const usageTelemetry = { inputTokens: 3, outputTokens: 1 };
+    const rangeArchiveRefs = [makeArchiveRef(SESSION, TASK_0)];
+    const later = apply(
+      state,
+      {
+        type: "PinSuperseded",
+        oldPinId: asPinId("pin-model"),
+        newPinId: asPinId("pin-model-b"),
+        newPinKind: "verbatim",
+        newContent: "Model pin b",
+        provenance: supersedeProvenance,
+        createdTaskId: TASK_1,
+        actor: "model_autonomous",
+      },
+      {
+        type: "TurnRecorded",
+        taskId: TASK_1,
+        turnGroup: {
+          kind: "user_turn",
+          turnId: asTurnId("turn-alias"),
+          content: [{ kind: "text", text: "hi" }],
+          timestamp: 9,
+        },
+        usageTelemetry,
+      },
+      {
+        type: "ConsolidationCommitted",
+        consolidationId: asConsolidationId("cons-alias"),
+        sourcePinIds: [asPinId("pin-human")],
+        mergedPins: [
+          {
+            pinId: asPinId("pin-merged-alias"),
+            kind: "verbatim",
+            content: "Merged",
+            provenance: mergedProvenance,
+            createdTaskId: TASK_1,
+            mergedFrom: [asPinId("pin-human")],
+          },
+        ],
+        rolledUpStubIds: [asStubId("stub-0")],
+        rangeStub: {
+          stubId: asStubId("stub-range-alias"),
+          summaryLine: "Range",
+          archiveRefs: rangeArchiveRefs,
+        },
+      },
+    );
+    const superseded = later.pins.get(asPinId("pin-model-b"));
+    expect(superseded?.provenance).toEqual(supersedeProvenance);
+    expect(superseded?.provenance).not.toBe(supersedeProvenance);
+    const merged = later.pins.get(asPinId("pin-merged-alias"));
+    expect(merged?.provenance).toEqual(mergedProvenance);
+    expect(merged?.provenance).not.toBe(mergedProvenance);
+    const turn = later.turns.get(asTurnId("turn-alias"));
+    expect(turn?.usageTelemetry).toEqual(usageTelemetry);
+    expect(turn?.usageTelemetry).not.toBe(usageTelemetry);
+    const rangeStub = later.stubs.get(asStubId("stub-range-alias"));
+    expect(rangeStub?.archiveRefs).toEqual(rangeArchiveRefs);
+    expect(rangeStub?.archiveRefs).not.toBe(rangeArchiveRefs);
   });
 
   test("first failing check wins when several fail at once", () => {
