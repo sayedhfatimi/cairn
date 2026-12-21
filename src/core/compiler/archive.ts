@@ -5,6 +5,7 @@ import {
   asRestoreId,
   parseArchiveRef,
   type TaskId,
+  type ToolCallId,
   type TurnId,
 } from "../domain/ids.js";
 import { FILTERED_ARCHIVE_LABEL } from "../domain/model-text.js";
@@ -65,7 +66,7 @@ function formatTurnGroupForRestore(
     return renderTurnGroupText(group);
   }
 
-  const toolNameByCallId = new Map<string, string>();
+  const toolNameByCallId = new Map<ToolCallId, string>();
   for (const use of group.toolUses) {
     toolNameByCallId.set(use.toolCallId, use.name);
   }

@@ -165,12 +165,24 @@ type PolicyPatch =
   | { readonly controllerMode: ControllerMode };
 
 /**
+ * The caller-provenance fields lesson and plan proposals read (the public option types
+ * accept a wider `Partial<PinProvenance>`; other fields are ignored).
+ */
+type SourceProvenanceInput = Partial<
+  Pick<PinProvenance, "sourceTaskId" | "sourceTurnId">
+>;
+
+/** The caller-provenance fields pins and pin proposals read. */
+type PinProvenanceInput = SourceProvenanceInput &
+  Partial<Pick<PinProvenance, "toolCallId" | "excerptRange">>;
+
+/**
  * `sourceTaskId` (the caller's, else `defaultTaskId`) plus the caller's `sourceTurnId`:
  * the provenance lesson and plan proposals record.
  */
 function buildSourceProvenance(
   defaultTaskId: TaskId,
-  provenance: Partial<PinProvenance> | undefined,
+  provenance: SourceProvenanceInput | undefined,
 ): PinProvenance {
   return {
     sourceTaskId: provenance?.sourceTaskId ?? defaultTaskId,
@@ -187,7 +199,7 @@ function buildSourceProvenance(
  */
 function buildPinProvenance(
   defaultTaskId: TaskId,
-  provenance: Partial<PinProvenance> | undefined,
+  provenance: PinProvenanceInput | undefined,
   options: { readonly omitExcerptRange?: boolean } = {},
 ): PinProvenance {
   return {

@@ -43,6 +43,7 @@ import {
   renderZone1Text,
   renderZone2Text,
 } from "./render.js";
+import type { SyncTokenCounter } from "./token-counter.js";
 import {
   applyStage1MasksForTurn,
   collectCompactedTurnIds,
@@ -339,7 +340,7 @@ function countZoneTokens(
   zone2LivingPlan: Zone2LivingPlan | null,
   zone3Survivors: Zone3Survivors | null,
   zone4WorkingMaterial: readonly WorkingMaterialEntry[],
-  countTokens: (text: string) => number,
+  countTokens: SyncTokenCounter,
 ): ZoneTokenCounts {
   const zone1Tokens = countTokens(renderZone1Text(harnessHeader));
   const zone2Tokens =

@@ -15,6 +15,7 @@ import type { AtomicTurnGroup, UserTurnGroup } from "../domain/types.js";
 import type { IdGenerator } from "../ports/runtime.js";
 import { nextEventBase } from "./event-base.js";
 import { renderTurnGroupText } from "./render.js";
+import type { SyncTokenCounter } from "./token-counter.js";
 import {
   applyStage1Masks,
   collectCompactedTurnIds,
@@ -398,7 +399,7 @@ function collectStage1Candidates(
  */
 function measureRewrittenSuffixTokens(
   state: CanonicalSessionState,
-  countTokens: (text: string) => number,
+  countTokens: SyncTokenCounter,
   visibleTurnIds: readonly TurnId[],
   existingMasks: Stage1Masks,
   found: Stage1Candidates,

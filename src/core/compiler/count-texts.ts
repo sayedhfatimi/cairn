@@ -21,6 +21,7 @@ import {
   renderZone1Text,
   renderZone2Text,
 } from "./render.js";
+import type { SyncTokenCounter } from "./token-counter.js";
 import {
   collectCompactedTurnIds,
   collectStage1Masks,
@@ -151,7 +152,7 @@ export interface Stage1CountTexts {
    * Round 2: each candidate's mask placeholder, which embeds the candidate's token count,
    * so `countTokens` must already answer for every round-1 text.
    */
-  placeholderTexts(countTokens: (text: string) => number): string[];
+  placeholderTexts(countTokens: SyncTokenCounter): string[];
 }
 
 /**
@@ -234,7 +235,7 @@ export function collectStage1CountTexts(
   return {
     rawTexts,
     placeholderCount: sources.length,
-    placeholderTexts(countTokens: (text: string) => number): string[] {
+    placeholderTexts(countTokens: SyncTokenCounter): string[] {
       const placeholders: string[] = [];
       for (const source of sources) {
         const originalTokens = countTokens(source.content);
