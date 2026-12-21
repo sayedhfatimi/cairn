@@ -335,4 +335,121 @@ describe("LLM SummarizationPort adapters (cairn/adapters/summarizers)", () => {
       "Invalid API key",
     );
   });
+
+  test("fetchJsonSafely aborts on timeoutMs and on a caller AbortSignal (ADP-13 characterisation)", async () => {
+    // A fetch that never settles on its own, and rejects with the signal's reason once aborted,
+    // like the platform fetch does.
+    const seenSignals: (AbortSignal | undefined)[] = [];
+    const hangingFetch: FetchLike = (_url, init) => {
+      seenSignals.push(init?.signal);
+      return new Promise((_resolve, reject) => {
+        const signal = init?.signal;
+        if (signal === undefined) return;
+        if (signal.aborted) {
+          reject(signal.reason);
+          return;
+        }
+        signal.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        });
+      });
+    };
+
+    const timedOut: readonly [
+      string,
+      { distillPin: LlmSummarizer["distillPin"] },
+    ][] = [
+      [
+        "Anthropic summarizer timed out after 15ms",
+        createAnthropicSummarizer({
+          modelId: "claude-haiku-5",
+          apiKey: "k",
+          timeoutMs: 15,
+          fetch: hangingFetch,
+        }),
+      ],
+      [
+        "OpenAI Responses summarizer timed out after 15ms",
+        createOpenAIResponsesSummarizer({
+          modelId: "gpt-5-mini",
+          apiKey: "k",
+          timeoutMs: 15,
+          fetch: hangingFetch,
+        }),
+      ],
+      [
+        "OpenAI Chat summarizer timed out after 15ms",
+        createOpenAIChatSummarizer({
+          modelId: "gpt-4o-mini",
+          timeoutMs: 15,
+          fetch: hangingFetch,
+        }),
+      ],
+      [
+        "Gemini summarizer timed out after 15ms",
+        createGeminiSummarizer({
+          modelId: "gemini-2.5-flash",
+          apiKey: "k",
+          timeoutMs: 15,
+          fetch: hangingFetch,
+        }),
+      ],
+    ];
+    for (const [message, summarizer] of timedOut) {
+      await expect(
+        summarizer.distillPin({ sourceText: "src" }),
+      ).rejects.toThrow(message);
+    }
+
+    const caller = new AbortController();
+    const cancellable = createOpenAIChatSummarizer({
+      modelId: "gpt-4o-mini",
+      signal: caller.signal,
+      fetch: hangingFetch,
+    });
+    const pending = cancellable.distillPin({ sourceText: "src" });
+    caller.abort(new Error("cancelled by caller"));
+    await expect(pending).rejects.toThrow("cancelled by caller");
+
+    const preAborted = new AbortController();
+    preAborted.abort(new Error("already cancelled"));
+    const gemini = createGeminiSummarizer({
+      modelId: "gemini-2.5-flash",
+      apiKey: "k",
+      signal: preAborted.signal,
+      timeoutMs: 10_000,
+      fetch: hangingFetch,
+    });
+    await expect(gemini.distillPin({ sourceText: "src" })).rejects.toThrow(
+      "already cancelled",
+    );
+
+    // Without timeoutMs or signal no AbortSignal is passed to fetch at all.
+    const plainCalls: (AbortSignal | undefined)[] = [];
+    const plain = createOpenAIResponsesSummarizer({
+      modelId: "gpt-5-mini",
+      apiKey: "k",
+      fetch: async (_url, init) => {
+        plainCalls.push(init?.signal);
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            output: [
+              {
+                type: "message",
+                role: "assistant",
+                content: [{ type: "output_text", text: "fine" }],
+              },
+            ],
+          }),
+        };
+      },
+    });
+    expect((await plain.distillPin({ sourceText: "src" })).content).toBe(
+      "fine",
+    );
+    expect(plainCalls).toEqual([undefined]);
+    expect(seenSignals.every((s) => s instanceof AbortSignal)).toBe(true);
+  });
 });

@@ -1,0 +1,139 @@
+{
+  "result": {
+    "stubId": "stub-9",
+    "proposalIds": ["prop-4", "prop-5", "prop-6"]
+  },
+  "state": {
+    "snapshotVersion": 1,
+    "schemaVersion": 1,
+    "sessionId": "golden-handoff-target",
+    "seq": 3,
+    "anchorEventId": "ev-7",
+    "createdAt": 0,
+    "state": {
+      "opened": true,
+      "sessionId": "golden-handoff-target",
+      "approvalMode": "strict",
+      "coldCacheMode": "advisory",
+      "controllerMode": "human",
+      "budget": {
+        "outputReserve": 8192,
+        "lessonsCap": 1500,
+        "pinsSoftCap": 8000,
+        "minWorkingHeadroom": 16384,
+        "compactionThreshold": 48000,
+        "minReclaimTokens": 2000,
+        "maskRecencyTurns": 2,
+        "minMaskTargetTokens": 400,
+        "compactionKeepRecentTurns": 1,
+        "coldCacheThresholdTokens": 4000
+      },
+      "lastSeq": 3,
+      "lastEventId": "ev-7",
+      "activeTaskId": "task-1",
+      "livingPlan": null,
+      "planHistory": [],
+      "tasks": [
+        [
+          "task-1",
+          {
+            "taskId": "task-1",
+            "status": "active",
+            "startedAt": 50000,
+            "startedSeq": 2,
+            "turnIds": []
+          }
+        ]
+      ],
+      "taskOrder": ["task-1"],
+      "turns": [],
+      "pins": [],
+      "lessons": [],
+      "stubs": [
+        [
+          "stub-9",
+          {
+            "stubId": "stub-9",
+            "outcome": "handoff",
+            "summaryLine": "Golden handoff",
+            "archiveRefs": [
+              "cairn://golden-persisted/task-1",
+              "cairn://golden-persisted/task-33",
+              "cairn://golden-source/task-1000"
+            ],
+            "status": "active",
+            "createdAt": 50000,
+            "createdSeq": 3
+          }
+        ]
+      ],
+      "proposals": [
+        [
+          "prop-4",
+          {
+            "proposalId": "prop-4",
+            "kind": "pin",
+            "status": "proposed",
+            "epistemicStatus": "derived",
+            "payload": {
+              "kind": "pin",
+              "pinKind": "distilled",
+              "content": "Audience is checkout-api. | Rolling: retries in progress."
+            },
+            "provenance": {
+              "sourceTaskId": "task-1"
+            },
+            "createdTaskId": "task-1",
+            "createdAt": 50000,
+            "createdSeq": 3
+          }
+        ],
+        [
+          "prop-5",
+          {
+            "proposalId": "prop-5",
+            "kind": "lesson",
+            "status": "proposed",
+            "epistemicStatus": "derived",
+            "payload": {
+              "kind": "lesson",
+              "content": "Prefer pure functions."
+            },
+            "provenance": {
+              "sourceTaskId": "task-1"
+            },
+            "createdTaskId": "task-1",
+            "createdAt": 50000,
+            "createdSeq": 3
+          }
+        ],
+        [
+          "prop-6",
+          {
+            "proposalId": "prop-6",
+            "kind": "plan",
+            "status": "proposed",
+            "epistemicStatus": "derived",
+            "payload": {
+              "kind": "plan",
+              "content": "1. Audit auth\n2. Retries\n3. Ship",
+              "reason": "Handoff from golden-persisted: approved"
+            },
+            "provenance": {
+              "sourceTaskId": "task-1"
+            },
+            "createdTaskId": "task-1",
+            "createdAt": 50000,
+            "createdSeq": 3
+          }
+        ]
+      ],
+      "maskBatches": [],
+      "compactions": [],
+      "restoredSpans": [],
+      "lastRequestAt": null,
+      "lastPrefixFingerprint": null,
+      "lastModelId": null
+    }
+  }
+}

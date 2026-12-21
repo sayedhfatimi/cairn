@@ -1,0 +1,58 @@
+{
+  "model": "gemini-2.5-pro",
+  "systemInstruction": {
+    "parts": [
+      {
+        "text": "Lessons-only system prompt."
+      },
+      {
+        "text": "## Lessons\n[Lesson lesson-1]: tool_result blocks must precede trailing text."
+      }
+    ]
+  },
+  "tools": [
+    {
+      "functionDeclarations": [
+        {
+          "name": "read_file",
+          "description": "Read a file from disk",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": ["path"]
+          }
+        },
+        {
+          "name": "cairn_restore",
+          "description": "Restore archived context read-only",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "archiveRef": {
+                "type": "string"
+              }
+            },
+            "required": ["archiveRef"]
+          }
+        }
+      ]
+    }
+  ],
+  "contents": [
+    {
+      "role": "user",
+      "parts": [
+        {
+          "text": "Go."
+        }
+      ]
+    }
+  ],
+  "generationConfig": {
+    "maxOutputTokens": 2048
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "model": "gemini-2.5-pro",
+  "systemInstruction": {
+    "parts": [
+      {
+        "text": "Plan-only system prompt.\n\nRule A."
+      },
+      {
+        "text": "[Living Plan rev 1]\nSingle step plan"
+      }
+    ]
+  },
+  "contents": [],
+  "generationConfig": {
+    "maxOutputTokens": 2048
+  }
+}

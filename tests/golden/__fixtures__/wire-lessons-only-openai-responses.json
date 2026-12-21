@@ -1,0 +1,58 @@
+{
+  "model": "gpt-5",
+  "instructions": "Lessons-only system prompt.",
+  "tools": [
+    {
+      "type": "function",
+      "name": "read_file",
+      "description": "Read a file from disk",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": ["path"]
+      }
+    },
+    {
+      "type": "function",
+      "name": "cairn_restore",
+      "description": "Restore archived context read-only",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "archiveRef": {
+            "type": "string"
+          }
+        },
+        "required": ["archiveRef"]
+      }
+    }
+  ],
+  "input": [
+    {
+      "type": "message",
+      "role": "developer",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "## Lessons\n[Lesson lesson-1]: tool_result blocks must precede trailing text."
+        }
+      ]
+    },
+    {
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "Go."
+        }
+      ]
+    }
+  ],
+  "max_output_tokens": 2048,
+  "prompt_cache_key": "sess-g"
+}

@@ -1,0 +1,9 @@
+{
+  "model": "llama3",
+  "messages": [
+    {
+      "role": "system",
+      "content": "Plan-only system prompt.\n\nRule A.\n\n[Living Plan rev 1]\nSingle step plan"
+    }
+  ]
+}

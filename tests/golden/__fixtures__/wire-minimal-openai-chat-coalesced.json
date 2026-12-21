@@ -1,0 +1,49 @@
+{
+  "model": "llama3",
+  "messages": [
+    {
+      "role": "system",
+      "content": "Minimal system prompt."
+    },
+    {
+      "role": "assistant",
+      "content": "Resuming where we left off."
+    },
+    {
+      "role": "user",
+      "content": "\nContinue."
+    },
+    {
+      "role": "assistant",
+      "content": null,
+      "tool_calls": [
+        {
+          "id": "m-tc1",
+          "type": "function",
+          "function": {
+            "name": "list_dir",
+            "arguments": "{}"
+          }
+        },
+        {
+          "id": "m-tc2",
+          "type": "function",
+          "function": {
+            "name": "grep",
+            "arguments": "\"raw-string-input\""
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "m-tc1",
+      "content": "a.ts\nb.ts"
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "m-orphan",
+      "content": "orphan result"
+    }
+  ]
+}

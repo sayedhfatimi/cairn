@@ -1,0 +1,157 @@
+{
+  "model": "claude-sonnet-5-5",
+  "max_tokens": 4096,
+  "system": [
+    {
+      "type": "text",
+      "text": "You are a careful TypeScript engineer.\n\nPrefer pure functions.\nNever truncate tool output.",
+      "cache_control": {
+        "type": "ephemeral"
+      }
+    },
+    {
+      "type": "text",
+      "text": "[Living Plan rev 2]\n1. Ship adapters\n2. Verify caching",
+      "cache_control": {
+        "type": "ephemeral"
+      }
+    },
+    {
+      "type": "text",
+      "text": "## Active Pins\n[Pin pin-human (verbatim)]: JWT audience must equal checkout-api.\n[Pin pin-model (distilled, MODEL)]: Retry budget is 3 attempts with jitter.\n\n## Lessons\n[Lesson lesson-1]: tool_result blocks must precede trailing text.\n\n## Completed & Archived Tasks\n[Task Stub stub-1 (completed)]: Audited auth.ts (archive: cairn://sess-g/task-1)\n[Task Stub stub-2 (abandoned, MODEL)]: Dropped retry spike (archive: cairn://sess-g/task-2, cairn://sess-g/task-2/t-9)",
+      "cache_control": {
+        "type": "ephemeral"
+      }
+    }
+  ],
+  "tools": [
+    {
+      "name": "read_file",
+      "description": "Read a file from disk",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": ["path"]
+      }
+    },
+    {
+      "name": "cairn_restore",
+      "description": "Restore archived context read-only",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "archiveRef": {
+            "type": "string"
+          }
+        },
+        "required": ["archiveRef"]
+      }
+    }
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "[Mid-Task Summary (derived, unpinned) compact-1]: Read config and found two flags."
+        },
+        {
+          "type": "text",
+          "text": "Please audit auth.ts"
+        },
+        {
+          "type": "text",
+          "text": "and the retry helper."
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Reading both files."
+        },
+        {
+          "type": "tool_use",
+          "id": "tc-1",
+          "name": "read_file",
+          "input": {
+            "path": "src/auth.ts"
+          }
+        },
+        {
+          "type": "tool_use",
+          "id": "tc-2",
+          "name": "read_file",
+          "input": {
+            "path": "src/missing.ts"
+          }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "tc-1",
+          "content": "[Masked tool output (300 tok) — restore via cairn://sess-g/task-3/t-2/tc-1]"
+        },
+        {
+          "type": "tool_result",
+          "tool_use_id": "tc-2",
+          "content": "ENOENT: no such file",
+          "is_error": true
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "auth.ts checks the audience."
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "[Masked subagent envelope (900 tok) — restore via cairn://sess-g/task-3/t-4]"
+        },
+        {
+          "type": "text",
+          "text": "[Restored Archive cairn://sess-g/task-1]: user: Audit auth.ts\n---\nassistant: Done."
+        },
+        {
+          "type": "text",
+          "text": "[Pinned (verbatim) pin-inplace-human]: Do not change the public API."
+        },
+        {
+          "type": "text",
+          "text": "[Pinned (distilled, MODEL) pin-inplace-model]: Rolling status: auth audited."
+        },
+        {
+          "type": "text",
+          "text": "[PROVISIONAL — UNAPPROVED] [plan prop-1]: Add retries (reason: flaky upstream)"
+        },
+        {
+          "type": "text",
+          "text": "Now fix the retry helper."
+        },
+        {
+          "type": "text",
+          "text": "Keep it small."
+        }
+      ]
+    }
+  ]
+}

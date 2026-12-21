@@ -1,0 +1,59 @@
+{
+  "model": "claude-sonnet-5-5",
+  "max_tokens": 4096,
+  "system": [
+    {
+      "type": "text",
+      "text": "Lessons-only system prompt.",
+      "cache_control": {
+        "type": "ephemeral"
+      }
+    },
+    {
+      "type": "text",
+      "text": "## Lessons\n[Lesson lesson-1]: tool_result blocks must precede trailing text.",
+      "cache_control": {
+        "type": "ephemeral"
+      }
+    }
+  ],
+  "tools": [
+    {
+      "name": "read_file",
+      "description": "Read a file from disk",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": ["path"]
+      }
+    },
+    {
+      "name": "cairn_restore",
+      "description": "Restore archived context read-only",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "archiveRef": {
+            "type": "string"
+          }
+        },
+        "required": ["archiveRef"]
+      }
+    }
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Go."
+        }
+      ]
+    }
+  ]
+}

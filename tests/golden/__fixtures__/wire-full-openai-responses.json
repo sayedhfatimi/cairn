@@ -1,0 +1,188 @@
+{
+  "model": "gpt-5",
+  "instructions": "You are a careful TypeScript engineer.\n\nPrefer pure functions.\nNever truncate tool output.",
+  "tools": [
+    {
+      "type": "function",
+      "name": "read_file",
+      "description": "Read a file from disk",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": ["path"]
+      }
+    },
+    {
+      "type": "function",
+      "name": "cairn_restore",
+      "description": "Restore archived context read-only",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "archiveRef": {
+            "type": "string"
+          }
+        },
+        "required": ["archiveRef"]
+      }
+    }
+  ],
+  "input": [
+    {
+      "type": "message",
+      "role": "developer",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "[Living Plan rev 2]\n1. Ship adapters\n2. Verify caching"
+        }
+      ]
+    },
+    {
+      "type": "message",
+      "role": "developer",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "## Active Pins\n[Pin pin-human (verbatim)]: JWT audience must equal checkout-api.\n[Pin pin-model (distilled, MODEL)]: Retry budget is 3 attempts with jitter.\n\n## Lessons\n[Lesson lesson-1]: tool_result blocks must precede trailing text.\n\n## Completed & Archived Tasks\n[Task Stub stub-1 (completed)]: Audited auth.ts (archive: cairn://sess-g/task-1)\n[Task Stub stub-2 (abandoned, MODEL)]: Dropped retry spike (archive: cairn://sess-g/task-2, cairn://sess-g/task-2/t-9)"
+        }
+      ]
+    },
+    {
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "[Mid-Task Summary (derived, unpinned) compact-1]: Read config and found two flags."
+        }
+      ]
+    },
+    {
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "Please audit auth.ts"
+        },
+        {
+          "type": "input_text",
+          "text": "and the retry helper."
+        }
+      ]
+    },
+    {
+      "type": "message",
+      "role": "assistant",
+      "content": [
+        {
+          "type": "output_text",
+          "text": "Reading both files."
+        }
+      ]
+    },
+    {
+      "type": "function_call",
+      "call_id": "tc-1",
+      "name": "read_file",
+      "arguments": "{\"path\":\"src/auth.ts\"}"
+    },
+    {
+      "type": "function_call",
+      "call_id": "tc-2",
+      "name": "read_file",
+      "arguments": "{\"path\":\"src/missing.ts\"}"
+    },
+    {
+      "type": "function_call_output",
+      "call_id": "tc-1",
+      "output": "[Masked tool output (300 tok) — restore via cairn://sess-g/task-3/t-2/tc-1]"
+    },
+    {
+      "type": "function_call_output",
+      "call_id": "tc-2",
+      "output": "ENOENT: no such file"
+    },
+    {
+      "type": "message",
+      "role": "assistant",
+      "content": [
+        {
+          "type": "output_text",
+          "text": "auth.ts checks the audience."
+        }
+      ]
+    },
+    {
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "[Masked subagent envelope (900 tok) — restore via cairn://sess-g/task-3/t-4]"
+        }
+      ]
+    },
+    {
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "[Restored Archive cairn://sess-g/task-1]: user: Audit auth.ts\n---\nassistant: Done."
+        }
+      ]
+    },
+    {
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "[Pinned (verbatim) pin-inplace-human]: Do not change the public API."
+        }
+      ]
+    },
+    {
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "[Pinned (distilled, MODEL) pin-inplace-model]: Rolling status: auth audited."
+        }
+      ]
+    },
+    {
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "[PROVISIONAL — UNAPPROVED] [plan prop-1]: Add retries (reason: flaky upstream)"
+        }
+      ]
+    },
+    {
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "Now fix the retry helper."
+        },
+        {
+          "type": "input_text",
+          "text": "Keep it small."
+        }
+      ]
+    }
+  ],
+  "max_output_tokens": 2048,
+  "prompt_cache_key": "sess-g"
+}

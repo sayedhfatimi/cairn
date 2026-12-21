@@ -1,0 +1,337 @@
+{
+  "snapshotVersion": 1,
+  "schemaVersion": 1,
+  "sessionId": "golden-persisted",
+  "seq": 20,
+  "anchorEventId": "ev-31",
+  "createdAt": 1040,
+  "state": {
+    "opened": true,
+    "sessionId": "golden-persisted",
+    "approvalMode": "strict",
+    "coldCacheMode": "advisory",
+    "controllerMode": "autonomous",
+    "budget": {
+      "outputReserve": 8192,
+      "lessonsCap": 1500,
+      "pinsSoftCap": 8000,
+      "minWorkingHeadroom": 16384,
+      "compactionThreshold": 50,
+      "minReclaimTokens": 10,
+      "maskRecencyTurns": 1,
+      "minMaskTargetTokens": 10,
+      "compactionKeepRecentTurns": 1,
+      "coldCacheThresholdTokens": 4000
+    },
+    "lastSeq": 20,
+    "lastEventId": "ev-31",
+    "activeTaskId": null,
+    "livingPlan": {
+      "revision": 2,
+      "content": "1. Audit auth\n2. Retries\n3. Ship",
+      "reason": "approved",
+      "sourceTaskId": "task-1",
+      "epistemicStatus": "authoritative",
+      "updatedAt": 1040,
+      "updatedSeq": 19
+    },
+    "planHistory": [
+      {
+        "revision": 1,
+        "content": "1. Audit auth",
+        "reason": "kickoff",
+        "sourceTaskId": "task-1",
+        "epistemicStatus": "authoritative",
+        "updatedAt": 1000,
+        "updatedSeq": 1
+      },
+      {
+        "revision": 2,
+        "content": "1. Audit auth\n2. Retries\n3. Ship",
+        "reason": "approved",
+        "sourceTaskId": "task-1",
+        "epistemicStatus": "authoritative",
+        "updatedAt": 1040,
+        "updatedSeq": 19
+      }
+    ],
+    "tasks": [
+      [
+        "task-1",
+        {
+          "taskId": "task-1",
+          "title": "Audit",
+          "status": "completed",
+          "startedAt": 1000,
+          "startedSeq": 2,
+          "turnIds": ["u-1", "x-1", "a-1", "u-2"],
+          "closedAt": 1040,
+          "closedSeq": 20,
+          "stubId": "stub-32"
+        }
+      ]
+    ],
+    "taskOrder": ["task-1"],
+    "turns": [
+      [
+        "u-1",
+        {
+          "taskId": "task-1",
+          "seq": 5,
+          "turnGroup": {
+            "kind": "user_turn",
+            "turnId": "u-1",
+            "content": [{ "kind": "text", "text": "Audit auth.ts please" }],
+            "timestamp": 1010
+          }
+        }
+      ],
+      [
+        "x-1",
+        {
+          "taskId": "task-1",
+          "seq": 6,
+          "turnGroup": {
+            "kind": "tool_exchange",
+            "turnId": "x-1",
+            "assistantPreamble": [{ "kind": "text", "text": "Reading" }],
+            "toolUses": [
+              {
+                "kind": "tool_use",
+                "toolCallId": "tc-1",
+                "name": "read_file",
+                "input": { "path": "auth.ts" },
+                "providerMetadata": { "thoughtSignature": "sig-1" }
+              }
+            ],
+            "toolResults": [
+              {
+                "kind": "tool_result",
+                "toolCallId": "tc-1",
+                "content": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+              }
+            ],
+            "timestamp": 1020
+          }
+        }
+      ],
+      [
+        "a-1",
+        {
+          "taskId": "task-1",
+          "seq": 7,
+          "turnGroup": {
+            "kind": "assistant_turn",
+            "turnId": "a-1",
+            "content": [{ "kind": "text", "text": "Audit done." }],
+            "timestamp": 1030
+          },
+          "usageTelemetry": {
+            "inputTokens": 100,
+            "outputTokens": 20,
+            "cacheReadTokens": 50
+          }
+        }
+      ],
+      [
+        "u-2",
+        {
+          "taskId": "task-1",
+          "seq": 8,
+          "turnGroup": {
+            "kind": "user_turn",
+            "turnId": "u-2",
+            "content": [{ "kind": "text", "text": "Now check retries" }],
+            "timestamp": 1040
+          }
+        }
+      ]
+    ],
+    "pins": [
+      [
+        "pin-4",
+        {
+          "pinId": "pin-4",
+          "kind": "verbatim",
+          "status": "active",
+          "placement": "consolidated",
+          "content": "Audience is checkout-api.",
+          "epistemicStatus": "authoritative",
+          "provenance": { "sourceTaskId": "task-1" },
+          "createdTaskId": "task-1",
+          "createdAt": 1000,
+          "createdSeq": 3
+        }
+      ],
+      [
+        "pin-16",
+        {
+          "pinId": "pin-16",
+          "kind": "distilled",
+          "status": "superseded",
+          "placement": "in-place",
+          "content": "Rolling: retries pending.",
+          "epistemicStatus": "authoritative",
+          "authority": "model_autonomous",
+          "provenance": { "sourceTaskId": "task-1" },
+          "createdTaskId": "task-1",
+          "createdAt": 1040,
+          "createdSeq": 11,
+          "supersededBy": "pin-23"
+        }
+      ],
+      [
+        "pin-20",
+        {
+          "pinId": "pin-20",
+          "kind": "verbatim",
+          "status": "unpinned",
+          "placement": "in-place",
+          "content": "Retry budget is 3.",
+          "epistemicStatus": "authoritative",
+          "provenance": { "sourceTaskId": "task-1", "proposalId": "prop-18" },
+          "createdTaskId": "task-1",
+          "createdAt": 1040,
+          "createdSeq": 13
+        }
+      ],
+      [
+        "pin-23",
+        {
+          "pinId": "pin-23",
+          "kind": "distilled",
+          "status": "active",
+          "placement": "consolidated",
+          "content": "Rolling: retries in progress.",
+          "epistemicStatus": "authoritative",
+          "authority": "model_autonomous",
+          "provenance": { "sourceTaskId": "task-1" },
+          "createdTaskId": "task-1",
+          "createdAt": 1040,
+          "createdSeq": 15,
+          "supersedes": "pin-16"
+        }
+      ]
+    ],
+    "lessons": [
+      [
+        "lesson-6",
+        {
+          "lessonId": "lesson-6",
+          "content": "Prefer pure functions.",
+          "tokenCount": 6,
+          "status": "active",
+          "epistemicStatus": "authoritative",
+          "sourceTaskId": "task-1",
+          "createdAt": 1000,
+          "createdSeq": 4
+        }
+      ]
+    ],
+    "stubs": [
+      [
+        "stub-32",
+        {
+          "stubId": "stub-32",
+          "taskId": "task-1",
+          "outcome": "completed",
+          "summaryLine": "Audited auth",
+          "archiveRefs": ["cairn://golden-persisted/task-1"],
+          "status": "active",
+          "createdAt": 1040,
+          "createdSeq": 20
+        }
+      ]
+    ],
+    "proposals": [
+      [
+        "prop-18",
+        {
+          "proposalId": "prop-18",
+          "kind": "pin",
+          "status": "approved",
+          "epistemicStatus": "derived",
+          "payload": {
+            "kind": "pin",
+            "pinKind": "verbatim",
+            "content": "Retry budget is 3."
+          },
+          "provenance": { "sourceTaskId": "task-1" },
+          "createdTaskId": "task-1",
+          "createdAt": 1040,
+          "createdSeq": 12,
+          "resolvedAt": 1040,
+          "resolvedSeq": 13
+        }
+      ],
+      [
+        "prop-25",
+        {
+          "proposalId": "prop-25",
+          "kind": "lesson",
+          "status": "rejected",
+          "epistemicStatus": "derived",
+          "payload": { "kind": "lesson", "content": "Never swallow errors." },
+          "provenance": { "sourceTaskId": "task-1" },
+          "createdTaskId": "task-1",
+          "createdAt": 1040,
+          "createdSeq": 16,
+          "resolvedAt": 1040,
+          "resolvedSeq": 17
+        }
+      ],
+      [
+        "prop-28",
+        {
+          "proposalId": "prop-28",
+          "kind": "plan",
+          "status": "proposed",
+          "epistemicStatus": "derived",
+          "payload": {
+            "kind": "plan",
+            "content": "1. Audit auth\n2. Retries",
+            "reason": "scope grew"
+          },
+          "provenance": { "sourceTaskId": "task-1" },
+          "createdTaskId": "task-1",
+          "createdAt": 1040,
+          "createdSeq": 18
+        }
+      ]
+    ],
+    "maskBatches": [
+      {
+        "batchId": "batch-13",
+        "taskId": "task-1",
+        "targets": [
+          {
+            "turnId": "x-1",
+            "toolCallId": "tc-1",
+            "archiveRef": "cairn://golden-persisted/task-1/x-1/tc-1",
+            "placeholder": "[Masked tool output (100 tok) — restore via cairn://golden-persisted/task-1/x-1/tc-1]",
+            "originalTokens": 100,
+            "reclaimedTokens": 78
+          }
+        ],
+        "createdAt": 1040,
+        "createdSeq": 9
+      }
+    ],
+    "compactions": [
+      {
+        "compactionId": "comp-15",
+        "taskId": "task-1",
+        "replacedTurnIds": ["u-1", "x-1", "a-1"],
+        "summaryText": "Compacted 3 turn(s): u-1, x-1, a-1",
+        "epistemicStatus": "derived",
+        "provenanceTurnIds": ["u-1", "x-1", "a-1"],
+        "createdAt": 1040,
+        "createdSeq": 10
+      }
+    ],
+    "restoredSpans": [],
+    "lastRequestAt": null,
+    "lastPrefixFingerprint": null,
+    "lastModelId": null
+  }
+}

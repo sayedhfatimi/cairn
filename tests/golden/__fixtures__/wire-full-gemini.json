@@ -1,0 +1,152 @@
+{
+  "model": "gemini-2.5-pro",
+  "systemInstruction": {
+    "parts": [
+      {
+        "text": "You are a careful TypeScript engineer.\n\nPrefer pure functions.\nNever truncate tool output."
+      },
+      {
+        "text": "[Living Plan rev 2]\n1. Ship adapters\n2. Verify caching"
+      },
+      {
+        "text": "## Active Pins\n[Pin pin-human (verbatim)]: JWT audience must equal checkout-api.\n[Pin pin-model (distilled, MODEL)]: Retry budget is 3 attempts with jitter.\n\n## Lessons\n[Lesson lesson-1]: tool_result blocks must precede trailing text.\n\n## Completed & Archived Tasks\n[Task Stub stub-1 (completed)]: Audited auth.ts (archive: cairn://sess-g/task-1)\n[Task Stub stub-2 (abandoned, MODEL)]: Dropped retry spike (archive: cairn://sess-g/task-2, cairn://sess-g/task-2/t-9)"
+      }
+    ]
+  },
+  "tools": [
+    {
+      "functionDeclarations": [
+        {
+          "name": "read_file",
+          "description": "Read a file from disk",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": ["path"]
+          }
+        },
+        {
+          "name": "cairn_restore",
+          "description": "Restore archived context read-only",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "archiveRef": {
+                "type": "string"
+              }
+            },
+            "required": ["archiveRef"]
+          }
+        }
+      ]
+    }
+  ],
+  "contents": [
+    {
+      "role": "user",
+      "parts": [
+        {
+          "text": "[Mid-Task Summary (derived, unpinned) compact-1]: Read config and found two flags."
+        },
+        {
+          "text": "Please audit auth.ts"
+        },
+        {
+          "text": "and the retry helper."
+        }
+      ]
+    },
+    {
+      "role": "model",
+      "parts": [
+        {
+          "text": "Reading both files."
+        },
+        {
+          "functionCall": {
+            "id": "tc-1",
+            "name": "read_file",
+            "args": {
+              "path": "src/auth.ts"
+            }
+          },
+          "thoughtSignature": "sig-abc"
+        },
+        {
+          "functionCall": {
+            "id": "tc-2",
+            "name": "read_file",
+            "args": {
+              "path": "src/missing.ts"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "parts": [
+        {
+          "functionResponse": {
+            "id": "tc-1",
+            "name": "read_file",
+            "response": {
+              "output": "[Masked tool output (300 tok) — restore via cairn://sess-g/task-3/t-2/tc-1]"
+            }
+          }
+        },
+        {
+          "functionResponse": {
+            "id": "tc-2",
+            "name": "read_file",
+            "response": {
+              "output": "ENOENT: no such file",
+              "isError": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "role": "model",
+      "parts": [
+        {
+          "text": "auth.ts checks the audience."
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "parts": [
+        {
+          "text": "[Masked subagent envelope (900 tok) — restore via cairn://sess-g/task-3/t-4]"
+        },
+        {
+          "text": "[Restored Archive cairn://sess-g/task-1]: user: Audit auth.ts\n---\nassistant: Done."
+        },
+        {
+          "text": "[Pinned (verbatim) pin-inplace-human]: Do not change the public API."
+        },
+        {
+          "text": "[Pinned (distilled, MODEL) pin-inplace-model]: Rolling status: auth audited."
+        },
+        {
+          "text": "[PROVISIONAL — UNAPPROVED] [plan prop-1]: Add retries (reason: flaky upstream)"
+        },
+        {
+          "text": "Now fix the retry helper."
+        },
+        {
+          "text": "Keep it small."
+        }
+      ]
+    }
+  ],
+  "generationConfig": {
+    "maxOutputTokens": 2048
+  }
+}

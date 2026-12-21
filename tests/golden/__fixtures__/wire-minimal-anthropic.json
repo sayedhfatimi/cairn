@@ -1,0 +1,76 @@
+{
+  "model": "claude-sonnet-5-5",
+  "max_tokens": 4096,
+  "system": [
+    {
+      "type": "text",
+      "text": "Minimal system prompt.",
+      "cache_control": {
+        "type": "ephemeral"
+      }
+    }
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "[Session context resumed]"
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "text": "Resuming where we left off."
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Continue."
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "tool_use",
+          "id": "m-tc1",
+          "name": "list_dir",
+          "input": {}
+        },
+        {
+          "type": "tool_use",
+          "id": "m-tc2",
+          "name": "grep",
+          "input": {
+            "value": "raw-string-input"
+          }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "m-tc1",
+          "content": "a.ts\nb.ts"
+        },
+        {
+          "type": "tool_result",
+          "tool_use_id": "m-orphan",
+          "content": "orphan result"
+        }
+      ]
+    }
+  ]
+}

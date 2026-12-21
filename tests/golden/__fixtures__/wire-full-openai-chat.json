@@ -1,0 +1,120 @@
+{
+  "model": "gpt-4o",
+  "messages": [
+    {
+      "role": "system",
+      "content": "You are a careful TypeScript engineer.\n\nPrefer pure functions.\nNever truncate tool output."
+    },
+    {
+      "role": "system",
+      "content": "[Living Plan rev 2]\n1. Ship adapters\n2. Verify caching"
+    },
+    {
+      "role": "system",
+      "content": "## Active Pins\n[Pin pin-human (verbatim)]: JWT audience must equal checkout-api.\n[Pin pin-model (distilled, MODEL)]: Retry budget is 3 attempts with jitter.\n\n## Lessons\n[Lesson lesson-1]: tool_result blocks must precede trailing text.\n\n## Completed & Archived Tasks\n[Task Stub stub-1 (completed)]: Audited auth.ts (archive: cairn://sess-g/task-1)\n[Task Stub stub-2 (abandoned, MODEL)]: Dropped retry spike (archive: cairn://sess-g/task-2, cairn://sess-g/task-2/t-9)"
+    },
+    {
+      "role": "user",
+      "content": "[Mid-Task Summary (derived, unpinned) compact-1]: Read config and found two flags."
+    },
+    {
+      "role": "user",
+      "content": "Please audit auth.ts\nand the retry helper."
+    },
+    {
+      "role": "assistant",
+      "content": "Reading both files.",
+      "tool_calls": [
+        {
+          "id": "tc-1",
+          "type": "function",
+          "function": {
+            "name": "read_file",
+            "arguments": "{\"path\":\"src/auth.ts\"}"
+          }
+        },
+        {
+          "id": "tc-2",
+          "type": "function",
+          "function": {
+            "name": "read_file",
+            "arguments": "{\"path\":\"src/missing.ts\"}"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "tc-1",
+      "content": "[Masked tool output (300 tok) — restore via cairn://sess-g/task-3/t-2/tc-1]"
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "tc-2",
+      "content": "ENOENT: no such file"
+    },
+    {
+      "role": "assistant",
+      "content": "auth.ts checks the audience."
+    },
+    {
+      "role": "user",
+      "content": "[Masked subagent envelope (900 tok) — restore via cairn://sess-g/task-3/t-4]"
+    },
+    {
+      "role": "user",
+      "content": "[Restored Archive cairn://sess-g/task-1]: user: Audit auth.ts\n---\nassistant: Done."
+    },
+    {
+      "role": "user",
+      "content": "[Pinned (verbatim) pin-inplace-human]: Do not change the public API."
+    },
+    {
+      "role": "user",
+      "content": "[Pinned (distilled, MODEL) pin-inplace-model]: Rolling status: auth audited."
+    },
+    {
+      "role": "user",
+      "content": "[PROVISIONAL — UNAPPROVED] [plan prop-1]: Add retries (reason: flaky upstream)"
+    },
+    {
+      "role": "user",
+      "content": "Now fix the retry helper.\nKeep it small."
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "read_file",
+        "description": "Read a file from disk",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": ["path"]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "cairn_restore",
+        "description": "Restore archived context read-only",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "archiveRef": {
+              "type": "string"
+            }
+          },
+          "required": ["archiveRef"]
+        }
+      }
+    }
+  ],
+  "max_tokens": 1024
+}

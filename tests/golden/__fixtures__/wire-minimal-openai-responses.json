@@ -1,0 +1,54 @@
+{
+  "model": "gpt-5",
+  "instructions": "Minimal system prompt.",
+  "input": [
+    {
+      "type": "message",
+      "role": "assistant",
+      "content": [
+        {
+          "type": "output_text",
+          "text": "Resuming where we left off."
+        }
+      ]
+    },
+    {
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "input_text",
+          "text": ""
+        },
+        {
+          "type": "input_text",
+          "text": "Continue."
+        }
+      ]
+    },
+    {
+      "type": "function_call",
+      "call_id": "m-tc1",
+      "name": "list_dir",
+      "arguments": "{}"
+    },
+    {
+      "type": "function_call",
+      "call_id": "m-tc2",
+      "name": "grep",
+      "arguments": "\"raw-string-input\""
+    },
+    {
+      "type": "function_call_output",
+      "call_id": "m-tc1",
+      "output": "a.ts\nb.ts"
+    },
+    {
+      "type": "function_call_output",
+      "call_id": "m-orphan",
+      "output": "orphan result"
+    }
+  ],
+  "max_output_tokens": 2048,
+  "prompt_cache_key": "sess-g"
+}

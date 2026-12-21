@@ -1,0 +1,575 @@
+{
+  "render.zone1": "You are a careful TypeScript engineer.\n\nPrefer pure functions.\nNever truncate tool output.\n\n[{\"description\":\"Read a file from disk\",\"inputSchema\":{\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"],\"type\":\"object\"},\"name\":\"read_file\"},{\"description\":\"Restore archived context read-only\",\"inputSchema\":{\"properties\":{\"archiveRef\":{\"type\":\"string\"}},\"required\":[\"archiveRef\"],\"type\":\"object\"},\"name\":\"cairn_restore\"}]",
+  "render.zone1.systemPromptOnly": "Only a prompt.",
+  "render.zone2": "[Living Plan rev 2]\n1. Ship adapters\n2. Verify caching",
+  "render.pins": [
+    "[Pin pin-human (verbatim)]: JWT audience must equal checkout-api.",
+    "[Pin pin-model (distilled, MODEL)]: Retry budget is 3 attempts with jitter."
+  ],
+  "render.lessons": [
+    "[Lesson lesson-1]: tool_result blocks must precede trailing text."
+  ],
+  "render.stubs": [
+    "[Task Stub stub-1 (completed)]: Audited auth.ts (archive: cairn://sess-g/task-1)",
+    "[Task Stub stub-2 (abandoned, MODEL)]: Dropped retry spike (archive: cairn://sess-g/task-2, cairn://sess-g/task-2/t-9)"
+  ],
+  "render.workingEntries": [
+    {
+      "kind": "compaction_summary",
+      "text": "[Mid-Task Summary (derived, unpinned) compact-1]: Read config and found two flags."
+    },
+    {
+      "kind": "turn_group",
+      "text": "Please audit auth.ts\nand the retry helper."
+    },
+    {
+      "kind": "turn_group",
+      "text": "Reading both files.\ntool_use:read_file:tc-1:{\"path\":\"src/auth.ts\"}\ntool_use:read_file:tc-2:{\"path\":\"src/missing.ts\"}\ntool_result:tc-1:[Masked tool output (300 tok) — restore via cairn://sess-g/task-3/t-2/tc-1]\ntool_result:tc-2:ENOENT: no such file"
+    },
+    {
+      "kind": "turn_group",
+      "text": "auth.ts checks the audience."
+    },
+    {
+      "kind": "turn_group",
+      "text": "[Masked subagent envelope (900 tok) — restore via cairn://sess-g/task-3/t-4]"
+    },
+    {
+      "kind": "restored_span",
+      "text": "[Restored Archive cairn://sess-g/task-1]: user: Audit auth.ts\n---\nassistant: Done."
+    },
+    {
+      "kind": "in_place_pin",
+      "text": "[Pinned (verbatim) pin-inplace-human]: Do not change the public API."
+    },
+    {
+      "kind": "in_place_pin",
+      "text": "[Pinned (distilled, MODEL) pin-inplace-model]: Rolling status: auth audited."
+    },
+    {
+      "kind": "provisional_proposal",
+      "text": "[PROVISIONAL — UNAPPROVED] [plan prop-1]: Add retries (reason: flaky upstream)"
+    },
+    {
+      "kind": "pending_input",
+      "text": "Now fix the retry helper.\nKeep it small."
+    }
+  ],
+  "render.turnGroups": [
+    "Please audit auth.ts\nand the retry helper.",
+    "Reading both files.\ntool_use:read_file:tc-1:{\"path\":\"src/auth.ts\"}\ntool_use:read_file:tc-2:{\"path\":\"src/missing.ts\"}\ntool_result:tc-1:[Masked tool output (300 tok) — restore via cairn://sess-g/task-3/t-2/tc-1]\ntool_result:tc-2:ENOENT: no such file",
+    "auth.ts checks the audience.",
+    "[Masked subagent envelope (900 tok) — restore via cairn://sess-g/task-3/t-4]"
+  ],
+  "compile.projection.json": "{\"schemaVersion\":1,\"zone1Header\":{\"systemPrompt\":\"You are a careful TypeScript engineer.\",\"standingRules\":[\"Prefer pure functions.\",\"Never truncate tool output.\"],\"toolDefinitions\":[{\"name\":\"read_file\",\"description\":\"Read a file from disk\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}},{\"name\":\"cairn_restore\",\"description\":\"Restore archived context read-only\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"archiveRef\":{\"type\":\"string\"}},\"required\":[\"archiveRef\"]}}]},\"zone2LivingPlan\":{\"revision\":1,\"content\":\"Phase 1: audit\"},\"zone3Survivors\":{\"activePins\":[{\"pinId\":\"pin-5\",\"kind\":\"verbatim\",\"status\":\"active\",\"placement\":\"consolidated\",\"content\":\"Human consolidated pin.\",\"epistemicStatus\":\"authoritative\",\"provenance\":{\"sourceTaskId\":\"task-1\"},\"createdTaskId\":\"task-1\",\"createdAt\":10000,\"createdSeq\":4}],\"activeLessons\":[],\"taskStubs\":[{\"stubId\":\"stub-8\",\"taskId\":\"task-1\",\"outcome\":\"completed\",\"summaryLine\":\"Task 1 done\",\"archiveRefs\":[\"cairn://sess-adv/task-1\"],\"status\":\"active\",\"createdAt\":10000,\"createdSeq\":5}]},\"primaryCacheBreakpoint\":{\"afterZone\":3},\"zone4WorkingMaterial\":[{\"kind\":\"turn_group\",\"turnId\":\"adv-t1\",\"turnGroup\":{\"kind\":\"user_turn\",\"turnId\":\"adv-t1\",\"content\":[{\"kind\":\"text\",\"text\":\"WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW\"}],\"timestamp\":10100}},{\"kind\":\"in_place_pin\",\"pinId\":\"pin-12\",\"pinKind\":\"distilled\",\"content\":\"Rolling status: audit half done.\",\"authority\":\"model_autonomous\"},{\"kind\":\"in_place_pin\",\"pinId\":\"pin-14\",\"pinKind\":\"verbatim\",\"content\":\"Human in-place pin.\"},{\"kind\":\"pending_input\",\"content\":[{\"kind\":\"text\",\"text\":\"next step please\"}]}],\"prefixFingerprint\":\"d17cf712908067f015eade36b0796d3f84aeea54ed4e90ff6f4a2782d53e6530\"}",
+  "compile.telemetry": {
+    "prefixFingerprint": "d17cf712908067f015eade36b0796d3f84aeea54ed4e90ff6f4a2782d53e6530",
+    "modelId": "mock-model-v1",
+    "zoneTokens": {
+      "zone1Header": 106,
+      "zone2LivingPlan": 9,
+      "zone3Survivors": 32,
+      "zone3Pins": 12,
+      "zone3Lessons": 0,
+      "zone3Stubs": 20,
+      "zone4WorkingMaterial": 1029,
+      "pendingInput": 4,
+      "totalInput": 1180,
+      "outputReserve": 8192,
+      "maxContextWindow": 100000,
+      "availableWorkingHeadroom": 91661
+    },
+    "lastRequestAt": null,
+    "coldCacheDetected": false
+  },
+  "compile.needsCompaction": false,
+  "compile.advisories": [],
+  "advisory.zone4Pressure": {
+    "human": [],
+    "reversible": [
+      {
+        "kind": "Zone4PressureAdvisory",
+        "taskId": "task-9",
+        "workingTokens": 1033,
+        "nudgeThreshold": 500,
+        "compactionThreshold": 48000,
+        "controllerMode": "reversible",
+        "activeModelPinIds": ["pin-12"],
+        "message": "Context window management (reversible mode): Zone 4 working context has reached the 500-token threshold (compaction threshold: 48000). At the end of a self-contained phase or before starting a new phase, call cairn_close_task with a concise stub to prune working history losslessly (archived turns remain searchable via cairn_restore)."
+      }
+    ],
+    "autonomous": [
+      {
+        "kind": "Zone4PressureAdvisory",
+        "taskId": "task-9",
+        "workingTokens": 1033,
+        "nudgeThreshold": 500,
+        "compactionThreshold": 48000,
+        "controllerMode": "autonomous",
+        "activeModelPinIds": ["pin-12"],
+        "message": "Context window management (autonomous mode): Zone 4 working context has reached the 500-token threshold (compaction threshold: 48000). At the end of a self-contained phase or before starting a new phase, save durable cross-phase facts or contracts with cairn_pin (or update/remove rolling status pins with cairn_supersede_pin / cairn_unpin instead of stacking duplicates) and call cairn_close_task with a concise stub to prune working history losslessly (archived turns remain searchable via cairn_restore)."
+      }
+    ]
+  },
+  "advisory.zone4Pressure.noModelPins": [
+    {
+      "kind": "Zone4PressureAdvisory",
+      "taskId": "task-9",
+      "workingTokens": 1016,
+      "nudgeThreshold": 500,
+      "compactionThreshold": 48000,
+      "controllerMode": "reversible",
+      "message": "Context window management (reversible mode): Zone 4 working context has reached the 500-token threshold (compaction threshold: 48000). At the end of a self-contained phase or before starting a new phase, call cairn_close_task with a concise stub to prune working history losslessly (archived turns remain searchable via cairn_restore)."
+    }
+  ],
+  "advisory.coldCache": [
+    {
+      "kind": "ColdCacheAdvisory",
+      "idleTimeMs": 300001,
+      "cacheTTLMs": 300000,
+      "staleWorkingTokens": 1029,
+      "message": "Cold-cache resume detected (idle 300001ms > cacheTTL 300000ms) with 1029 tokens of active working material. Consider closing or compacting the task before continuing."
+    }
+  ],
+  "advisory.coldCacheConfirmation": {
+    "kind": "ColdCacheConfirmation",
+    "idleTimeMs": 400000,
+    "cacheTTLMs": 300000,
+    "staleWorkingTokens": 1029,
+    "message": "Session idle for 400000ms (exceeds cacheTTL 300000ms) with 1029 tokens of stale working material. Confirm before paying a cold-cache write, or close/compact the task first."
+  },
+  "advisory.consolidationSuggested": [
+    {
+      "kind": "ConsolidationSuggestedAdvisory",
+      "activePinCount": 3,
+      "activePinTokens": 41,
+      "pinsSoftCap": 1,
+      "message": "Active pins (41 tokens across 3 pins) exceed pinsSoftCap (1). Consider running consolidatePins."
+    }
+  ],
+  "advisory.budgetConflict.protectedHeadroom": {
+    "kind": "BudgetConflict",
+    "cause": "protected_headroom_breached",
+    "breakdown": {
+      "zone1Header": 106,
+      "zone2LivingPlan": 9,
+      "zone3Survivors": 32,
+      "zone3Pins": 12,
+      "zone3Lessons": 0,
+      "zone3Stubs": 20,
+      "zone4WorkingMaterial": 1029,
+      "pendingInput": 4,
+      "totalInput": 1180,
+      "outputReserve": 8192,
+      "maxContextWindow": 20000,
+      "availableWorkingHeadroom": 11661
+    },
+    "minWorkingHeadroom": 16384,
+    "inPlacePinTokens": 29,
+    "message": "Protected zones (147 tokens) leave only 11661 tokens of working headroom, below minWorkingHeadroom (16384). Unpin, consolidate, or adjust budget."
+  },
+  "advisory.budgetConflict.overflow": {
+    "kind": "BudgetConflict",
+    "cause": "working_material_overflow",
+    "breakdown": {
+      "zone1Header": 106,
+      "zone2LivingPlan": 9,
+      "zone3Survivors": 32,
+      "zone3Pins": 12,
+      "zone3Lessons": 0,
+      "zone3Stubs": 20,
+      "zone4WorkingMaterial": 1029,
+      "pendingInput": 4,
+      "totalInput": 1180,
+      "outputReserve": 0,
+      "maxContextWindow": 600,
+      "availableWorkingHeadroom": 453
+    },
+    "minWorkingHeadroom": 0,
+    "inPlacePinTokens": 29,
+    "message": "Compiled request (1180 input + 0 outputReserve) exceeds maxContextWindow (600). Compact working material, close the task, or unpin in-place pins (29 tokens)."
+  },
+  "restore.read.task.default": {
+    "archiveRef": "cairn://sess-r/task-1",
+    "sourceTaskId": "task-1",
+    "turnIds": ["r-t1", "r-t2", "r-t3"],
+    "content": "Audit auth.ts for audience checks\n---\nReading auth.ts\ntool_use:read_file:r-tc1:{\"path\":\"src/auth.ts\"}\ntool_use:cairn_restore:r-tc2:{\"archiveRef\":\"cairn://sess-r/old\"}\ntool_result:r-tc1:line one\nexport const AUDIENCE = 'checkout-api';\nline three\nline four\nline five\ntool_result:r-tc2:[nested cairn_restore output omitted (58 chars)]\n---\nThe audience is checkout-api."
+  },
+  "restore.read.task.keepNested": "Audit auth.ts for audience checks\n---\nReading auth.ts\ntool_use:read_file:r-tc1:{\"path\":\"src/auth.ts\"}\ntool_use:cairn_restore:r-tc2:{\"archiveRef\":\"cairn://sess-r/old\"}\ntool_result:r-tc1:line one\nexport const AUDIENCE = 'checkout-api';\nline three\nline four\nline five\ntool_result:r-tc2:Restored cairn://sess-r/old (read-only):\nold archived text\n---\nThe audience is checkout-api.",
+  "restore.read.task.noToolOutputs": "Audit auth.ts for audience checks\n---\nReading auth.ts\ntool_use:read_file:r-tc1:{\"path\":\"src/auth.ts\"}\ntool_use:cairn_restore:r-tc2:{\"archiveRef\":\"cairn://sess-r/old\"}\ntool_result:r-tc1:[tool output omitted (79 chars; pass includeToolOutputs: true or query to inspect)]\ntool_result:r-tc2:[tool output omitted (58 chars; pass includeToolOutputs: true or query to inspect)]\n---\nThe audience is checkout-api.",
+  "restore.read.turn": "Reading auth.ts\ntool_use:read_file:r-tc1:{\"path\":\"src/auth.ts\"}\ntool_use:cairn_restore:r-tc2:{\"archiveRef\":\"cairn://sess-r/old\"}\ntool_result:r-tc1:line one\nexport const AUDIENCE = 'checkout-api';\nline three\nline four\nline five\ntool_result:r-tc2:Restored cairn://sess-r/old (read-only):\nold archived text",
+  "restore.read.turn.excludeNested": "Reading auth.ts\ntool_use:read_file:r-tc1:{\"path\":\"src/auth.ts\"}\ntool_use:cairn_restore:r-tc2:{\"archiveRef\":\"cairn://sess-r/old\"}\ntool_result:r-tc1:line one\nexport const AUDIENCE = 'checkout-api';\nline three\nline four\nline five\ntool_result:r-tc2:[nested cairn_restore output omitted (58 chars)]",
+  "restore.read.tool": {
+    "archiveRef": "cairn://sess-r/task-1/r-t2/r-tc1",
+    "sourceTaskId": "task-1",
+    "turnIds": ["r-t2"],
+    "content": "line one\nexport const AUDIENCE = 'checkout-api';\nline three\nline four\nline five"
+  },
+  "restore.read.query": "[Filtered cairn://sess-r/task-1 by query=\"AUDIENCE|checkout\" — 3/3 matching section(s)]\n[r-t1 (user_turn)]\nL1: Audit auth.ts for audience checks\n---\n[r-t2 (tool_exchange)]\nL4: tool_result:r-tc1:line one\nL5: export const AUDIENCE = 'checkout-api';\nL6: line three\n---\n[r-t3 (assistant_turn)]\nL1: The audience is checkout-api.",
+  "restore.read.queryNoMatch": "[No lines matched query \"nonexistent-term\" in cairn://sess-r/task-1 (3 section(s), 355 chars total). Try broader terms separated by \"|\" or pass includeToolOutputs: false.]",
+  "restore.read.maxChars": "Audit auth.ts for audience checks\n---\nReading auth.ts\ntool_use:read_file:r-tc1:{\"path\":\"src/auth.ts\"}\ntool_use:cai\n\n[Truncated 251 of 365 chars from cairn://sess-r/task-1. Narrow with query=\"term1|term2\", includeToolOutputs: false, or a turn-level ArchiveRef.]",
+  "restore.read.maxCharsTiny": "Audit auth.ts for au",
+  "restore.planRestore.span": {
+    "restoreId": "restore-12",
+    "taskId": "task-9",
+    "archiveRef": "cairn://sess-r/task-1/r-t2",
+    "sourceTaskId": "task-1",
+    "turnIds": ["r-t2"],
+    "content": "Reading auth.ts\ntool_use:read_file:r-tc1:{\"path\":\"src/auth.ts\"}\ntool_use:cairn_restore:r-tc2:{\"archiveRef\":\"cairn://sess-r/old\"}\ntool_result:r-tc1:line one\nexport const AUDIENCE = 'checkout-api';\nline three\nline four\nline five\ntool_result:r-tc2:Restored cairn://sess-r/old (read-only):\nold archived text",
+    "createdAt": 5030,
+    "createdSeq": 8
+  },
+  "summarizer.llm.requests": [
+    {
+      "systemPrompt": "You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.",
+      "userPrompt": "Summarize the following 3 turns (s-1, s-2, s-3) in <= 100 tokens:\n\n[user s-1]: Audit auth.ts\n\n[tool_exchange s-2]\npreamble: Reading\ntool_use read_file({\"path\":\"auth.ts\"})\ntool_result[s-tc] ERROR: XXXXXXXXXX\n... [truncated 20 chars]\n\n[assistant s-3]: Done auditing.",
+      "maxTokens": 100
+    },
+    {
+      "systemPrompt": "You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.",
+      "userPrompt": "Summarize the following 3 turns (s-1, s-2, s-3) in <= 512 tokens:\n\n[user s-1]: Audit auth.ts\n\n[tool_exchange s-2]\npreamble: Reading\ntool_use read_file({\"path\":\"auth.ts\"})\ntool_result[s-tc] ERROR: XXXXXXXXXX\n... [truncated 20 chars]\n\n[assistant s-3]: Done auditing.",
+      "maxTokens": 512
+    },
+    {
+      "systemPrompt": "You distill engineering context into a single authoritative Pin for long-lived session memory. Preserve exact identifiers, signatures, error codes, numeric thresholds, and invariants. Reply with only the concise Pin text (no preamble or markdown fences).",
+      "userPrompt": "Guidance: Keep it one line\n\nSource material:\n  After reviewing auth.ts, the JWT audience must be checkout-api. After reviewing auth.ts, the JWT audience must be checkout-api. After reviewing auth.ts, the JWT audience must be checkout-api. After reviewing auth.ts, the JWT audience must be checkout-api.   ",
+      "maxTokens": 256
+    },
+    {
+      "systemPrompt": "You distill engineering context into a single authoritative Pin for long-lived session memory. Preserve exact identifiers, signatures, error codes, numeric thresholds, and invariants. Reply with only the concise Pin text (no preamble or markdown fences).",
+      "userPrompt": "Source material:\nShort source.",
+      "maxTokens": 256
+    },
+    {
+      "systemPrompt": "You consolidate overlapping Active Pins and older Task Stubs into a compact, lossless JSON merge draft.\nPreserve every concrete contract, signature, invariant, and file path from merged items.\nReturn ONLY valid JSON matching this schema:\n{\"mergedPins\":[{\"content\":\"...\",\"mergedFrom\":[\"pin-id-1\",\"pin-id-2\"]}],\"rangeStub\":{\"summaryLine\":\"...\",\"rolledUpStubIds\":[\"stub-id-1\",\"stub-id-2\"]},\"rationale\":\"...\"}\nRules: only use exact PinIds and StubIds from the input; each mergedPins entry must combine at least 2 distinct PinIds; never reuse the same PinId in two groups; omit rangeStub if fewer than 2 stubs should be rolled up.",
+      "userPrompt": "Active Pins:\n- pin-a (verbatim): Auth uses JWT.\n- pin-b (distilled): JWT audience is checkout-api.\n\nTask Stubs:\n- stub-1 (completed): Audited auth\n- stub-2 (abandoned): Dropped spike",
+      "maxTokens": 1024
+    },
+    {
+      "systemPrompt": "You consolidate overlapping Active Pins and older Task Stubs into a compact, lossless JSON merge draft.\nPreserve every concrete contract, signature, invariant, and file path from merged items.\nReturn ONLY valid JSON matching this schema:\n{\"mergedPins\":[{\"content\":\"...\",\"mergedFrom\":[\"pin-id-1\",\"pin-id-2\"]}],\"rangeStub\":{\"summaryLine\":\"...\",\"rolledUpStubIds\":[\"stub-id-1\",\"stub-id-2\"]},\"rationale\":\"...\"}\nRules: only use exact PinIds and StubIds from the input; each mergedPins entry must combine at least 2 distinct PinIds; never reuse the same PinId in two groups; omit rangeStub if fewer than 2 stubs should be rolled up.",
+      "userPrompt": "Active Pins:\n- pin-a (verbatim): Auth uses JWT.\n- pin-b (distilled): JWT audience is checkout-api.\n\nTask Stubs:\n(none)",
+      "maxTokens": 1024
+    }
+  ],
+  "summarizer.llm.fallbacks": {
+    "compactSpan": {
+      "summary": "[Compacted 3 turns (s-1, s-2, s-3)]"
+    },
+    "compactSpanNoTarget": {
+      "summary": "[Compacted 3 turns (s-1, s-2, s-3)]"
+    },
+    "distillPin": {
+      "content": "After reviewing auth.ts, the JWT audience must be checkout-api. After reviewing auth.ts, the JWT audience must be checkout-api. After reviewing auth.ts, the JWT audience must be checkout-api. After reviewing auth.ts, the JWT audience must be checkout-api."
+    },
+    "distillPinNoGuidance": {
+      "content": "Short source."
+    },
+    "draftConsolidation": {
+      "mergedPins": []
+    },
+    "draftConsolidationPinsOnly": {
+      "mergedPins": []
+    }
+  },
+  "summarizer.llm.insufficient": {
+    "mergedPins": [],
+    "rationale": "Insufficient pins or task stubs to consolidate."
+  },
+  "summarizer.deterministic": {
+    "compactSpan": {
+      "summary": "Compacted 3 turn(s): s-1, s-2, s-3"
+    },
+    "compactSpanNoTarget": {
+      "summary": "Compacted 3 turn(s): s-1, s-2, s-3"
+    },
+    "distillPin": {
+      "content": "After reviewing auth.ts, the JWT audience must be checkout-api. After reviewing auth.ts, the JWT audience must be checkout-api. After reviewing auth.ts, the ..."
+    },
+    "distillPinNoGuidance": {
+      "content": "Short source."
+    },
+    "draftConsolidation": {
+      "mergedPins": [
+        {
+          "content": "Auth uses JWT. | JWT audience is checkout-api.",
+          "mergedFrom": ["pin-a", "pin-b"]
+        }
+      ],
+      "rangeStub": {
+        "summaryLine": "Rolled up 2 tasks",
+        "rolledUpStubIds": ["stub-1", "stub-2"]
+      },
+      "rationale": "Consolidated 2 pins"
+    },
+    "draftConsolidationPinsOnly": {
+      "mergedPins": [
+        {
+          "content": "Auth uses JWT. | JWT audience is checkout-api.",
+          "mergedFrom": ["pin-a", "pin-b"]
+        }
+      ],
+      "rationale": "Consolidated 2 pins"
+    }
+  },
+  "summarizer.fetch.requests": {
+    "anthropic": [
+      {
+        "url": "https://api.anthropic.com/v1/messages",
+        "method": "POST",
+        "headers": {
+          "content-type": "application/json",
+          "x-api-key": "test-key",
+          "anthropic-version": "2023-06-01",
+          "x-extra": "1"
+        },
+        "body": "{\"model\":\"claude-haiku-5\",\"max_tokens\":100,\"system\":\"You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.\",\"messages\":[{\"role\":\"user\",\"content\":\"Summarize the following 3 turns (s-1, s-2, s-3) in <= 100 tokens:\\n\\n[user s-1]: Audit auth.ts\\n\\n[tool_exchange s-2]\\npreamble: Reading\\ntool_use read_file({\\\"path\\\":\\\"auth.ts\\\"})\\ntool_result[s-tc] ERROR: XXXXXXXXXXXXXXXXXXXXXXXXX\\n... [truncated 5 chars]\\n\\n[assistant s-3]: Done auditing.\"}]}"
+      },
+      {
+        "url": "https://api.anthropic.com/v1/messages",
+        "method": "POST",
+        "headers": {
+          "content-type": "application/json",
+          "x-api-key": "test-key",
+          "anthropic-version": "2023-06-01",
+          "x-extra": "1"
+        },
+        "body": "{\"model\":\"claude-haiku-5\",\"max_tokens\":512,\"system\":\"You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.\",\"messages\":[{\"role\":\"user\",\"content\":\"Summarize the following 3 turns (s-1, s-2, s-3) in <= 512 tokens:\\n\\n[user s-1]: Audit auth.ts\\n\\n[tool_exchange s-2]\\npreamble: Reading\\ntool_use read_file({\\\"path\\\":\\\"auth.ts\\\"})\\ntool_result[s-tc] ERROR: XXXXXXXXXXXXXXXXXXXXXXXXX\\n... [truncated 5 chars]\\n\\n[assistant s-3]: Done auditing.\"}]}"
+      },
+      {
+        "url": "https://api.anthropic.com/v1/messages",
+        "method": "POST",
+        "headers": {
+          "content-type": "application/json",
+          "x-api-key": "test-key",
+          "anthropic-version": "2023-06-01",
+          "x-extra": "1"
+        },
+        "body": "{\"model\":\"claude-haiku-5\",\"max_tokens\":256,\"system\":\"You distill engineering context into a single authoritative Pin for long-lived session memory. Preserve exact identifiers, signatures, error codes, numeric thresholds, and invariants. Reply with only the concise Pin text (no preamble or markdown fences).\",\"messages\":[{\"role\":\"user\",\"content\":\"Guidance: Keep it one line\\n\\nSource material:\\n  After reviewing auth.ts, the JWT audience must be checkout-api. After reviewing auth.ts, the JWT audience must be checkout-api. After reviewing auth.ts, the JWT audience must be checkout-api. After reviewing auth.ts, the JWT audience must be checkout-api.   \"}]}"
+      },
+      {
+        "url": "https://api.anthropic.com/v1/messages",
+        "method": "POST",
+        "headers": {
+          "content-type": "application/json",
+          "x-api-key": "test-key",
+          "anthropic-version": "2023-06-01",
+          "x-extra": "1"
+        },
+        "body": "{\"model\":\"claude-haiku-5\",\"max_tokens\":256,\"system\":\"You distill engineering context into a single authoritative Pin for long-lived session memory. Preserve exact identifiers, signatures, error codes, numeric thresholds, and invariants. Reply with only the concise Pin text (no preamble or markdown fences).\",\"messages\":[{\"role\":\"user\",\"content\":\"Source material:\\nShort source.\"}]}"
+      },
+      {
+        "url": "https://api.anthropic.com/v1/messages",
+        "method": "POST",
+        "headers": {
+          "content-type": "application/json",
+          "x-api-key": "test-key",
+          "anthropic-version": "2023-06-01",
+          "x-extra": "1"
+        },
+        "body": "{\"model\":\"claude-haiku-5\",\"max_tokens\":1024,\"system\":\"You consolidate overlapping Active Pins and older Task Stubs into a compact, lossless JSON merge draft.\\nPreserve every concrete contract, signature, invariant, and file path from merged items.\\nReturn ONLY valid JSON matching this schema:\\n{\\\"mergedPins\\\":[{\\\"content\\\":\\\"...\\\",\\\"mergedFrom\\\":[\\\"pin-id-1\\\",\\\"pin-id-2\\\"]}],\\\"rangeStub\\\":{\\\"summaryLine\\\":\\\"...\\\",\\\"rolledUpStubIds\\\":[\\\"stub-id-1\\\",\\\"stub-id-2\\\"]},\\\"rationale\\\":\\\"...\\\"}\\nRules: only use exact PinIds and StubIds from the input; each mergedPins entry must combine at least 2 distinct PinIds; never reuse the same PinId in two groups; omit rangeStub if fewer than 2 stubs should be rolled up.\",\"messages\":[{\"role\":\"user\",\"content\":\"Active Pins:\\n- pin-a (verbatim): Auth uses JWT.\\n- pin-b (distilled): JWT audience is checkout-api.\\n\\nTask Stubs:\\n- stub-1 (completed): Audited auth\\n- stub-2 (abandoned): Dropped spike\"}]}"
+      },
+      {
+        "url": "https://api.anthropic.com/v1/messages",
+        "method": "POST",
+        "headers": {
+          "content-type": "application/json",
+          "x-api-key": "test-key",
+          "anthropic-version": "2023-06-01",
+          "x-extra": "1"
+        },
+        "body": "{\"model\":\"claude-haiku-5\",\"max_tokens\":1024,\"system\":\"You consolidate overlapping Active Pins and older Task Stubs into a compact, lossless JSON merge draft.\\nPreserve every concrete contract, signature, invariant, and file path from merged items.\\nReturn ONLY valid JSON matching this schema:\\n{\\\"mergedPins\\\":[{\\\"content\\\":\\\"...\\\",\\\"mergedFrom\\\":[\\\"pin-id-1\\\",\\\"pin-id-2\\\"]}],\\\"rangeStub\\\":{\\\"summaryLine\\\":\\\"...\\\",\\\"rolledUpStubIds\\\":[\\\"stub-id-1\\\",\\\"stub-id-2\\\"]},\\\"rationale\\\":\\\"...\\\"}\\nRules: only use exact PinIds and StubIds from the input; each mergedPins entry must combine at least 2 distinct PinIds; never reuse the same PinId in two groups; omit rangeStub if fewer than 2 stubs should be rolled up.\",\"messages\":[{\"role\":\"user\",\"content\":\"Active Pins:\\n- pin-a (verbatim): Auth uses JWT.\\n- pin-b (distilled): JWT audience is checkout-api.\\n\\nTask Stubs:\\n(none)\"}]}"
+      }
+    ],
+    "openaiResponses": [
+      {
+        "url": "https://example.test/v1/responses",
+        "method": "POST",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer test-key",
+          "x-extra": "1"
+        },
+        "body": "{\"model\":\"gpt-5-mini\",\"instructions\":\"You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.\",\"input\":[{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Summarize the following 3 turns (s-1, s-2, s-3) in <= 100 tokens:\\n\\n[user s-1]: Audit auth.ts\\n\\n[tool_exchange s-2]\\npreamble: Reading\\ntool_use read_file({\\\"path\\\":\\\"auth.ts\\\"})\\ntool_result[s-tc] ERROR: XXXXXXXXXXXXXXXXXXXXXXXXX\\n... [truncated 5 chars]\\n\\n[assistant s-3]: Done auditing.\"}]}],\"max_output_tokens\":100}"
+      },
+      {
+        "url": "https://example.test/v1/responses",
+        "method": "POST",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer test-key",
+          "x-extra": "1"
+        },
+        "body": "{\"model\":\"gpt-5-mini\",\"instructions\":\"You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.\",\"input\":[{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Summarize the following 3 turns (s-1, s-2, s-3) in <= 512 tokens:\\n\\n[user s-1]: Audit auth.ts\\n\\n[tool_exchange s-2]\\npreamble: Reading\\ntool_use read_file({\\\"path\\\":\\\"auth.ts\\\"})\\ntool_result[s-tc] ERROR: XXXXXXXXXXXXXXXXXXXXXXXXX\\n... [truncated 5 chars]\\n\\n[assistant s-3]: Done auditing.\"}]}],\"max_output_tokens\":512}"
+      },
+      {
+        "url": "https://example.test/v1/responses",
+        "method": "POST",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer test-key",
+          "x-extra": "1"
+        },
+        "body": "{\"model\":\"gpt-5-mini\",\"instructions\":\"You distill engineering context into a single authoritative Pin for long-lived session memory. Preserve exact identifiers, signatures, error codes, numeric thresholds, and invariants. Reply with only the concise Pin text (no preamble or markdown fences).\",\"input\":[{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Guidance: Keep it one line\\n\\nSource material:\\n  After reviewing auth.ts, the JWT audience must be checkout-api. After reviewing auth.ts, the JWT audience must be checkout-api. After reviewing auth.ts, the JWT audience must be checkout-api. After reviewing auth.ts, the JWT audience must be checkout-api.   \"}]}],\"max_output_tokens\":256}"
+      },
+      {
+        "url": "https://example.test/v1/responses",
+        "method": "POST",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer test-key",
+          "x-extra": "1"
+        },
+        "body": "{\"model\":\"gpt-5-mini\",\"instructions\":\"You distill engineering context into a single authoritative Pin for long-lived session memory. Preserve exact identifiers, signatures, error codes, numeric thresholds, and invariants. Reply with only the concise Pin text (no preamble or markdown fences).\",\"input\":[{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Source material:\\nShort source.\"}]}],\"max_output_tokens\":256}"
+      },
+      {
+        "url": "https://example.test/v1/responses",
+        "method": "POST",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer test-key",
+          "x-extra": "1"
+        },
+        "body": "{\"model\":\"gpt-5-mini\",\"instructions\":\"You consolidate overlapping Active Pins and older Task Stubs into a compact, lossless JSON merge draft.\\nPreserve every concrete contract, signature, invariant, and file path from merged items.\\nReturn ONLY valid JSON matching this schema:\\n{\\\"mergedPins\\\":[{\\\"content\\\":\\\"...\\\",\\\"mergedFrom\\\":[\\\"pin-id-1\\\",\\\"pin-id-2\\\"]}],\\\"rangeStub\\\":{\\\"summaryLine\\\":\\\"...\\\",\\\"rolledUpStubIds\\\":[\\\"stub-id-1\\\",\\\"stub-id-2\\\"]},\\\"rationale\\\":\\\"...\\\"}\\nRules: only use exact PinIds and StubIds from the input; each mergedPins entry must combine at least 2 distinct PinIds; never reuse the same PinId in two groups; omit rangeStub if fewer than 2 stubs should be rolled up.\",\"input\":[{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Active Pins:\\n- pin-a (verbatim): Auth uses JWT.\\n- pin-b (distilled): JWT audience is checkout-api.\\n\\nTask Stubs:\\n- stub-1 (completed): Audited auth\\n- stub-2 (abandoned): Dropped spike\"}]}],\"max_output_tokens\":1024}"
+      },
+      {
+        "url": "https://example.test/v1/responses",
+        "method": "POST",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer test-key",
+          "x-extra": "1"
+        },
+        "body": "{\"model\":\"gpt-5-mini\",\"instructions\":\"You consolidate overlapping Active Pins and older Task Stubs into a compact, lossless JSON merge draft.\\nPreserve every concrete contract, signature, invariant, and file path from merged items.\\nReturn ONLY valid JSON matching this schema:\\n{\\\"mergedPins\\\":[{\\\"content\\\":\\\"...\\\",\\\"mergedFrom\\\":[\\\"pin-id-1\\\",\\\"pin-id-2\\\"]}],\\\"rangeStub\\\":{\\\"summaryLine\\\":\\\"...\\\",\\\"rolledUpStubIds\\\":[\\\"stub-id-1\\\",\\\"stub-id-2\\\"]},\\\"rationale\\\":\\\"...\\\"}\\nRules: only use exact PinIds and StubIds from the input; each mergedPins entry must combine at least 2 distinct PinIds; never reuse the same PinId in two groups; omit rangeStub if fewer than 2 stubs should be rolled up.\",\"input\":[{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Active Pins:\\n- pin-a (verbatim): Auth uses JWT.\\n- pin-b (distilled): JWT audience is checkout-api.\\n\\nTask Stubs:\\n(none)\"}]}],\"max_output_tokens\":1024}"
+      }
+    ],
+    "openaiChat": [
+      {
+        "url": "https://api.openai.com/v1/chat/completions",
+        "method": "POST",
+        "headers": {
+          "content-type": "application/json",
+          "x-extra": "1"
+        },
+        "body": "{\"model\":\"llama3\",\"max_tokens\":100,\"messages\":[{\"role\":\"system\",\"content\":\"You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.\"},{\"role\":\"user\",\"content\":\"Summarize the following 3 turns (s-1, s-2, s-3) in <= 100 tokens:\\n\\n[user s-1]: Audit auth.ts\\n\\n[tool_exchange s-2]\\npreamble: Reading\\ntool_use read_file({\\\"path\\\":\\\"auth.ts\\\"})\\ntool_result[s-tc] ERROR: XXXXXXXXXXXXXXXXXXXXXXXXX\\n... [truncated 5 chars]\\n\\n[assistant s-3]: Done auditing.\"}]}"
+      },
+      {
+        "url": "https://api.openai.com/v1/chat/completions",
+        "method": "POST",
+        "headers": {
+          "content-type": "application/json",
+          "x-extra": "1"
+        },
+        "body": "{\"model\":\"llama3\",\"max_tokens\":512,\"messages\":[{\"role\":\"system\",\"content\":\"You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.\"},{\"role\":\"user\",\"content\":\"Summarize the following 3 turns (s-1, s-2, s-3) in <= 512 tokens:\\n\\n[user s-1]: Audit auth.ts\\n\\n[tool_exchange s-2]\\npreamble: Reading\\ntool_use read_file({\\\"path\\\":\\\"auth.ts\\\"})\\ntool_result[s-tc] ERROR: XXXXXXXXXXXXXXXXXXXXXXXXX\\n... [truncated 5 chars]\\n\\n[assistant s-3]: Done auditing.\"}]}"
+      },
+      {
+        "url": "https://api.openai.com/v1/chat/completions",
+        "method": "POST",
+        "headers": {
+          "content-type": "application/json",
+          "x-extra": "1"
+        },
+        "body": "{\"model\":\"llama3\",\"max_tokens\":256,\"messages\":[{\"role\":\"system\",\"content\":\"You distill engineering context into a single authoritative Pin for long-lived session memory. Preserve exact identifiers, signatures, error codes, numeric thresholds, and invariants. Reply with only the concise Pin text (no preamble or markdown fences).\"},{\"role\":\"user\",\"content\":\"Guidance: Keep it one line\\n\\nSource material:\\n  After reviewing auth.ts, the JWT audience must be checkout-api. After reviewing auth.ts, the JWT audience must be checkout-api. After reviewing auth.ts, the JWT audience must be checkout-api. After reviewing auth.ts, the JWT audience must be checkout-api.   \"}]}"
+      },
+      {
+        "url": "https://api.openai.com/v1/chat/completions",
+        "method": "POST",
+        "headers": {
+          "content-type": "application/json",
+          "x-extra": "1"
+        },
+        "body": "{\"model\":\"llama3\",\"max_tokens\":256,\"messages\":[{\"role\":\"system\",\"content\":\"You distill engineering context into a single authoritative Pin for long-lived session memory. Preserve exact identifiers, signatures, error codes, numeric thresholds, and invariants. Reply with only the concise Pin text (no preamble or markdown fences).\"},{\"role\":\"user\",\"content\":\"Source material:\\nShort source.\"}]}"
+      },
+      {
+        "url": "https://api.openai.com/v1/chat/completions",
+        "method": "POST",
+        "headers": {
+          "content-type": "application/json",
+          "x-extra": "1"
+        },
+        "body": "{\"model\":\"llama3\",\"max_tokens\":1024,\"messages\":[{\"role\":\"system\",\"content\":\"You consolidate overlapping Active Pins and older Task Stubs into a compact, lossless JSON merge draft.\\nPreserve every concrete contract, signature, invariant, and file path from merged items.\\nReturn ONLY valid JSON matching this schema:\\n{\\\"mergedPins\\\":[{\\\"content\\\":\\\"...\\\",\\\"mergedFrom\\\":[\\\"pin-id-1\\\",\\\"pin-id-2\\\"]}],\\\"rangeStub\\\":{\\\"summaryLine\\\":\\\"...\\\",\\\"rolledUpStubIds\\\":[\\\"stub-id-1\\\",\\\"stub-id-2\\\"]},\\\"rationale\\\":\\\"...\\\"}\\nRules: only use exact PinIds and StubIds from the input; each mergedPins entry must combine at least 2 distinct PinIds; never reuse the same PinId in two groups; omit rangeStub if fewer than 2 stubs should be rolled up.\"},{\"role\":\"user\",\"content\":\"Active Pins:\\n- pin-a (verbatim): Auth uses JWT.\\n- pin-b (distilled): JWT audience is checkout-api.\\n\\nTask Stubs:\\n- stub-1 (completed): Audited auth\\n- stub-2 (abandoned): Dropped spike\"}]}"
+      },
+      {
+        "url": "https://api.openai.com/v1/chat/completions",
+        "method": "POST",
+        "headers": {
+          "content-type": "application/json",
+          "x-extra": "1"
+        },
+        "body": "{\"model\":\"llama3\",\"max_tokens\":1024,\"messages\":[{\"role\":\"system\",\"content\":\"You consolidate overlapping Active Pins and older Task Stubs into a compact, lossless JSON merge draft.\\nPreserve every concrete contract, signature, invariant, and file path from merged items.\\nReturn ONLY valid JSON matching this schema:\\n{\\\"mergedPins\\\":[{\\\"content\\\":\\\"...\\\",\\\"mergedFrom\\\":[\\\"pin-id-1\\\",\\\"pin-id-2\\\"]}],\\\"rangeStub\\\":{\\\"summaryLine\\\":\\\"...\\\",\\\"rolledUpStubIds\\\":[\\\"stub-id-1\\\",\\\"stub-id-2\\\"]},\\\"rationale\\\":\\\"...\\\"}\\nRules: only use exact PinIds and StubIds from the input; each mergedPins entry must combine at least 2 distinct PinIds; never reuse the same PinId in two groups; omit rangeStub if fewer than 2 stubs should be rolled up.\"},{\"role\":\"user\",\"content\":\"Active Pins:\\n- pin-a (verbatim): Auth uses JWT.\\n- pin-b (distilled): JWT audience is checkout-api.\\n\\nTask Stubs:\\n(none)\"}]}"
+      }
+    ],
+    "openaiChatWithKey": [
+      {
+        "url": "https://api.openai.com/v1/chat/completions",
+        "method": "POST",
+        "headers": {
+          "content-type": "application/json",
+          "authorization": "Bearer test-key"
+        },
+        "body": "{\"model\":\"gpt-4o-mini\",\"max_tokens\":256,\"messages\":[{\"role\":\"system\",\"content\":\"You distill engineering context into a single authoritative Pin for long-lived session memory. Preserve exact identifiers, signatures, error codes, numeric thresholds, and invariants. Reply with only the concise Pin text (no preamble or markdown fences).\"},{\"role\":\"user\",\"content\":\"Source material:\\nx\"}]}"
+      }
+    ],
+    "gemini": [
+      {
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+        "method": "POST",
+        "headers": {
+          "content-type": "application/json",
+          "x-goog-api-key": "test-key",
+          "x-extra": "1"
+        },
+        "body": "{\"systemInstruction\":{\"parts\":[{\"text\":\"You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.\"}]},\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Summarize the following 3 turns (s-1, s-2, s-3) in <= 100 tokens:\\n\\n[user s-1]: Audit auth.ts\\n\\n[tool_exchange s-2]\\npreamble: Reading\\ntool_use read_file({\\\"path\\\":\\\"auth.ts\\\"})\\ntool_result[s-tc] ERROR: XXXXXXXXXXXXXXXXXXXXXXXXX\\n... [truncated 5 chars]\\n\\n[assistant s-3]: Done auditing.\"}]}],\"generationConfig\":{\"maxOutputTokens\":100}}"
+      },
+      {
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+        "method": "POST",
+        "headers": {
+          "content-type": "application/json",
+          "x-goog-api-key": "test-key",
+          "x-extra": "1"
+        },
+        "body": "{\"systemInstruction\":{\"parts\":[{\"text\":\"You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.\"}]},\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Summarize the following 3 turns (s-1, s-2, s-3) in <= 512 tokens:\\n\\n[user s-1]: Audit auth.ts\\n\\n[tool_exchange s-2]\\npreamble: Reading\\ntool_use read_file({\\\"path\\\":\\\"auth.ts\\\"})\\ntool_result[s-tc] ERROR: XXXXXXXXXXXXXXXXXXXXXXXXX\\n... [truncated 5 chars]\\n\\n[assistant s-3]: Done auditing.\"}]}],\"generationConfig\":{\"maxOutputTokens\":512}}"
+      },
+      {
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+        "method": "POST",
+        "headers": {
+          "content-type": "application/json",
+          "x-goog-api-key": "test-key",
+          "x-extra": "1"
+        },
+        "body": "{\"systemInstruction\":{\"parts\":[{\"text\":\"You distill engineering context into a single authoritative Pin for long-lived session memory. Preserve exact identifiers, signatures, error codes, numeric thresholds, and invariants. Reply with only the concise Pin text (no preamble or markdown fences).\"}]},\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Guidance: Keep it one line\\n\\nSource material:\\n  After reviewing auth.ts, the JWT audience must be checkout-api. After reviewing auth.ts, the JWT audience must be checkout-api. After reviewing auth.ts, the JWT audience must be checkout-api. After reviewing auth.ts, the JWT audience must be checkout-api.   \"}]}],\"generationConfig\":{\"maxOutputTokens\":256}}"
+      },
+      {
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+        "method": "POST",
+        "headers": {
+          "content-type": "application/json",
+          "x-goog-api-key": "test-key",
+          "x-extra": "1"
+        },
+        "body": "{\"systemInstruction\":{\"parts\":[{\"text\":\"You distill engineering context into a single authoritative Pin for long-lived session memory. Preserve exact identifiers, signatures, error codes, numeric thresholds, and invariants. Reply with only the concise Pin text (no preamble or markdown fences).\"}]},\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Source material:\\nShort source.\"}]}],\"generationConfig\":{\"maxOutputTokens\":256}}"
+      },
+      {
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+        "method": "POST",
+        "headers": {
+          "content-type": "application/json",
+          "x-goog-api-key": "test-key",
+          "x-extra": "1"
+        },
+        "body": "{\"systemInstruction\":{\"parts\":[{\"text\":\"You consolidate overlapping Active Pins and older Task Stubs into a compact, lossless JSON merge draft.\\nPreserve every concrete contract, signature, invariant, and file path from merged items.\\nReturn ONLY valid JSON matching this schema:\\n{\\\"mergedPins\\\":[{\\\"content\\\":\\\"...\\\",\\\"mergedFrom\\\":[\\\"pin-id-1\\\",\\\"pin-id-2\\\"]}],\\\"rangeStub\\\":{\\\"summaryLine\\\":\\\"...\\\",\\\"rolledUpStubIds\\\":[\\\"stub-id-1\\\",\\\"stub-id-2\\\"]},\\\"rationale\\\":\\\"...\\\"}\\nRules: only use exact PinIds and StubIds from the input; each mergedPins entry must combine at least 2 distinct PinIds; never reuse the same PinId in two groups; omit rangeStub if fewer than 2 stubs should be rolled up.\"}]},\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Active Pins:\\n- pin-a (verbatim): Auth uses JWT.\\n- pin-b (distilled): JWT audience is checkout-api.\\n\\nTask Stubs:\\n- stub-1 (completed): Audited auth\\n- stub-2 (abandoned): Dropped spike\"}]}],\"generationConfig\":{\"maxOutputTokens\":1024}}"
+      },
+      {
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+        "method": "POST",
+        "headers": {
+          "content-type": "application/json",
+          "x-goog-api-key": "test-key",
+          "x-extra": "1"
+        },
+        "body": "{\"systemInstruction\":{\"parts\":[{\"text\":\"You consolidate overlapping Active Pins and older Task Stubs into a compact, lossless JSON merge draft.\\nPreserve every concrete contract, signature, invariant, and file path from merged items.\\nReturn ONLY valid JSON matching this schema:\\n{\\\"mergedPins\\\":[{\\\"content\\\":\\\"...\\\",\\\"mergedFrom\\\":[\\\"pin-id-1\\\",\\\"pin-id-2\\\"]}],\\\"rangeStub\\\":{\\\"summaryLine\\\":\\\"...\\\",\\\"rolledUpStubIds\\\":[\\\"stub-id-1\\\",\\\"stub-id-2\\\"]},\\\"rationale\\\":\\\"...\\\"}\\nRules: only use exact PinIds and StubIds from the input; each mergedPins entry must combine at least 2 distinct PinIds; never reuse the same PinId in two groups; omit rangeStub if fewer than 2 stubs should be rolled up.\"}]},\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Active Pins:\\n- pin-a (verbatim): Auth uses JWT.\\n- pin-b (distilled): JWT audience is checkout-api.\\n\\nTask Stubs:\\n(none)\"}]}],\"generationConfig\":{\"maxOutputTokens\":1024}}"
+      }
+    ]
+  }
+}

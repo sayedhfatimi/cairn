@@ -1,0 +1,47 @@
+{
+  "model": "llama3",
+  "messages": [
+    {
+      "role": "system",
+      "content": "Lessons-only system prompt.\n\n## Lessons\n[Lesson lesson-1]: tool_result blocks must precede trailing text."
+    },
+    {
+      "role": "user",
+      "content": "Go."
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "read_file",
+        "description": "Read a file from disk",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": ["path"]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "cairn_restore",
+        "description": "Restore archived context read-only",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "archiveRef": {
+              "type": "string"
+            }
+          },
+          "required": ["archiveRef"]
+        }
+      }
+    }
+  ]
+}

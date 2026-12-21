@@ -1,0 +1,14 @@
+{
+  "model": "gpt-4o",
+  "messages": [
+    {
+      "role": "system",
+      "content": "Plan-only system prompt.\n\nRule A."
+    },
+    {
+      "role": "system",
+      "content": "[Living Plan rev 1]\nSingle step plan"
+    }
+  ],
+  "max_tokens": 1024
+}

@@ -1,0 +1,87 @@
+{
+  "model": "gemini-2.5-pro",
+  "systemInstruction": {
+    "parts": [
+      {
+        "text": "Minimal system prompt."
+      }
+    ]
+  },
+  "contents": [
+    {
+      "role": "user",
+      "parts": [
+        {
+          "text": "[Session context resumed]"
+        }
+      ]
+    },
+    {
+      "role": "model",
+      "parts": [
+        {
+          "text": "Resuming where we left off."
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "parts": [
+        {
+          "text": ""
+        },
+        {
+          "text": "Continue."
+        }
+      ]
+    },
+    {
+      "role": "model",
+      "parts": [
+        {
+          "functionCall": {
+            "id": "m-tc1",
+            "name": "list_dir",
+            "args": {}
+          },
+          "thoughtSignature": "skip_thought_signature_validator"
+        },
+        {
+          "functionCall": {
+            "id": "m-tc2",
+            "name": "grep",
+            "args": {
+              "value": "raw-string-input"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "parts": [
+        {
+          "functionResponse": {
+            "id": "m-tc1",
+            "name": "list_dir",
+            "response": {
+              "output": "a.ts\nb.ts"
+            }
+          }
+        },
+        {
+          "functionResponse": {
+            "id": "m-orphan",
+            "name": "unknown_tool",
+            "response": {
+              "output": "orphan result"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "generationConfig": {
+    "maxOutputTokens": 2048
+  }
+}

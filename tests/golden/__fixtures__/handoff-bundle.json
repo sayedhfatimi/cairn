@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "sourceSessionId": "golden-persisted",
+  "exportedAt": 1050,
+  "summaryLine": "Golden handoff",
+  "livingPlan": {
+    "revision": 2,
+    "content": "1. Audit auth\n2. Retries\n3. Ship",
+    "reason": "approved"
+  },
+  "activePins": [
+    {
+      "pinId": "pin-42",
+      "kind": "distilled",
+      "content": "Audience is checkout-api. | Rolling: retries in progress.",
+      "provenance": {
+        "sourceTaskId": "task-33"
+      }
+    }
+  ],
+  "activeLessons": [
+    {
+      "lessonId": "lesson-6",
+      "content": "Prefer pure functions."
+    }
+  ],
+  "taskStubs": [
+    {
+      "stubId": "stub-43",
+      "outcome": "rollup",
+      "summaryLine": "Rolled up 2 tasks",
+      "archiveRefs": [
+        "cairn://golden-persisted/task-1",
+        "cairn://golden-persisted/task-33"
+      ]
+    },
+    {
+      "stubId": "stub-51",
+      "outcome": "handoff",
+      "summaryLine": "Source handoff",
+      "archiveRefs": ["cairn://golden-source/task-1000"]
+    }
+  ]
+}

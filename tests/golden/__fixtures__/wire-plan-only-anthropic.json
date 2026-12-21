@@ -1,0 +1,21 @@
+{
+  "model": "claude-sonnet-5-5",
+  "max_tokens": 4096,
+  "system": [
+    {
+      "type": "text",
+      "text": "Plan-only system prompt.\n\nRule A.",
+      "cache_control": {
+        "type": "ephemeral"
+      }
+    },
+    {
+      "type": "text",
+      "text": "[Living Plan rev 1]\nSingle step plan",
+      "cache_control": {
+        "type": "ephemeral"
+      }
+    }
+  ],
+  "messages": []
+}

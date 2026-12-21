@@ -1,0 +1,18 @@
+{
+  "model": "gpt-5",
+  "instructions": "Plan-only system prompt.\n\nRule A.",
+  "input": [
+    {
+      "type": "message",
+      "role": "developer",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "[Living Plan rev 1]\nSingle step plan"
+        }
+      ]
+    }
+  ],
+  "max_output_tokens": 2048,
+  "prompt_cache_key": "sess-g"
+}
