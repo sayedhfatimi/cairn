@@ -11,30 +11,32 @@ import { join } from "node:path";
  */
 const real = { ...realFs };
 
-type Hook = (op: string, path: string) => Promise<void>;
+type Hook = (
+  op: string,
+  path: string,
+  phase: "before" | "after",
+) => Promise<void>;
 let hook: Hook | undefined;
 
-async function fire(op: string, path: unknown): Promise<void> {
-  if (hook !== undefined) {
-    await hook(op, String(path));
+/** Runs `call` between the armed hook's "before" and "after" phases (if armed). */
+async function hooked<T>(op: string, path: unknown, call: () => Promise<T>) {
+  await hook?.(op, String(path), "before");
+  try {
+    return await call();
+  } finally {
+    await hook?.(op, String(path), "after");
   }
 }
 
 mock.module("node:fs/promises", () => ({
   ...real,
   default: real,
-  readFile: async (...args: Parameters<typeof real.readFile>) => {
-    await fire("readFile", args[0]);
-    return real.readFile(...args);
-  },
-  rename: async (...args: Parameters<typeof real.rename>) => {
-    await fire("rename", args[0]);
-    return real.rename(...args);
-  },
-  unlink: async (...args: Parameters<typeof real.unlink>) => {
-    await fire("unlink", args[0]);
-    return real.unlink(...args);
-  },
+  readFile: (...args: Parameters<typeof real.readFile>) =>
+    hooked("readFile", args[0], () => real.readFile(...args)),
+  rename: (...args: Parameters<typeof real.rename>) =>
+    hooked("rename", args[0], () => real.rename(...args)),
+  unlink: (...args: Parameters<typeof real.unlink>) =>
+    hooked("unlink", args[0], () => real.unlink(...args)),
 }));
 
 const { JsonlSessionStore } = await import("../../src/adapters/jsonl/index.js");
@@ -78,8 +80,13 @@ async function wedgedDir(): Promise<{
 /** Arms a one-shot hook: before the first matching call on `guardPath`, a peer replaces the guard. */
 function peerTakesGuardBefore(ops: readonly string[], guardPath: string) {
   const state = { fired: 0 };
-  hook = async (op, path) => {
-    if (state.fired === 0 && path === guardPath && ops.includes(op)) {
+  hook = async (op, path, phase) => {
+    if (
+      phase === "before" &&
+      state.fired === 0 &&
+      path === guardPath &&
+      ops.includes(op)
+    ) {
       state.fired += 1;
       await real.rm(guardPath, { force: true });
       await real.writeFile(guardPath, PEER_GUARD, "utf8");
@@ -135,5 +142,66 @@ describe("JsonlSessionStore .lock.reclaim races (tracker B1)", () => {
     expect(peer.fired).toBe(1);
     expect(await real.readFile(guardPath, "utf8")).toBe(PEER_GUARD);
     expect(await real.readFile(lockPath, "utf8")).toBe("foreign");
+    expect((await real.readdir(join(lockPath, ".."))).sort()).toEqual([
+      "s.jsonl.lock",
+      "s.jsonl.lock.reclaim",
+    ]);
+  });
+
+  test("our own guard, captured by a peer's mistaken rename and put back after we gave it up, is adopted on the next attempt", async () => {
+    const { dir, guardPath } = await wedgedDir();
+    const store = new JsonlSessionStore({
+      directory: dir,
+      lockMaxRetries: 20,
+      lockRetryDelayMs: 5,
+      lockStaleMs: 60_000,
+    });
+    // Peer Q judged the abandoned guard aged earlier; after we took our own fresh guard
+    // it renames that guard away just before our token check, and links it back only
+    // after our token check and our cleanup check have both missed it.
+    const capturedPath = `${guardPath}.tmp.999.peer`;
+    const state = {
+      phase: "idle" as "idle" | "captured" | "restored",
+      reads: 0,
+    };
+    hook = async (op, path, phase) => {
+      if (op !== "readFile" || path !== guardPath) {
+        return;
+      }
+      if (phase === "before" && state.phase === "idle") {
+        const content = await real.readFile(guardPath, "utf8").catch(() => "");
+        if (content.includes("token")) {
+          await real.rename(guardPath, capturedPath);
+          state.phase = "captured";
+        }
+      } else if (phase === "after" && state.phase === "captured") {
+        state.reads += 1;
+        if (state.reads === 2) {
+          await real.link(capturedPath, guardPath);
+          await real.unlink(capturedPath);
+          state.phase = "restored";
+        }
+      }
+    };
+    await store.appendEvents(asSessionId("s"), 0, [fakeEvent(1)]);
+    expect(state.phase).toBe("restored");
+    expect((await real.readdir(dir)).sort()).toEqual(["s.jsonl"]);
+  });
+
+  test("a leftover guard capture file is never listed as a session and blocks nothing", async () => {
+    const { dir, guardPath } = await wedgedDir();
+    await real.writeFile(`${guardPath}.tmp.123.abcdefgh`, "", "utf8");
+    const store = new JsonlSessionStore({
+      directory: dir,
+      lockMaxRetries: 3,
+      lockRetryDelayMs: 1,
+      lockStaleMs: 1_000,
+    });
+    await store.appendEvents(asSessionId("s"), 0, [fakeEvent(1)]);
+    expect(await store.listSessions()).toEqual([asSessionId("s")]);
+    expect((await real.readdir(dir)).sort()).toEqual([
+      "s.jsonl",
+      "s.jsonl.lock.reclaim.tmp.123.abcdefgh",
+    ]);
   });
 });

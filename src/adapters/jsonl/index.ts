@@ -229,7 +229,10 @@ async function removeAbandonedReclaimGuard(
     // Unreadable capture: treat it as abandoned below.
   }
   if (captured !== undefined && Date.now() - captured.mtimeMs < lockStaleMs) {
-    // A peer's fresh guard: restore it (unless yet another guard took the path).
+    // A peer's fresh guard: restore it. If the link fails (another guard took the path,
+    // or the filesystem has no hard links) the peer's token checks fail and it backs off.
+    // While the guard is away a third process can take the path: with three or more
+    // contenders that is a residual window in which two reclaimers can overlap.
     await link(capturedPath, reclaimLockPath).catch(() => undefined);
     await unlink(capturedPath).catch(() => undefined);
     return "fresh";
@@ -258,6 +261,11 @@ async function reclaimStaleLock(
   let guardTaken = false;
   try {
     let guard = await tryTakeReclaimGuard(reclaimLockPath, token);
+    if (guard === "busy" && (await fileCarriesToken(reclaimLockPath, token))) {
+      // Our own guard from an earlier attempt of this call, put back by a peer's
+      // mistaken capture after we gave it up: adopt it rather than wait for it to age.
+      guard = "taken";
+    }
     if (guard === "busy") {
       if (
         (await removeAbandonedReclaimGuard(reclaimLockPath, lockStaleMs)) ===
@@ -275,7 +283,8 @@ async function reclaimStaleLock(
     if (Date.now() - recheck.mtimeMs < lockStaleMs) {
       return "retry-now";
     }
-    // A peer that judged our guard abandoned may have replaced it; then it reclaims.
+    // Our guard is gone or replaced (a peer captured it by mistake, or took it over after
+    // a stall of lockStaleMs): back off without touching the lock.
     if (!(await fileCarriesToken(reclaimLockPath, token))) {
       return "wait";
     }
