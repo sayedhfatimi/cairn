@@ -3,6 +3,7 @@ import {
   access,
   appendFile,
   type FileHandle,
+  link,
   mkdir,
   open,
   readdir,
@@ -176,7 +177,7 @@ async function tryTakeReclaimGuard(
       await handle.close();
     }
   } catch (err) {
-    // Just created by us: no other holder can own it unless it aged past lockStaleMs.
+    // Just created by us; a peer only takes a guard over once it is lockStaleMs old.
     await unlink(reclaimLockPath).catch(() => undefined);
     throw err;
   }
@@ -196,6 +197,10 @@ async function fileCarriesToken(path: string, token: string): Promise<boolean> {
  * Removes a `.reclaim` guard left by a holder that died (or whose cleanup failed) once
  * it is at least `lockStaleMs` old. Returns "removed" (or already gone) or "fresh" when
  * the guard is younger and must be waited for.
+ *
+ * The age is judged on the file actually captured, not on the path: the guard is renamed
+ * to a private temp name first, so a peer's fresh guard that replaced the abandoned one
+ * after the first `stat` is never deleted; it is linked back and "fresh" is returned.
  */
 async function removeAbandonedReclaimGuard(
   reclaimLockPath: string,
@@ -210,7 +215,26 @@ async function removeAbandonedReclaimGuard(
   if (Date.now() - guardStat.mtimeMs < lockStaleMs) {
     return "fresh";
   }
-  await unlink(reclaimLockPath).catch(() => undefined);
+  const capturedPath = `${reclaimLockPath}.tmp.${process.pid}.${randomToken()}`;
+  try {
+    await rename(reclaimLockPath, capturedPath);
+  } catch {
+    // Already removed by another process.
+    return "removed";
+  }
+  let captured: Stats | undefined;
+  try {
+    captured = await stat(capturedPath);
+  } catch {
+    // Unreadable capture: treat it as abandoned below.
+  }
+  if (captured !== undefined && Date.now() - captured.mtimeMs < lockStaleMs) {
+    // A peer's fresh guard: restore it (unless yet another guard took the path).
+    await link(capturedPath, reclaimLockPath).catch(() => undefined);
+    await unlink(capturedPath).catch(() => undefined);
+    return "fresh";
+  }
+  await unlink(capturedPath).catch(() => undefined);
   return "removed";
 }
 
@@ -220,6 +244,10 @@ async function removeAbandonedReclaimGuard(
  * abandoned guard at least `lockStaleMs` old first), re-checks the lock's age, confirms
  * the guard still carries this attempt's token, unlinks the lock if still stale, then
  * drops the guard only if it is still ours. Never throws.
+ *
+ * Like the `.lock` itself, the guard is a lease: a holder stalled for `lockStaleMs` or
+ * more between the token check and the unlink can lose it to a peer and then remove the
+ * peer's freshly acquired lock. A small `lockStaleMs` makes that stall shorter.
  */
 async function reclaimStaleLock(
   lockPath: string,
