@@ -91,6 +91,16 @@ CREATE TABLE IF NOT EXISTS cairn_snapshots (
 );
 `;
 
+/** A stored event row as read back for replay (a type alias, so it satisfies `SqliteRow`). */
+type EventPayloadRow = {
+  readonly seq: number;
+  readonly payload_json: string;
+};
+
+/** Replay query prefix; `loadEvents` appends `AND seq > ?` for `afterSeq`, then the order. */
+const SELECT_EVENTS_SQL =
+  "SELECT seq, payload_json FROM cairn_events WHERE session_id = ?";
+
 export class SqliteSessionStore implements SessionStore {
   private readonly executor: SqliteExecutor;
   private initPromise: Promise<void> | null = null;
@@ -100,7 +110,11 @@ export class SqliteSessionStore implements SessionStore {
     this.executor = options.executor;
   }
 
-  private enqueueWrite<T>(fn: () => Promise<T>): Promise<T> {
+  /**
+   * Runs `fn` after every earlier call on this store has settled (reads included), so
+   * one executor never sees interleaved statements or transactions.
+   */
+  private runSerialized<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.writeQueue.then(fn, fn);
     this.writeQueue = run.then(
       () => undefined,
@@ -128,7 +142,7 @@ export class SqliteSessionStore implements SessionStore {
   }
 
   async listSessions(): Promise<readonly SessionId[]> {
-    return this.enqueueWrite(async () => {
+    return this.runSerialized(async () => {
       await this.ensureSchema();
       const rows = await this.executor.all<{ readonly session_id: string }>(
         "SELECT session_id FROM cairn_sessions ORDER BY session_id ASC",
@@ -138,7 +152,7 @@ export class SqliteSessionStore implements SessionStore {
   }
 
   async exists(sessionId: SessionId): Promise<boolean> {
-    return this.enqueueWrite(async () => {
+    return this.runSerialized(async () => {
       await this.ensureSchema();
       const rows = await this.executor.all<{ readonly cnt: number }>(
         "SELECT COUNT(*) AS cnt FROM cairn_sessions WHERE session_id = ?",
@@ -152,25 +166,15 @@ export class SqliteSessionStore implements SessionStore {
     sessionId: SessionId,
     options?: LoadEventsOptions,
   ): Promise<readonly CanonicalEvent[]> {
-    return this.enqueueWrite(async () => {
+    return this.runSerialized(async () => {
       await this.ensureSchema();
       const afterSeq = options?.afterSeq;
-      const rows =
+      const rows = await this.executor.all<EventPayloadRow>(
         afterSeq !== undefined
-          ? await this.executor.all<{
-              readonly seq: number;
-              readonly payload_json: string;
-            }>(
-              "SELECT seq, payload_json FROM cairn_events WHERE session_id = ? AND seq > ? ORDER BY seq ASC",
-              [sessionId, afterSeq],
-            )
-          : await this.executor.all<{
-              readonly seq: number;
-              readonly payload_json: string;
-            }>(
-              "SELECT seq, payload_json FROM cairn_events WHERE session_id = ? ORDER BY seq ASC",
-              [sessionId],
-            );
+          ? `${SELECT_EVENTS_SQL} AND seq > ? ORDER BY seq ASC`
+          : `${SELECT_EVENTS_SQL} ORDER BY seq ASC`,
+        afterSeq !== undefined ? [sessionId, afterSeq] : [sessionId],
+      );
 
       const events: CanonicalEvent[] = [];
       for (const row of rows) {
@@ -197,7 +201,7 @@ export class SqliteSessionStore implements SessionStore {
   async loadSnapshot(
     sessionId: SessionId,
   ): Promise<SessionStateSnapshot | null> {
-    return this.enqueueWrite(async () => {
+    return this.runSerialized(async () => {
       await this.ensureSchema();
       const rows = await this.executor.all<{ readonly payload_json: string }>(
         "SELECT payload_json FROM cairn_snapshots WHERE session_id = ?",
@@ -212,7 +216,7 @@ export class SqliteSessionStore implements SessionStore {
   }
 
   async saveSnapshot(snapshot: SessionStateSnapshot): Promise<void> {
-    return this.enqueueWrite(async () => {
+    return this.runSerialized(async () => {
       await this.ensureSchema();
       await this.executor.run(
         `INSERT INTO cairn_snapshots (session_id, seq, snapshot_version, created_at, payload_json)
@@ -239,7 +243,7 @@ export class SqliteSessionStore implements SessionStore {
     expectedSeq: number,
     events: readonly CanonicalEvent[],
   ): Promise<void> {
-    return this.enqueueWrite(async () => {
+    return this.runSerialized(async () => {
       await this.ensureSchema();
 
       await this.executor.exec("BEGIN IMMEDIATE");
