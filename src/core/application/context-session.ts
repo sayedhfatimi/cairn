@@ -29,23 +29,10 @@ import {
 import {
   type MaskableTurnClassifier,
   planStage1MaskBatch,
-  type Stage1CacheEconomics,
   type Stage1MaskSkipReason,
 } from "../compiler/masking.js";
-import type {
-  PrefixTelemetry,
-  PrepareBlockReason,
-  RequestAdvisory,
-} from "../domain/advisories.js";
 import { type BudgetConfig, DEFAULT_BUDGET_CONFIG } from "../domain/budget.js";
-import type {
-  HandoffBundle,
-  LessonProvenance,
-  PinKind,
-  PinProvenance,
-  Proposal,
-  TaskCloseOutcome,
-} from "../domain/entities.js";
+import type { HandoffBundle, PinProvenance } from "../domain/entities.js";
 import { InvariantViolationError } from "../domain/errors.js";
 import type {
   AppliedProposalArtifact,
@@ -64,11 +51,9 @@ import {
   type ProposalId,
   type RestoreId,
   type SessionId,
-  type StubId,
   type TaskId,
   type TurnId,
 } from "../domain/ids.js";
-import type { RequestProjection } from "../domain/projection.js";
 import {
   createStateSnapshot,
   isValidStateSnapshot,
@@ -86,12 +71,11 @@ import type {
   AtomicTurnGroup,
   ColdCacheMode,
   ControllerMode,
-  EpistemicAuthority,
   HarnessHeader,
   TextBlock,
   UsageTelemetry,
 } from "../domain/types.js";
-import type { ConsolidationDiff, GovernancePort } from "../ports/governance.js";
+import type { GovernancePort } from "../ports/governance.js";
 import type { PlanMirror } from "../ports/plan-mirror.js";
 import type { ProviderAdapter } from "../ports/provider-adapter.js";
 import {
@@ -105,27 +89,54 @@ import type {
   ConsolidationDraft,
   SummarizationPort,
 } from "../ports/summarization.js";
+import type {
+  AddLessonOptions,
+  ApproveProposalEdits,
+  CloseTaskOptions,
+  CloseTaskResult,
+  CompactWorkingMaterialOptions,
+  CompactWorkingMaterialResult,
+  ConsolidatePinsOptions,
+  ConsolidatePinsResult,
+  IngestHandoffResult,
+  IngestHandoffSessionOptions,
+  OpenSessionOptions,
+  PinParams,
+  PrepareRequestOptions,
+  PrepareRequestResult,
+  ProposeDistilledPinParams,
+  ProposeLessonOptions,
+  ProposePinParams,
+  ResumeSessionOptions,
+  SessionDependencies,
+  SupersedePinReplacement,
+  UnpinOptions,
+} from "./session-types.js";
 import { TokenCache } from "./token-cache.js";
 
-/** Ports and runtime dependencies shared by `ContextSession.open()` and `ContextSession.resume()`. */
-export interface SessionDependencies<TWireRequest> {
-  readonly sessionId: SessionId;
-  readonly store: SessionStore;
-  readonly provider: ProviderAdapter<TWireRequest>;
-  readonly summarizer: SummarizationPort;
-  readonly governance?: GovernancePort;
-  readonly planMirror?: PlanMirror;
-  readonly clock?: Clock;
-  readonly idGenerator?: IdGenerator;
-  readonly tokenCache?: TokenCache;
-  readonly maskableTurnClassifier?: MaskableTurnClassifier;
-  /**
-   * Optional automatic snapshot cadence (in committed events). When set to a positive integer
-   * and the underlying `SessionStore` implements `saveSnapshot()`, `ContextSession` persists
-   * a folded state checkpoint every N events without mutating the canonical event log.
-   */
-  readonly snapshotIntervalEvents?: number;
-}
+export type {
+  AddLessonOptions,
+  ApproveProposalEdits,
+  CloseTaskOptions,
+  CloseTaskResult,
+  CompactWorkingMaterialOptions,
+  CompactWorkingMaterialResult,
+  ConsolidatePinsOptions,
+  ConsolidatePinsResult,
+  IngestHandoffResult,
+  IngestHandoffSessionOptions,
+  OpenSessionOptions,
+  PinParams,
+  PrepareRequestOptions,
+  PrepareRequestResult,
+  ProposeDistilledPinParams,
+  ProposeLessonOptions,
+  ProposePinParams,
+  ResumeSessionOptions,
+  SessionDependencies,
+  SupersedePinReplacement,
+  UnpinOptions,
+} from "./session-types.js";
 
 /** `SessionDependencies` with the runtime defaults resolved (internal). */
 interface ResolvedSessionDependencies<TWireRequest> {
@@ -147,138 +158,6 @@ type PolicyPatch =
   | { readonly approvalMode: ApprovalMode }
   | { readonly coldCacheMode: ColdCacheMode }
   | { readonly controllerMode: ControllerMode };
-
-export interface OpenSessionOptions<TWireRequest>
-  extends SessionDependencies<TWireRequest> {
-  readonly approvalMode?: ApprovalMode;
-  readonly coldCacheMode?: ColdCacheMode;
-  readonly controllerMode?: ControllerMode;
-  readonly budget?: Partial<BudgetConfig>;
-  readonly initialPlan?: { readonly content: string; readonly reason: string };
-  readonly startInitialTask?: boolean;
-  readonly initialTaskTitle?: string;
-}
-
-export interface ResumeSessionOptions<TWireRequest>
-  extends SessionDependencies<TWireRequest> {}
-
-export interface PrepareRequestOptions {
-  readonly acknowledgeColdCache?: boolean;
-  readonly autoCompact?: boolean;
-  readonly maskableTurnClassifier?: MaskableTurnClassifier;
-}
-
-export type PrepareRequestResult<TWireRequest> =
-  | {
-      readonly status: "ready";
-      readonly projection: RequestProjection;
-      readonly serialized: TWireRequest;
-      readonly telemetry: PrefixTelemetry;
-      readonly advisories: readonly RequestAdvisory[];
-    }
-  | {
-      readonly status: "blocked";
-      readonly reason: PrepareBlockReason;
-      readonly telemetry: PrefixTelemetry;
-      readonly advisories: readonly RequestAdvisory[];
-    };
-
-export interface CloseTaskResult {
-  readonly stubId: StubId;
-  readonly promotedPinIds: readonly PinId[];
-  readonly pendingProposals: readonly Proposal[];
-}
-
-export interface CompactWorkingMaterialResult {
-  readonly stage1MaskedCount: number;
-  readonly stage1ReclaimedTokens: number;
-  readonly stage1SkipReason?: Stage1MaskSkipReason;
-  readonly stage2SpansCompacted: number;
-}
-
-export interface ConsolidatePinsResult {
-  readonly committed: boolean;
-  readonly diff: ConsolidationDiff;
-  readonly mergedPinIds?: readonly PinId[];
-}
-
-export interface PinParams {
-  readonly kind: PinKind;
-  readonly content: string;
-  readonly provenance?: Partial<PinProvenance>;
-  readonly actor?: EpistemicAuthority;
-}
-
-export interface ProposePinParams {
-  readonly kind: PinKind;
-  readonly content: string;
-  readonly provenance?: Partial<PinProvenance>;
-}
-
-export interface ProposeDistilledPinParams {
-  readonly sourceText: string;
-  readonly guidance?: string;
-  readonly provenance?: Partial<PinProvenance>;
-}
-
-export interface ProposeLessonOptions {
-  readonly replacesLessonIds?: readonly LessonId[];
-  readonly provenance?: Partial<PinProvenance>;
-}
-
-export interface ApproveProposalEdits {
-  readonly editedContent?: string;
-  readonly editedReason?: string;
-  readonly editedPinKind?: PinKind;
-  readonly replacesLessonIds?: readonly LessonId[];
-}
-
-export interface UnpinOptions {
-  readonly actor?: EpistemicAuthority;
-}
-
-export interface SupersedePinReplacement {
-  readonly kind: PinKind;
-  readonly content: string;
-  readonly provenance?: Partial<PinProvenance>;
-  readonly reason?: string;
-  readonly actor?: EpistemicAuthority;
-}
-
-export interface AddLessonOptions {
-  readonly replacesLessonIds?: readonly LessonId[];
-  readonly provenance?: LessonProvenance;
-}
-
-export interface CompactWorkingMaterialOptions {
-  readonly runStage1?: boolean;
-  readonly runStage2?: boolean;
-  readonly exemptToolNames?: readonly string[];
-  readonly allowMaskingRestoreOutputs?: boolean;
-  readonly cacheEconomics?: Stage1CacheEconomics;
-  readonly maskableTurnClassifier?: MaskableTurnClassifier;
-}
-
-export interface CloseTaskOptions {
-  readonly outcome: TaskCloseOutcome;
-  readonly stubLine?: string;
-  readonly actor?: EpistemicAuthority;
-}
-
-export interface ConsolidatePinsOptions {
-  readonly includeStubs?: boolean;
-  readonly approved?: boolean;
-}
-
-/** Options for `ContextSession.ingestHandoff()` (distinct from the compiler's `IngestHandoffOptions`). */
-export interface IngestHandoffSessionOptions {
-  readonly includePlanProposal?: boolean;
-}
-
-export interface IngestHandoffResult {
-  readonly stubId: StubId;
-  readonly proposalIds: readonly ProposalId[];
-}
 
 /**
  * `sourceTaskId` (the caller's, else `defaultTaskId`) plus the caller's `sourceTurnId`:
