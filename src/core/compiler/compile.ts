@@ -10,14 +10,13 @@ import type {
   ZoneTokenBreakdown,
 } from "../domain/advisories.js";
 import { resolveZone4NudgeThreshold } from "../domain/budget.js";
-import type { ProposalPayload } from "../domain/entities.js";
 import { InvariantViolationError } from "../domain/errors.js";
-import type { ToolCallId, TurnId } from "../domain/ids.js";
+import type { TaskId, ToolCallId, TurnId } from "../domain/ids.js";
 import {
   assertNoOrphanedToolBlocks,
   validateAtomicTurnGroup,
 } from "../domain/invariants.js";
-import { CAIRN_TOOL_NAMES, PROVISIONAL_MARKER } from "../domain/model-text.js";
+import { CAIRN_TOOL_NAMES } from "../domain/model-text.js";
 import type {
   MaskedToolOverlay,
   MaskedTurnOverlay,
@@ -44,6 +43,25 @@ import {
   renderZone1Text,
   renderZone2Text,
 } from "./render.js";
+import {
+  selectActiveConsolidatedPins,
+  selectActiveLessons,
+  selectActiveStubs,
+  sortedByCreatedSeq,
+} from "./selectors.js";
+import type { SyncTokenCounter } from "./token-counter.js";
+import {
+  applyStage1MasksForTurn,
+  collectCompactedTurnIds,
+  collectStage1Masks,
+  compactionAnchorSeq,
+  compactionSummaryEntry,
+  inPlacePinEntry,
+  isActiveInPlacePin,
+  provisionalProposalEntry,
+  restoredSpanEntry,
+  type Stage1Masks,
+} from "./working-view.js";
 
 export {
   formatLessonForCounting,
@@ -88,83 +106,51 @@ export type CompileProjectionResult =
       readonly advisories: readonly RequestAdvisory[];
     };
 
-function formatProposalContent(payload: ProposalPayload): string {
-  switch (payload.kind) {
-    case "pin":
-      return payload.content;
-    case "lesson":
-      return payload.content;
-    case "plan":
-      return `${payload.content} (reason: ${payload.reason})`;
-  }
-}
-
 function applyMaskOverlayToTurnGroup(
   group: AtomicTurnGroup,
-  toolOverlays: ReadonlyMap<ToolCallId, MaskedToolOverlay> | undefined,
-  userTurnOverlay: MaskedTurnOverlay | undefined,
+  masks: Stage1Masks,
+  turnId: TurnId,
 ): {
   readonly turnGroup: AtomicTurnGroup;
   readonly appliedOverlays: readonly MaskedToolOverlay[];
   readonly appliedUserTurnOverlay?: MaskedTurnOverlay;
 } {
-  if (group.kind === "user_turn" && userTurnOverlay !== undefined) {
+  const turnGroup = applyStage1MasksForTurn(group, masks, turnId);
+  if (turnGroup === group) {
+    return { turnGroup: group, appliedOverlays: [] };
+  }
+  const userTurnMask = masks.userTurnMasks.get(turnId);
+  if (group.kind === "user_turn" && userTurnMask !== undefined) {
     return {
-      turnGroup: {
-        ...group,
-        content: [{ kind: "text", text: userTurnOverlay.placeholder }],
-      },
+      turnGroup,
       appliedOverlays: [],
-      appliedUserTurnOverlay: userTurnOverlay,
+      appliedUserTurnOverlay: {
+        placeholder: userTurnMask.placeholder,
+        archiveRef: userTurnMask.archiveRef,
+      },
     };
   }
-
-  if (
-    group.kind !== "tool_exchange" ||
-    toolOverlays === undefined ||
-    toolOverlays.size === 0
-  ) {
-    return { turnGroup: group, appliedOverlays: [] };
-  }
-
-  const applied: MaskedToolOverlay[] = [];
-  const nextResults = group.toolResults.map((result) => {
-    const overlay = toolOverlays.get(result.toolCallId);
-    if (overlay === undefined) {
-      return result;
+  const appliedOverlays: MaskedToolOverlay[] = [];
+  const toolMasks = masks.toolMasks.get(turnId);
+  if (group.kind === "tool_exchange" && toolMasks !== undefined) {
+    for (const result of group.toolResults) {
+      const target = toolMasks.get(result.toolCallId);
+      if (target !== undefined) {
+        appliedOverlays.push({
+          toolCallId: result.toolCallId,
+          placeholder: target.placeholder,
+          archiveRef: target.archiveRef,
+        });
+      }
     }
-    applied.push(overlay);
-    return {
-      ...result,
-      content: overlay.placeholder,
-    };
-  });
-
-  if (applied.length === 0) {
-    return { turnGroup: group, appliedOverlays: [] };
   }
-
-  return {
-    turnGroup: {
-      ...group,
-      toolResults: nextResults,
-    },
-    appliedOverlays: applied,
-  };
+  return { turnGroup, appliedOverlays };
 }
 
 function buildZone3(state: CanonicalSessionState): Zone3Survivors | null {
-  const activePins = [...state.pins.values()]
-    .filter((p) => p.status === "active" && p.placement === "consolidated")
-    .sort((a, b) => a.createdSeq - b.createdSeq);
-
-  const activeLessons = [...state.lessons.values()]
-    .filter((l) => l.status === "active")
-    .sort((a, b) => a.createdSeq - b.createdSeq);
-
-  const taskStubs = [...state.stubs.values()]
-    .filter((s) => s.status === "active")
-    .sort((a, b) => a.createdSeq - b.createdSeq);
+  const activePins = selectActiveConsolidatedPins(state);
+  const activeLessons = selectActiveLessons(state);
+  const taskStubs = selectActiveStubs(state);
 
   if (
     activePins.length === 0 &&
@@ -177,170 +163,97 @@ function buildZone3(state: CanonicalSessionState): Zone3Survivors | null {
   return { activePins, activeLessons, taskStubs };
 }
 
-function buildZone4(
+interface SortableZone4Entry {
+  readonly sortSeq: number;
+  readonly entry: WorkingMaterialEntry;
+}
+
+/** The active task's uncompacted turns, with Stage-1 masks applied (validated). */
+function collectTurnEntries(
   state: CanonicalSessionState,
-  pendingInput?: readonly TextBlock[],
-): readonly WorkingMaterialEntry[] {
-  const entries: {
-    readonly sortSeq: number;
-    readonly entry: WorkingMaterialEntry;
-  }[] = [];
-
-  const activeTaskId = state.activeTaskId;
-  if (activeTaskId !== null) {
-    const activeTask = state.tasks.get(activeTaskId);
-    const masksByTurn = new Map<TurnId, Map<ToolCallId, MaskedToolOverlay>>();
-    const userTurnMasks = new Map<TurnId, MaskedTurnOverlay>();
-    for (const batch of state.maskBatches) {
-      if (batch.taskId !== activeTaskId) continue;
-      for (const target of batch.targets) {
-        if (target.targetKind === "user_turn") {
-          userTurnMasks.set(target.turnId, {
-            placeholder: target.placeholder,
-            archiveRef: target.archiveRef,
-          });
-          continue;
-        }
-        if (target.toolCallId === undefined) continue;
-        let turnMasks = masksByTurn.get(target.turnId);
-        if (turnMasks === undefined) {
-          turnMasks = new Map();
-          masksByTurn.set(target.turnId, turnMasks);
-        }
-        turnMasks.set(target.toolCallId, {
-          toolCallId: target.toolCallId,
-          placeholder: target.placeholder,
-          archiveRef: target.archiveRef,
-        });
-      }
-    }
-
-    const replacedTurnIds = new Set<TurnId>();
-    const activeCompactions = state.compactions.filter(
-      (c) => c.taskId === activeTaskId,
-    );
-    for (const comp of activeCompactions) {
-      for (const turnId of comp.replacedTurnIds) {
-        replacedTurnIds.add(turnId);
-      }
-      let earliestSeq = comp.createdSeq;
-      for (const turnId of comp.replacedTurnIds) {
-        const rec = state.turns.get(turnId);
-        if (rec !== undefined && rec.seq < earliestSeq) {
-          earliestSeq = rec.seq;
-        }
-      }
-      entries.push({
-        sortSeq: earliestSeq,
-        entry: {
-          kind: "compaction_summary",
-          compactionId: comp.compactionId,
-          summaryText: comp.summaryText,
-          provenanceTurnIds: comp.provenanceTurnIds,
-          epistemicStatus: "derived",
-        },
-      });
-    }
-
-    if (activeTask !== undefined) {
-      for (const turnId of activeTask.turnIds) {
-        if (replacedTurnIds.has(turnId)) continue;
-        const recorded = state.turns.get(turnId);
-        if (recorded === undefined) continue;
-        const { turnGroup, appliedOverlays, appliedUserTurnOverlay } =
-          applyMaskOverlayToTurnGroup(
-            recorded.turnGroup,
-            masksByTurn.get(turnId),
-            userTurnMasks.get(turnId),
-          );
-        validateAtomicTurnGroup(turnGroup);
-        entries.push({
-          sortSeq: recorded.seq,
-          entry: {
-            kind: "turn_group",
-            turnId,
-            turnGroup,
-            ...(appliedOverlays.length > 0
-              ? { maskedToolOutputs: appliedOverlays }
-              : {}),
-            ...(appliedUserTurnOverlay !== undefined
-              ? { maskedUserTurn: appliedUserTurnOverlay }
-              : {}),
-          },
-        });
-      }
-    }
-
-    for (const pin of state.pins.values()) {
-      if (
-        pin.status === "active" &&
-        pin.placement === "in-place" &&
-        pin.createdTaskId === activeTaskId
-      ) {
-        entries.push({
-          sortSeq: pin.createdSeq,
-          entry: {
-            kind: "in_place_pin",
-            pinId: pin.pinId,
-            pinKind: pin.kind,
-            content: pin.content,
-            ...(pin.authority !== undefined
-              ? { authority: pin.authority }
-              : {}),
-            ...(pin.provenance.sourceTurnId !== undefined
-              ? { sourceTurnId: pin.provenance.sourceTurnId }
-              : {}),
-          },
-        });
-      }
-    }
-
-    for (const restored of state.restoredSpans) {
-      if (restored.taskId !== activeTaskId) continue;
-      entries.push({
-        sortSeq: restored.createdSeq,
-        entry: {
-          kind: "restored_span",
-          restoreId: restored.restoreId,
-          archiveRef: restored.archiveRef,
-          sourceTaskId: restored.sourceTaskId,
-          content: restored.content,
-        },
-      });
-    }
-
-    if (state.approvalMode === "provisional") {
-      for (const proposal of state.proposals.values()) {
-        if (
-          proposal.status === "proposed" &&
-          proposal.createdTaskId === activeTaskId
-        ) {
-          entries.push({
-            sortSeq: proposal.createdSeq,
-            entry: {
-              kind: "provisional_proposal",
-              proposalId: proposal.proposalId,
-              proposalKind: proposal.kind,
-              marker: PROVISIONAL_MARKER,
-              content: formatProposalContent(proposal.payload),
-            },
-          });
-        }
-      }
-    }
+  activeTaskId: TaskId,
+  entries: SortableZone4Entry[],
+): void {
+  const activeTask = state.tasks.get(activeTaskId);
+  if (activeTask === undefined) return;
+  const masks = collectStage1Masks(state, activeTaskId);
+  const replacedTurnIds = collectCompactedTurnIds(state, activeTaskId);
+  for (const turnId of activeTask.turnIds) {
+    if (replacedTurnIds.has(turnId)) continue;
+    const recorded = state.turns.get(turnId);
+    if (recorded === undefined) continue;
+    const { turnGroup, appliedOverlays, appliedUserTurnOverlay } =
+      applyMaskOverlayToTurnGroup(recorded.turnGroup, masks, turnId);
+    validateAtomicTurnGroup(turnGroup);
+    entries.push({
+      sortSeq: recorded.seq,
+      entry: {
+        kind: "turn_group",
+        turnId,
+        turnGroup,
+        ...(appliedOverlays.length > 0
+          ? { maskedToolOutputs: appliedOverlays }
+          : {}),
+        ...(appliedUserTurnOverlay !== undefined
+          ? { maskedUserTurn: appliedUserTurnOverlay }
+          : {}),
+      },
+    });
   }
+}
 
-  entries.sort((a, b) => a.sortSeq - b.sortSeq);
-  const compiled = entries.map((e) => e.entry);
+/** Every Zone 4 entry of the active task, each with the seq it sorts by. */
+function collectActiveTaskEntries(
+  state: CanonicalSessionState,
+  activeTaskId: TaskId,
+): SortableZone4Entry[] {
+  const entries: SortableZone4Entry[] = [];
 
-  if (pendingInput !== undefined && pendingInput.length > 0) {
-    compiled.push({
-      kind: "pending_input",
-      content: pendingInput,
+  for (const compaction of state.compactions) {
+    if (compaction.taskId !== activeTaskId) continue;
+    entries.push({
+      sortSeq: compactionAnchorSeq(state, compaction),
+      entry: compactionSummaryEntry(compaction),
     });
   }
 
-  // Structural post-condition: zero orphaned tool_use/tool_result across compiled Zone 4
+  collectTurnEntries(state, activeTaskId, entries);
+
+  for (const pin of state.pins.values()) {
+    if (isActiveInPlacePin(pin, activeTaskId)) {
+      entries.push({ sortSeq: pin.createdSeq, entry: inPlacePinEntry(pin) });
+    }
+  }
+
+  for (const restored of state.restoredSpans) {
+    if (restored.taskId !== activeTaskId) continue;
+    entries.push({
+      sortSeq: restored.createdSeq,
+      entry: restoredSpanEntry(restored),
+    });
+  }
+
+  if (state.approvalMode === "provisional") {
+    for (const proposal of state.proposals.values()) {
+      if (
+        proposal.status === "proposed" &&
+        proposal.createdTaskId === activeTaskId
+      ) {
+        entries.push({
+          sortSeq: proposal.createdSeq,
+          entry: provisionalProposalEntry(proposal),
+        });
+      }
+    }
+  }
+
+  return entries;
+}
+
+/** Structural post-condition: zero orphaned tool_use/tool_result across compiled Zone 4. */
+function assertNoOrphanedZone4ToolBlocks(
+  compiled: readonly WorkingMaterialEntry[],
+): void {
   const toolBlocks: {
     readonly kind: string;
     readonly toolCallId: ToolCallId;
@@ -356,24 +269,35 @@ function buildZone4(
     }
   }
   assertNoOrphanedToolBlocks(toolBlocks);
+}
 
+function buildZone4(
+  state: CanonicalSessionState,
+  pendingInput?: readonly TextBlock[],
+): readonly WorkingMaterialEntry[] {
+  const entries =
+    state.activeTaskId !== null
+      ? collectActiveTaskEntries(state, state.activeTaskId)
+      : [];
+
+  entries.sort((a, b) => a.sortSeq - b.sortSeq);
+  const compiled = entries.map((e) => e.entry);
+
+  if (pendingInput !== undefined && pendingInput.length > 0) {
+    compiled.push({
+      kind: "pending_input",
+      content: pendingInput,
+    });
+  }
+
+  assertNoOrphanedZone4ToolBlocks(compiled);
   return compiled;
 }
 
-export function compileProjection(
-  input: CompileProjectionInput,
-): CompileProjectionResult {
-  const {
-    state,
-    harnessHeader,
-    pendingInput,
-    capabilities,
-    modelId,
-    now,
-    countTokens,
-    acknowledgeColdCache = false,
-  } = input;
-
+function assertValidCompileInput(
+  capabilities: ProviderCapabilities,
+  now: number,
+): void {
   if (
     !Number.isFinite(capabilities.maxContextWindow) ||
     capabilities.maxContextWindow <= 0
@@ -395,6 +319,152 @@ export function compileProjection(
       `compileProjection() requires a finite timestamp (got ${String(now)}).`,
     );
   }
+}
+
+interface ZoneTokenCounts {
+  readonly zone1Tokens: number;
+  readonly zone2Tokens: number;
+  readonly zone3PinsTokens: number;
+  readonly zone3LessonsTokens: number;
+  readonly zone3StubsTokens: number;
+  readonly zone4WithoutPendingTokens: number;
+  readonly pendingInputTokens: number;
+  readonly inPlacePinTokens: number;
+}
+
+/** Token accounting per zone (counts zones 1, 2, 3, then each Zone 4 entry, in that order). */
+function countZoneTokens(
+  harnessHeader: HarnessHeader,
+  zone2LivingPlan: Zone2LivingPlan | null,
+  zone3Survivors: Zone3Survivors | null,
+  zone4WorkingMaterial: readonly WorkingMaterialEntry[],
+  countTokens: SyncTokenCounter,
+): ZoneTokenCounts {
+  const zone1Tokens = countTokens(renderZone1Text(harnessHeader));
+  const zone2Tokens =
+    zone2LivingPlan !== null
+      ? countTokens(renderZone2Text(zone2LivingPlan))
+      : 0;
+
+  let zone3PinsTokens = 0;
+  let zone3LessonsTokens = 0;
+  let zone3StubsTokens = 0;
+  if (zone3Survivors !== null) {
+    for (const pin of zone3Survivors.activePins) {
+      zone3PinsTokens += countTokens(renderPinLine(pin));
+    }
+    for (const lesson of zone3Survivors.activeLessons) {
+      zone3LessonsTokens += countTokens(renderLessonLine(lesson));
+    }
+    for (const stub of zone3Survivors.taskStubs) {
+      zone3StubsTokens += countTokens(renderStubLine(stub));
+    }
+  }
+
+  let zone4WithoutPendingTokens = 0;
+  let pendingInputTokens = 0;
+  let inPlacePinTokens = 0;
+  for (const entry of zone4WorkingMaterial) {
+    const tokens = countTokens(renderWorkingEntryText(entry));
+    if (entry.kind === "pending_input") {
+      pendingInputTokens += tokens;
+    } else {
+      zone4WithoutPendingTokens += tokens;
+      if (entry.kind === "in_place_pin") {
+        inPlacePinTokens += tokens;
+      }
+    }
+  }
+
+  return {
+    zone1Tokens,
+    zone2Tokens,
+    zone3PinsTokens,
+    zone3LessonsTokens,
+    zone3StubsTokens,
+    zone4WithoutPendingTokens,
+    pendingInputTokens,
+    inPlacePinTokens,
+  };
+}
+
+/** Soft cap advisory for Pins consolidation (Zone 3 plus in-place pin tokens over `pinsSoftCap`). */
+function consolidationSuggestedAdvisory(
+  state: CanonicalSessionState,
+  zone3PinsTokens: number,
+  inPlacePinTokens: number,
+): ConsolidationSuggestedAdvisory | null {
+  const activePinsCount = [...state.pins.values()].filter(
+    (p) => p.status === "active",
+  ).length;
+  const totalActivePinTokens = zone3PinsTokens + inPlacePinTokens;
+  if (!(totalActivePinTokens > state.budget.pinsSoftCap)) {
+    return null;
+  }
+  return {
+    kind: "ConsolidationSuggestedAdvisory",
+    activePinCount: activePinsCount,
+    activePinTokens: totalActivePinTokens,
+    pinsSoftCap: state.budget.pinsSoftCap,
+    message: `Active pins (${totalActivePinTokens} tokens across ${activePinsCount} pins) exceed pinsSoftCap (${state.budget.pinsSoftCap}). Consider running consolidatePins.`,
+  };
+}
+
+/**
+ * Opt-in Zone 4 pressure nudge for reversible/autonomous controller modes (never emitted
+ * in default "human" mode; message stays deterministic for KV-cache stability).
+ */
+function zone4PressureAdvisory(
+  state: CanonicalSessionState,
+  zone4WorkingTotal: number,
+): Zone4PressureAdvisory | null {
+  const zone4NudgeThreshold = resolveZone4NudgeThreshold(state.budget);
+  if (
+    state.activeTaskId === null ||
+    !(
+      state.controllerMode === "reversible" ||
+      state.controllerMode === "autonomous"
+    ) ||
+    !(zone4NudgeThreshold > 0) ||
+    !(zone4WorkingTotal >= zone4NudgeThreshold)
+  ) {
+    return null;
+  }
+  const activeModelPinIds = sortedByCreatedSeq(
+    state.pins.values(),
+    (p) => p.status === "active" && p.authority === "model_autonomous",
+  ).map((p) => p.pinId);
+  const actionHint =
+    state.controllerMode === "autonomous"
+      ? `save durable cross-phase facts or contracts with ${CAIRN_TOOL_NAMES.pin} (or update/remove rolling status pins with ${CAIRN_TOOL_NAMES.supersedePin} / ${CAIRN_TOOL_NAMES.unpin} instead of stacking duplicates) and call ${CAIRN_TOOL_NAMES.closeTask} with a concise stub to prune working history losslessly`
+      : `call ${CAIRN_TOOL_NAMES.closeTask} with a concise stub to prune working history losslessly`;
+  return {
+    kind: "Zone4PressureAdvisory",
+    taskId: state.activeTaskId,
+    workingTokens: zone4WorkingTotal,
+    nudgeThreshold: zone4NudgeThreshold,
+    compactionThreshold: state.budget.compactionThreshold,
+    controllerMode: state.controllerMode,
+    ...(activeModelPinIds.length > 0 ? { activeModelPinIds } : {}),
+    message: `Context window management (${state.controllerMode} mode): Zone 4 working context has reached the ${zone4NudgeThreshold}-token threshold (compaction threshold: ${state.budget.compactionThreshold}). At the end of a self-contained phase or before starting a new phase, ${actionHint} (archived turns remain searchable via ${CAIRN_TOOL_NAMES.restore}).`,
+  };
+}
+
+export function compileProjection(
+  input: CompileProjectionInput,
+): CompileProjectionResult {
+  const {
+    state,
+    harnessHeader,
+    pendingInput,
+    capabilities,
+    modelId,
+    now,
+    countTokens,
+    acknowledgeColdCache = false,
+  } = input;
+
+  assertValidCompileInput(capabilities, now);
 
   const zone2LivingPlan: Zone2LivingPlan | null =
     state.livingPlan !== null
@@ -426,44 +496,24 @@ export function compileProjection(
     prefixFingerprint,
   };
 
-  // Token accounting per zone
-  const zone1Tokens = countTokens(renderZone1Text(harnessHeader));
-  const zone2Tokens =
-    zone2LivingPlan !== null
-      ? countTokens(renderZone2Text(zone2LivingPlan))
-      : 0;
-
-  let zone3PinsTokens = 0;
-  let zone3LessonsTokens = 0;
-  let zone3StubsTokens = 0;
-  if (zone3Survivors !== null) {
-    for (const pin of zone3Survivors.activePins) {
-      zone3PinsTokens += countTokens(renderPinLine(pin));
-    }
-    for (const lesson of zone3Survivors.activeLessons) {
-      zone3LessonsTokens += countTokens(renderLessonLine(lesson));
-    }
-    for (const stub of zone3Survivors.taskStubs) {
-      zone3StubsTokens += countTokens(renderStubLine(stub));
-    }
-  }
+  const {
+    zone1Tokens,
+    zone2Tokens,
+    zone3PinsTokens,
+    zone3LessonsTokens,
+    zone3StubsTokens,
+    zone4WithoutPendingTokens,
+    pendingInputTokens,
+    inPlacePinTokens,
+  } = countZoneTokens(
+    harnessHeader,
+    zone2LivingPlan,
+    zone3Survivors,
+    zone4WorkingMaterial,
+    countTokens,
+  );
   const zone3TotalTokens =
     zone3PinsTokens + zone3LessonsTokens + zone3StubsTokens;
-
-  let zone4WithoutPendingTokens = 0;
-  let pendingInputTokens = 0;
-  let inPlacePinTokens = 0;
-  for (const entry of zone4WorkingMaterial) {
-    const tokens = countTokens(renderWorkingEntryText(entry));
-    if (entry.kind === "pending_input") {
-      pendingInputTokens += tokens;
-    } else {
-      zone4WithoutPendingTokens += tokens;
-      if (entry.kind === "in_place_pin") {
-        inPlacePinTokens += tokens;
-      }
-    }
-  }
 
   const protectedTokens = zone1Tokens + zone2Tokens + zone3TotalTokens;
   const totalInput =
@@ -543,53 +593,22 @@ export function compileProjection(
   }
 
   // 3. Soft cap advisory for Pins consolidation
-  const activePinsCount = [...state.pins.values()].filter(
-    (p) => p.status === "active",
-  ).length;
-  const totalActivePinTokens = zone3PinsTokens + inPlacePinTokens;
-  if (totalActivePinTokens > state.budget.pinsSoftCap) {
-    const advisory: ConsolidationSuggestedAdvisory = {
-      kind: "ConsolidationSuggestedAdvisory",
-      activePinCount: activePinsCount,
-      activePinTokens: totalActivePinTokens,
-      pinsSoftCap: state.budget.pinsSoftCap,
-      message: `Active pins (${totalActivePinTokens} tokens across ${activePinsCount} pins) exceed pinsSoftCap (${state.budget.pinsSoftCap}). Consider running consolidatePins.`,
-    };
-    advisories.push(advisory);
+  const consolidation = consolidationSuggestedAdvisory(
+    state,
+    zone3PinsTokens,
+    inPlacePinTokens,
+  );
+  if (consolidation !== null) {
+    advisories.push(consolidation);
   }
 
   // 3b. Opt-in Zone 4 pressure nudge for reversible/autonomous controller modes
-  //     (never emitted in default "human" mode; message stays deterministic for KV-cache stability).
-  const zone4WorkingTotal = zone4WithoutPendingTokens + pendingInputTokens;
-  const zone4NudgeThreshold = resolveZone4NudgeThreshold(state.budget);
-  if (
-    state.activeTaskId !== null &&
-    (state.controllerMode === "reversible" ||
-      state.controllerMode === "autonomous") &&
-    zone4NudgeThreshold > 0 &&
-    zone4WorkingTotal >= zone4NudgeThreshold
-  ) {
-    const activeModelPinIds = [...state.pins.values()]
-      .filter(
-        (p) => p.status === "active" && p.authority === "model_autonomous",
-      )
-      .sort((a, b) => a.createdSeq - b.createdSeq)
-      .map((p) => p.pinId);
-    const actionHint =
-      state.controllerMode === "autonomous"
-        ? `save durable cross-phase facts or contracts with ${CAIRN_TOOL_NAMES.pin} (or update/remove rolling status pins with ${CAIRN_TOOL_NAMES.supersedePin} / ${CAIRN_TOOL_NAMES.unpin} instead of stacking duplicates) and call ${CAIRN_TOOL_NAMES.closeTask} with a concise stub to prune working history losslessly`
-        : `call ${CAIRN_TOOL_NAMES.closeTask} with a concise stub to prune working history losslessly`;
-    const advisory: Zone4PressureAdvisory = {
-      kind: "Zone4PressureAdvisory",
-      taskId: state.activeTaskId,
-      workingTokens: zone4WorkingTotal,
-      nudgeThreshold: zone4NudgeThreshold,
-      compactionThreshold: state.budget.compactionThreshold,
-      controllerMode: state.controllerMode,
-      ...(activeModelPinIds.length > 0 ? { activeModelPinIds } : {}),
-      message: `Context window management (${state.controllerMode} mode): Zone 4 working context has reached the ${zone4NudgeThreshold}-token threshold (compaction threshold: ${state.budget.compactionThreshold}). At the end of a self-contained phase or before starting a new phase, ${actionHint} (archived turns remain searchable via ${CAIRN_TOOL_NAMES.restore}).`,
-    };
-    advisories.push(advisory);
+  const pressure = zone4PressureAdvisory(
+    state,
+    zone4WithoutPendingTokens + pendingInputTokens,
+  );
+  if (pressure !== null) {
+    advisories.push(pressure);
   }
 
   // 4. Working-material hard overflow check (never silently drop in-place pins or truncate)

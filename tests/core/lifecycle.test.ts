@@ -1,12 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import {
+  planRestore,
+  resolveArchiveContent,
+} from "../../src/core/compiler/archive.js";
 import { compileProjection } from "../../src/core/compiler/compile.js";
 import {
   buildConsolidationDiff,
-  planCloseTask,
   planConsolidationCommit,
-  planRestore,
-  resolveArchiveContent,
-} from "../../src/core/compiler/lifecycle.js";
+} from "../../src/core/compiler/consolidation.js";
+import { planCloseTask } from "../../src/core/compiler/lifecycle.js";
 import { DEFAULT_BUDGET_CONFIG } from "../../src/core/domain/budget.js";
 import { InvariantViolationError } from "../../src/core/domain/errors.js";
 import {

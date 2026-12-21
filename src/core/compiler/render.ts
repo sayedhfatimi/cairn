@@ -5,7 +5,7 @@ import type {
   Zone2LivingPlan,
 } from "../domain/projection.js";
 import type { AtomicTurnGroup, HarnessHeader } from "../domain/types.js";
-import { canonicalStringify } from "./fingerprint.js";
+import { canonicalStringify } from "./canonical-json.js";
 
 // Canonical text renderers for model-visible zone content. The wire adapters send these
 // exact strings and `compileProjection` counts tokens over them, so their bytes are part

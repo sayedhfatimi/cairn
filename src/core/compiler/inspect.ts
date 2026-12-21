@@ -7,14 +7,26 @@ import type {
   Task,
   TaskStub,
 } from "../domain/entities.js";
-import type { SessionId, ToolCallId, TurnId } from "../domain/ids.js";
+import type { SessionId } from "../domain/ids.js";
 import type { CanonicalSessionState } from "../domain/state.js";
 import type {
   ApprovalMode,
   ColdCacheMode,
   ControllerMode,
 } from "../domain/types.js";
-import { formatEffectiveTurnForCounting } from "./masking.js";
+import {
+  selectActiveConsolidatedPins,
+  selectActiveLessons,
+  selectActiveStubs,
+  selectPendingProposals,
+  sortedByCreatedSeq,
+} from "./selectors.js";
+import {
+  collectCompactedTurnIds,
+  collectStage1Masks,
+  renderMaskedTurnText,
+  uncompactedTurnIds,
+} from "./working-view.js";
 
 export interface CumulativeUsageSummary {
   readonly inputTokens: number;
@@ -58,42 +70,17 @@ export interface SessionInspection {
  */
 export type SessionSnapshot = SessionInspection;
 
-export function inspectSession(
+/** Characters per token in the inspection's rough estimate. */
+const ESTIMATED_CHARS_PER_TOKEN = 4;
+
+function estimateTokensFromChars(text: string): number {
+  return Math.ceil(text.length / ESTIMATED_CHARS_PER_TOKEN);
+}
+
+/** Usage telemetry summed over every recorded turn, in recording order. */
+function summarizeCumulativeUsage(
   state: CanonicalSessionState,
-): SessionInspection {
-  const activeTask =
-    state.activeTaskId !== null
-      ? (state.tasks.get(state.activeTaskId) ?? null)
-      : null;
-
-  const consolidatedPins: Pin[] = [];
-  const inPlacePins: Pin[] = [];
-  for (const pin of state.pins.values()) {
-    if (pin.status !== "active") continue;
-    if (pin.placement === "consolidated") {
-      consolidatedPins.push(pin);
-    } else if (
-      state.activeTaskId !== null &&
-      pin.createdTaskId === state.activeTaskId
-    ) {
-      inPlacePins.push(pin);
-    }
-  }
-  consolidatedPins.sort((a, b) => a.createdSeq - b.createdSeq);
-  inPlacePins.sort((a, b) => a.createdSeq - b.createdSeq);
-
-  const activeLessons = [...state.lessons.values()]
-    .filter((l) => l.status === "active")
-    .sort((a, b) => a.createdSeq - b.createdSeq);
-
-  const activeStubs = [...state.stubs.values()]
-    .filter((s) => s.status === "active")
-    .sort((a, b) => a.createdSeq - b.createdSeq);
-
-  const pendingProposals = [...state.proposals.values()]
-    .filter((p) => p.status === "proposed")
-    .sort((a, b) => a.createdSeq - b.createdSeq);
-
+): CumulativeUsageSummary {
   let inputTokens = 0;
   let outputTokens = 0;
   let cacheReadTokens = 0;
@@ -110,49 +97,72 @@ export function inspectSession(
     }
   }
 
+  return {
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    recordedTurnCount,
+  };
+}
+
+/** chars/4 estimate of the active task's working material (see `activeTaskEstimatedTokens`). */
+function estimateActiveTaskTokens(
+  state: CanonicalSessionState,
+  activeTask: Task,
+): number {
   let activeTaskEstimatedTokens = 0;
-  if (activeTask !== null) {
-    const compactedTurnIds = new Set<TurnId>();
-    for (const comp of state.compactions) {
-      if (comp.taskId !== activeTask.taskId) continue;
-      for (const tid of comp.replacedTurnIds) compactedTurnIds.add(tid);
-      activeTaskEstimatedTokens += Math.ceil(comp.summaryText.length / 4);
-    }
-    const masksByTurn = new Map<TurnId, Map<ToolCallId, string>>();
-    const userTurnMasks = new Map<TurnId, string>();
-    for (const batch of state.maskBatches) {
-      if (batch.taskId !== activeTask.taskId) continue;
-      for (const target of batch.targets) {
-        if (target.targetKind === "user_turn") {
-          userTurnMasks.set(target.turnId, target.placeholder);
-          continue;
-        }
-        if (target.toolCallId === undefined) continue;
-        let map = masksByTurn.get(target.turnId);
-        if (map === undefined) {
-          map = new Map();
-          masksByTurn.set(target.turnId, map);
-        }
-        map.set(target.toolCallId, target.placeholder);
-      }
-    }
-    for (const tid of activeTask.turnIds) {
-      if (compactedTurnIds.has(tid)) continue;
-      const rec = state.turns.get(tid);
-      if (rec === undefined) continue;
-      const text = formatEffectiveTurnForCounting(
-        rec.turnGroup,
-        masksByTurn.get(tid),
-        userTurnMasks.get(tid),
-      );
-      activeTaskEstimatedTokens += Math.ceil(text.length / 4);
-    }
-    for (const span of state.restoredSpans) {
-      if (span.taskId === activeTask.taskId) {
-        activeTaskEstimatedTokens += Math.ceil(span.content.length / 4);
-      }
+  const compactedTurnIds = collectCompactedTurnIds(state, activeTask.taskId);
+  for (const compaction of state.compactions) {
+    if (compaction.taskId !== activeTask.taskId) continue;
+    activeTaskEstimatedTokens += estimateTokensFromChars(
+      compaction.summaryText,
+    );
+  }
+  const masks = collectStage1Masks(state, activeTask.taskId);
+  for (const turnId of uncompactedTurnIds(
+    activeTask.turnIds,
+    compactedTurnIds,
+  )) {
+    const recorded = state.turns.get(turnId);
+    if (recorded === undefined) continue;
+    const text = renderMaskedTurnText(recorded.turnGroup, masks, turnId);
+    activeTaskEstimatedTokens += estimateTokensFromChars(text);
+  }
+  for (const span of state.restoredSpans) {
+    if (span.taskId === activeTask.taskId) {
+      activeTaskEstimatedTokens += estimateTokensFromChars(span.content);
     }
   }
+  return activeTaskEstimatedTokens;
+}
+
+export function inspectSession(
+  state: CanonicalSessionState,
+): SessionInspection {
+  const activeTask =
+    state.activeTaskId !== null
+      ? (state.tasks.get(state.activeTaskId) ?? null)
+      : null;
+
+  const consolidatedPins = selectActiveConsolidatedPins(state);
+  // In-place pins of the active task (any non-consolidated placement, as before).
+  const inPlacePins = sortedByCreatedSeq(
+    state.pins.values(),
+    (pin) =>
+      pin.status === "active" &&
+      pin.placement !== "consolidated" &&
+      state.activeTaskId !== null &&
+      pin.createdTaskId === state.activeTaskId,
+  );
+
+  const activeLessons = selectActiveLessons(state);
+  const activeStubs = selectActiveStubs(state);
+  const pendingProposals = selectPendingProposals(state);
+
+  const cumulativeUsage = summarizeCumulativeUsage(state);
+  const activeTaskEstimatedTokens =
+    activeTask !== null ? estimateActiveTaskTokens(state, activeTask) : 0;
 
   return {
     opened: state.opened,
@@ -177,12 +187,6 @@ export function inspectSession(
     lastRequestAt: state.lastRequestAt,
     lastPrefixFingerprint: state.lastPrefixFingerprint,
     lastModelId: state.lastModelId,
-    cumulativeUsage: {
-      inputTokens,
-      outputTokens,
-      cacheReadTokens,
-      cacheWriteTokens,
-      recordedTurnCount,
-    },
+    cumulativeUsage,
   };
 }

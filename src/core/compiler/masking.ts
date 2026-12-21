@@ -4,19 +4,28 @@ import type { MaskBatchAppliedEvent } from "../domain/events.js";
 import {
   type ArchiveRef,
   asBatchId,
-  asEventId,
   makeArchiveRef,
+  type SessionId,
+  type TaskId,
   type ToolCallId,
   type TurnId,
 } from "../domain/ids.js";
 import type { CanonicalSessionState } from "../domain/state.js";
-import {
-  type AtomicTurnGroup,
-  CAIRN_SCHEMA_VERSION,
-  type UserTurnGroup,
-} from "../domain/types.js";
+import type { AtomicTurnGroup, UserTurnGroup } from "../domain/types.js";
 import type { IdGenerator } from "../ports/runtime.js";
+import { nextEventBase } from "./event-base.js";
 import { renderTurnGroupText } from "./render.js";
+import type { SyncTokenCounter } from "./token-counter.js";
+import {
+  applyStage1Masks,
+  collectCompactedTurnIds,
+  collectStage1Masks,
+  hasToolMask,
+  isActiveInPlacePin,
+  renderMaskedTurnText,
+  type Stage1Masks,
+  uncompactedTurnIds,
+} from "./working-view.js";
 
 export interface Stage1CacheEconomics {
   /** Ratio of cache-write cost to cache-read cost (e.g. 25 for Claude 5.x, 12.5 for Claude 4.x). */
@@ -129,24 +138,24 @@ export function formatUserTurnMaskPlaceholder(
 }
 
 function addToolPair(
-  map: Map<TurnId, Set<ToolCallId>>,
+  pairs: Map<TurnId, Set<ToolCallId>>,
   turnId: TurnId,
   toolCallId: ToolCallId,
 ): void {
-  let set = map.get(turnId);
+  let set = pairs.get(turnId);
   if (set === undefined) {
     set = new Set();
-    map.set(turnId, set);
+    pairs.set(turnId, set);
   }
   set.add(toolCallId);
 }
 
 function hasToolPair(
-  map: ReadonlyMap<TurnId, ReadonlySet<ToolCallId>>,
+  pairs: ReadonlyMap<TurnId, ReadonlySet<ToolCallId>>,
   turnId: TurnId,
   toolCallId: ToolCallId,
 ): boolean {
-  return map.get(turnId)?.has(toolCallId) ?? false;
+  return pairs.get(turnId)?.has(toolCallId) ?? false;
 }
 
 export function formatEffectiveTurnForCounting(
@@ -154,133 +163,123 @@ export function formatEffectiveTurnForCounting(
   overlays: ReadonlyMap<ToolCallId, string> | undefined,
   userTurnPlaceholder?: string,
 ): string {
-  if (turnGroup.kind === "user_turn" && userTurnPlaceholder !== undefined) {
-    return userTurnPlaceholder;
-  }
-  if (
-    turnGroup.kind === "tool_exchange" &&
-    overlays !== undefined &&
-    overlays.size > 0
-  ) {
-    const maskedGroup: AtomicTurnGroup = {
-      ...turnGroup,
-      toolResults: turnGroup.toolResults.map((r) => {
-        const ph = overlays.get(r.toolCallId);
-        return ph !== undefined ? { ...r, content: ph } : r;
-      }),
-    };
-    return renderTurnGroupText(maskedGroup);
-  }
-  return renderTurnGroupText(turnGroup);
+  return renderTurnGroupText(
+    applyStage1Masks(turnGroup, overlays, userTurnPlaceholder),
+  );
 }
 
-export function planStage1MaskBatch(
-  input: PlanStage1MaskInput,
+/** Default `Stage1CacheEconomics.expectedRemainingTurns`. */
+const DEFAULT_EXPECTED_REMAINING_TURNS = 4;
+
+function skipStage1(
+  reason: Stage1MaskSkipReason,
+  totalReclaimableTokens = 0,
+  rewrittenSuffixTokens = 0,
+  candidates: readonly MaskTarget[] = [],
 ): Stage1MaskPlan {
-  const { state, countTokens, idGenerator, now } = input;
-  const activeTaskId = state.activeTaskId;
-  if (!state.opened || state.sessionId === null || activeTaskId === null) {
-    return {
-      shouldMask: false,
-      reason: "no_active_task",
-      totalReclaimableTokens: 0,
-      rewrittenSuffixTokens: 0,
-      candidates: [],
-    };
-  }
+  return {
+    shouldMask: false,
+    reason,
+    totalReclaimableTokens,
+    rewrittenSuffixTokens,
+    candidates,
+  };
+}
 
-  const activeTask = state.tasks.get(activeTaskId);
-  if (activeTask === undefined) {
-    return {
-      shouldMask: false,
-      reason: "no_active_task",
-      totalReclaimableTokens: 0,
-      rewrittenSuffixTokens: 0,
-      candidates: [],
-    };
-  }
+interface PinProtection {
+  /** Turns an active in-place pin anchors as a whole. */
+  readonly wholeTurns: ReadonlySet<TurnId>;
+  /** Single tool outputs an active in-place pin anchors. */
+  readonly toolOutputs: ReadonlyMap<TurnId, ReadonlySet<ToolCallId>>;
+}
 
-  // Exclude turns already replaced by Stage-2 compaction in this task
-  const compactedTurnIds = new Set<TurnId>();
-  for (const comp of state.compactions) {
-    if (comp.taskId !== activeTaskId) continue;
-    for (const tid of comp.replacedTurnIds) {
-      compactedTurnIds.add(tid);
-    }
-  }
-
-  const visibleTurnIds = activeTask.turnIds.filter(
-    (tid) => !compactedTurnIds.has(tid),
-  );
-  const staleCount = Math.max(
-    0,
-    visibleTurnIds.length - state.budget.maskRecencyTurns,
-  );
-  const staleTurnIds = visibleTurnIds.slice(0, staleCount);
-
-  // Track already-masked tool outputs and synthetic user turns in this task (and their placeholders for suffix sizing)
-  const alreadyMasked = new Map<TurnId, Set<ToolCallId>>();
-  const existingMasksByTurn = new Map<TurnId, Map<ToolCallId, string>>();
-  const existingUserTurnMasks = new Map<TurnId, string>();
-  for (const batch of state.maskBatches) {
-    if (batch.taskId !== activeTaskId) continue;
-    for (const target of batch.targets) {
-      if (target.targetKind === "user_turn") {
-        existingUserTurnMasks.set(target.turnId, target.placeholder);
-        continue;
-      }
-      if (target.toolCallId === undefined) continue;
-      addToolPair(alreadyMasked, target.turnId, target.toolCallId);
-      let map = existingMasksByTurn.get(target.turnId);
-      if (map === undefined) {
-        map = new Map();
-        existingMasksByTurn.set(target.turnId, map);
-      }
-      map.set(target.toolCallId, target.placeholder);
-    }
-  }
-
-  // Track pin-protected turns and specific tool outputs (active in-place pins)
-  const pinnedWholeTurns = new Set<TurnId>();
-  const pinnedToolOutputs = new Map<TurnId, Set<ToolCallId>>();
+/** Turns and tool outputs the active task's in-place pins protect from masking. */
+function collectPinProtection(
+  state: CanonicalSessionState,
+  activeTaskId: TaskId,
+): PinProtection {
+  const wholeTurns = new Set<TurnId>();
+  const toolOutputs = new Map<TurnId, Set<ToolCallId>>();
   for (const pin of state.pins.values()) {
-    if (
-      pin.status !== "active" ||
-      pin.placement !== "in-place" ||
-      pin.createdTaskId !== activeTaskId
-    ) {
+    if (!isActiveInPlacePin(pin, activeTaskId)) {
       continue;
     }
     const { sourceTurnId, toolCallId } = pin.provenance;
     if (sourceTurnId !== undefined) {
       if (toolCallId !== undefined) {
-        addToolPair(pinnedToolOutputs, sourceTurnId, toolCallId);
+        addToolPair(toolOutputs, sourceTurnId, toolCallId);
       } else {
-        pinnedWholeTurns.add(sourceTurnId);
+        wholeTurns.add(sourceTurnId);
       }
     }
   }
+  return { wholeTurns, toolOutputs };
+}
 
+interface Stage1Candidates {
+  readonly candidates: MaskTarget[];
+  readonly reclaimedByTurn: Map<TurnId, number>;
+  readonly candidateToolIdsByTurn: Map<TurnId, Set<ToolCallId>>;
+  totalReclaimableTokens: number;
+  /** Index (into the stale turns) of the earliest turn with a candidate, or -1. */
+  earliestCandidateTurnIndex: number;
+  /** Index of that turn's first candidate tool result, or -1 (none, or a user turn). */
+  earliestCandidateFirstResultIndex: number;
+}
+
+function recordCandidate(
+  found: Stage1Candidates,
+  target: MaskTarget,
+  turnIdx: number,
+  resultIdx: number,
+): void {
+  if (found.earliestCandidateTurnIndex === -1) {
+    found.earliestCandidateTurnIndex = turnIdx;
+    found.earliestCandidateFirstResultIndex = resultIdx;
+  }
+  found.candidates.push(target);
+  found.reclaimedByTurn.set(
+    target.turnId,
+    (found.reclaimedByTurn.get(target.turnId) ?? 0) + target.reclaimedTokens,
+  );
+  if (target.toolCallId !== undefined) {
+    addToolPair(found.candidateToolIdsByTurn, target.turnId, target.toolCallId);
+  }
+  found.totalReclaimableTokens += target.reclaimedTokens;
+}
+
+/** The stale turns' maskable tool outputs and classifier-marked user turns, in order. */
+function collectStage1Candidates(
+  input: PlanStage1MaskInput,
+  sessionId: SessionId,
+  activeTaskId: TaskId,
+  staleTurnIds: readonly TurnId[],
+  existingMasks: Stage1Masks,
+): Stage1Candidates {
+  const { state, countTokens } = input;
+  const pinned = collectPinProtection(state, activeTaskId);
   const exemptSet = new Set<string>(input.exemptToolNames ?? []);
-  const exemptRestores = input.allowMaskingRestoreOutputs !== true;
+  const exemptRestoreOutputs = input.allowMaskingRestoreOutputs !== true;
 
-  const candidates: MaskTarget[] = [];
-  const reclaimedByTurn = new Map<TurnId, number>();
-  const candidateToolIdsByTurn = new Map<TurnId, Set<ToolCallId>>();
-  let totalReclaimableTokens = 0;
-  let earliestCandidateTurnIndex = -1;
-  let earliestCandidateFirstResultIndex = -1;
+  const found: Stage1Candidates = {
+    candidates: [],
+    reclaimedByTurn: new Map(),
+    candidateToolIdsByTurn: new Map(),
+    totalReclaimableTokens: 0,
+    earliestCandidateTurnIndex: -1,
+    earliestCandidateFirstResultIndex: -1,
+  };
 
   for (let turnIdx = 0; turnIdx < staleTurnIds.length; turnIdx += 1) {
     const turnId = staleTurnIds[turnIdx];
-    if (turnId === undefined || pinnedWholeTurns.has(turnId)) continue;
+    if (turnId === undefined || pinned.wholeTurns.has(turnId)) continue;
     const recorded = state.turns.get(turnId);
     if (recorded === undefined) continue;
 
     if (recorded.turnGroup.kind === "user_turn") {
       if (
         input.maskableTurnClassifier === undefined ||
-        existingUserTurnMasks.has(turnId)
+        existingMasks.userTurnMasks.has(turnId)
       ) {
         continue;
       }
@@ -293,7 +292,7 @@ export function planStage1MaskBatch(
       if (originalTokens < state.budget.minMaskTargetTokens) {
         continue;
       }
-      const archiveRef = makeArchiveRef(state.sessionId, activeTaskId, turnId);
+      const archiveRef = makeArchiveRef(sessionId, activeTaskId, turnId);
       const label =
         typeof classified === "object" ? classified.label : undefined;
       const placeholder = formatUserTurnMaskPlaceholder(
@@ -306,25 +305,19 @@ export function planStage1MaskBatch(
       if (reclaimedTokens <= 0) {
         continue;
       }
-
-      if (earliestCandidateTurnIndex === -1) {
-        earliestCandidateTurnIndex = turnIdx;
-        earliestCandidateFirstResultIndex = -1;
-      }
-
-      candidates.push({
-        turnId,
-        targetKind: "user_turn",
-        archiveRef,
-        placeholder,
-        originalTokens,
-        reclaimedTokens,
-      });
-      reclaimedByTurn.set(
-        turnId,
-        (reclaimedByTurn.get(turnId) ?? 0) + reclaimedTokens,
+      recordCandidate(
+        found,
+        {
+          turnId,
+          targetKind: "user_turn",
+          archiveRef,
+          placeholder,
+          originalTokens,
+          reclaimedTokens,
+        },
+        turnIdx,
+        -1,
       );
-      totalReclaimableTokens += reclaimedTokens;
       continue;
     }
 
@@ -345,8 +338,8 @@ export function planStage1MaskBatch(
       const result = recorded.turnGroup.toolResults[resultIdx];
       if (result === undefined) continue;
       if (
-        hasToolPair(alreadyMasked, turnId, result.toolCallId) ||
-        hasToolPair(pinnedToolOutputs, turnId, result.toolCallId)
+        hasToolMask(existingMasks, turnId, result.toolCallId) ||
+        hasToolPair(pinned.toolOutputs, turnId, result.toolCallId)
       ) {
         continue;
       }
@@ -356,11 +349,11 @@ export function planStage1MaskBatch(
         if (exemptSet.has(toolName)) {
           continue;
         }
-        if (exemptRestores && isCairnRestoreToolName(toolName)) {
+        if (exemptRestoreOutputs && isCairnRestoreToolName(toolName)) {
           continue;
         }
       }
-      if (exemptRestores && isRestoredArchiveOutput(result.content)) {
+      if (exemptRestoreOutputs && isRestoredArchiveOutput(result.content)) {
         continue;
       }
 
@@ -370,7 +363,7 @@ export function planStage1MaskBatch(
       }
 
       const archiveRef = makeArchiveRef(
-        state.sessionId,
+        sessionId,
         activeTaskId,
         turnId,
         result.toolCallId,
@@ -381,155 +374,202 @@ export function planStage1MaskBatch(
       if (reclaimedTokens <= 0) {
         continue;
       }
-
-      if (earliestCandidateTurnIndex === -1) {
-        earliestCandidateTurnIndex = turnIdx;
-        earliestCandidateFirstResultIndex = resultIdx;
-      }
-
-      candidates.push({
-        turnId,
-        toolCallId: result.toolCallId,
-        archiveRef,
-        placeholder,
-        originalTokens,
-        reclaimedTokens,
-      });
-      reclaimedByTurn.set(
-        turnId,
-        (reclaimedByTurn.get(turnId) ?? 0) + reclaimedTokens,
+      recordCandidate(
+        found,
+        {
+          turnId,
+          toolCallId: result.toolCallId,
+          archiveRef,
+          placeholder,
+          originalTokens,
+          reclaimedTokens,
+        },
+        turnIdx,
+        resultIdx,
       );
-      addToolPair(candidateToolIdsByTurn, turnId, result.toolCallId);
-      totalReclaimableTokens += reclaimedTokens;
     }
   }
+
+  return found;
+}
+
+/**
+ * Tokens whose KV cache masking rewrites: unmasked, non-candidate siblings after the first
+ * masked result in the earliest candidate turn, plus every later visible turn (post-mask).
+ */
+function measureRewrittenSuffixTokens(
+  state: CanonicalSessionState,
+  countTokens: SyncTokenCounter,
+  visibleTurnIds: readonly TurnId[],
+  existingMasks: Stage1Masks,
+  found: Stage1Candidates,
+): number {
+  let rewrittenSuffixTokens = 0;
+  if (found.earliestCandidateTurnIndex < 0) {
+    return rewrittenSuffixTokens;
+  }
+  const earliestTurnId = visibleTurnIds[found.earliestCandidateTurnIndex];
+  if (
+    earliestTurnId !== undefined &&
+    found.earliestCandidateFirstResultIndex >= 0
+  ) {
+    const earliestRec = state.turns.get(earliestTurnId);
+    if (earliestRec?.turnGroup.kind === "tool_exchange") {
+      for (
+        let rIdx = found.earliestCandidateFirstResultIndex + 1;
+        rIdx < earliestRec.turnGroup.toolResults.length;
+        rIdx += 1
+      ) {
+        const sibling = earliestRec.turnGroup.toolResults[rIdx];
+        if (sibling === undefined) continue;
+        if (
+          hasToolMask(existingMasks, earliestTurnId, sibling.toolCallId) ||
+          hasToolPair(
+            found.candidateToolIdsByTurn,
+            earliestTurnId,
+            sibling.toolCallId,
+          )
+        ) {
+          continue;
+        }
+        rewrittenSuffixTokens += countTokens(sibling.content);
+      }
+    }
+  }
+
+  for (
+    let idx = found.earliestCandidateTurnIndex + 1;
+    idx < visibleTurnIds.length;
+    idx += 1
+  ) {
+    const turnId = visibleTurnIds[idx];
+    if (turnId === undefined) continue;
+    const recorded = state.turns.get(turnId);
+    if (recorded === undefined) continue;
+    const preMaskTurnTokens = countTokens(
+      renderMaskedTurnText(recorded.turnGroup, existingMasks, turnId),
+    );
+    rewrittenSuffixTokens += Math.max(
+      0,
+      preMaskTurnTokens - (found.reclaimedByTurn.get(turnId) ?? 0),
+    );
+  }
+  return rewrittenSuffixTokens;
+}
+
+/**
+ * Cache-economics guard: true when voluntary mid-task masking should be skipped because
+ * the net cache-write surcharge ((ratio - 1) * rewrittenSuffixTokens) outweighs expected
+ * cache-read savings over the remaining turns (totalReclaimableTokens * expectedRemainingTurns).
+ */
+function isCacheWriteUnamortized(
+  economics: Stage1CacheEconomics | undefined,
+  totalReclaimableTokens: number,
+  rewrittenSuffixTokens: number,
+): boolean {
+  if (economics === undefined || economics.forceForOverflow === true) {
+    return false;
+  }
+  const ratio = economics.cacheWriteToReadRatio;
+  if (Number.isNaN(ratio) || ratio < 0) {
+    throw new InvariantViolationError(
+      `Invalid cacheWriteToReadRatio: ${String(ratio)} (expected a non-negative number).`,
+    );
+  }
+  const rawTurns =
+    economics.expectedRemainingTurns ?? DEFAULT_EXPECTED_REMAINING_TURNS;
+  if (!Number.isFinite(rawTurns) || rawTurns < 0) {
+    throw new InvariantViolationError(
+      `Invalid expectedRemainingTurns: ${String(rawTurns)} (expected a finite non-negative number).`,
+    );
+  }
+  if (!(ratio > 1)) {
+    return false;
+  }
+  if (!Number.isFinite(ratio)) {
+    return rewrittenSuffixTokens > 0 || rawTurns === 0;
+  }
+  const netWriteSurcharge = ratio - 1;
+  const amortizedReadSavings = totalReclaimableTokens * rawTurns;
+  const cacheWritePenalty = rewrittenSuffixTokens * netWriteSurcharge;
+  return amortizedReadSavings <= cacheWritePenalty;
+}
+
+export function planStage1MaskBatch(
+  input: PlanStage1MaskInput,
+): Stage1MaskPlan {
+  const { state, countTokens, idGenerator, now } = input;
+  const activeTaskId = state.activeTaskId;
+  if (!state.opened || state.sessionId === null || activeTaskId === null) {
+    return skipStage1("no_active_task");
+  }
+
+  const activeTask = state.tasks.get(activeTaskId);
+  if (activeTask === undefined) {
+    return skipStage1("no_active_task");
+  }
+
+  // Exclude turns already replaced by Stage-2 compaction in this task
+  const visibleTurnIds = uncompactedTurnIds(
+    activeTask.turnIds,
+    collectCompactedTurnIds(state, activeTaskId),
+  );
+  const staleCount = Math.max(
+    0,
+    visibleTurnIds.length - state.budget.maskRecencyTurns,
+  );
+  const staleTurnIds = visibleTurnIds.slice(0, staleCount);
+
+  // Already-masked tool outputs and synthetic user turns in this task (and their placeholders for suffix sizing)
+  const existingMasks = collectStage1Masks(state, activeTaskId);
+
+  const found = collectStage1Candidates(
+    input,
+    state.sessionId,
+    activeTaskId,
+    staleTurnIds,
+    existingMasks,
+  );
+  const { candidates, totalReclaimableTokens } = found;
 
   if (candidates.length === 0) {
-    return {
-      shouldMask: false,
-      reason: "no_eligible_candidates",
-      totalReclaimableTokens: 0,
-      rewrittenSuffixTokens: 0,
-      candidates: [],
-    };
+    return skipStage1("no_eligible_candidates");
   }
 
-  // Compute post-mask tokens strictly after the earliest modified tool result whose KV cache gets rewritten.
-  let rewrittenSuffixTokens = 0;
-  if (earliestCandidateTurnIndex >= 0) {
-    // Include unmasked, non-candidate sibling tool results after the first masked result in the earliest turn.
-    const earliestTurnId = visibleTurnIds[earliestCandidateTurnIndex];
-    if (
-      earliestTurnId !== undefined &&
-      earliestCandidateFirstResultIndex >= 0
-    ) {
-      const earliestRec = state.turns.get(earliestTurnId);
-      if (earliestRec?.turnGroup.kind === "tool_exchange") {
-        for (
-          let rIdx = earliestCandidateFirstResultIndex + 1;
-          rIdx < earliestRec.turnGroup.toolResults.length;
-          rIdx += 1
-        ) {
-          const sibling = earliestRec.turnGroup.toolResults[rIdx];
-          if (sibling === undefined) continue;
-          if (
-            hasToolPair(alreadyMasked, earliestTurnId, sibling.toolCallId) ||
-            hasToolPair(
-              candidateToolIdsByTurn,
-              earliestTurnId,
-              sibling.toolCallId,
-            )
-          ) {
-            continue;
-          }
-          rewrittenSuffixTokens += countTokens(sibling.content);
-        }
-      }
-    }
-
-    for (
-      let idx = earliestCandidateTurnIndex + 1;
-      idx < visibleTurnIds.length;
-      idx += 1
-    ) {
-      const tid = visibleTurnIds[idx];
-      if (tid === undefined) continue;
-      const rec = state.turns.get(tid);
-      if (rec === undefined) continue;
-      const preMaskTurnTokens = countTokens(
-        formatEffectiveTurnForCounting(
-          rec.turnGroup,
-          existingMasksByTurn.get(tid),
-          existingUserTurnMasks.get(tid),
-        ),
-      );
-      rewrittenSuffixTokens += Math.max(
-        0,
-        preMaskTurnTokens - (reclaimedByTurn.get(tid) ?? 0),
-      );
-    }
-  }
+  const rewrittenSuffixTokens = measureRewrittenSuffixTokens(
+    state,
+    countTokens,
+    visibleTurnIds,
+    existingMasks,
+    found,
+  );
 
   if (totalReclaimableTokens < state.budget.minReclaimTokens) {
-    return {
-      shouldMask: false,
-      reason: "below_min_reclaim",
+    return skipStage1(
+      "below_min_reclaim",
       totalReclaimableTokens,
       rewrittenSuffixTokens,
       candidates,
-    };
+    );
   }
 
-  // Cache-economics guard: skip voluntary mid-task masking when the net cache-write
-  // surcharge ((ratio - 1) * rewrittenSuffixTokens) outweighs expected cache-read savings
-  // over the remaining turns (totalReclaimableTokens * expectedRemainingTurns).
-  const economics = input.cacheEconomics;
-  if (economics !== undefined && economics.forceForOverflow !== true) {
-    const ratio = economics.cacheWriteToReadRatio;
-    if (Number.isNaN(ratio) || ratio < 0) {
-      throw new InvariantViolationError(
-        `Invalid cacheWriteToReadRatio: ${String(ratio)} (expected a non-negative number).`,
-      );
-    }
-    const rawTurns = economics.expectedRemainingTurns ?? 4;
-    if (!Number.isFinite(rawTurns) || rawTurns < 0) {
-      throw new InvariantViolationError(
-        `Invalid expectedRemainingTurns: ${String(rawTurns)} (expected a finite non-negative number).`,
-      );
-    }
-    if (ratio > 1) {
-      if (!Number.isFinite(ratio)) {
-        if (rewrittenSuffixTokens > 0 || rawTurns === 0) {
-          return {
-            shouldMask: false,
-            reason: "cache_write_unamortized",
-            totalReclaimableTokens,
-            rewrittenSuffixTokens,
-            candidates,
-          };
-        }
-      } else {
-        const netWriteSurcharge = ratio - 1;
-        const amortizedReadSavings = totalReclaimableTokens * rawTurns;
-        const cacheWritePenalty = rewrittenSuffixTokens * netWriteSurcharge;
-        if (amortizedReadSavings <= cacheWritePenalty) {
-          return {
-            shouldMask: false,
-            reason: "cache_write_unamortized",
-            totalReclaimableTokens,
-            rewrittenSuffixTokens,
-            candidates,
-          };
-        }
-      }
-    }
+  if (
+    isCacheWriteUnamortized(
+      input.cacheEconomics,
+      totalReclaimableTokens,
+      rewrittenSuffixTokens,
+    )
+  ) {
+    return skipStage1(
+      "cache_write_unamortized",
+      totalReclaimableTokens,
+      rewrittenSuffixTokens,
+      candidates,
+    );
   }
 
   const event: MaskBatchAppliedEvent = {
-    eventId: asEventId(idGenerator.next("ev")),
-    seq: state.lastSeq + 1,
-    timestamp: now,
-    schemaVersion: CAIRN_SCHEMA_VERSION,
+    ...nextEventBase(state, idGenerator, now),
     type: "MaskBatchApplied",
     batchId: asBatchId(idGenerator.next("batch")),
     taskId: activeTaskId,

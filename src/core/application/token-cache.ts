@@ -1,4 +1,4 @@
-import { sha256Hex } from "../compiler/fingerprint.js";
+import { sha256Hex } from "../compiler/sha256.js";
 import { InvariantViolationError } from "../domain/errors.js";
 
 export type TokenCounterFn = (text: string) => number | Promise<number>;
@@ -137,8 +137,8 @@ export class TokenCache {
       return this.byModel.get(modelId)?.size ?? 0;
     }
     let total = 0;
-    for (const map of this.byModel.values()) {
-      total += map.size;
+    for (const modelMap of this.byModel.values()) {
+      total += modelMap.size;
     }
     return total;
   }
