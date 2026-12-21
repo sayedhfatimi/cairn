@@ -6,6 +6,8 @@ import type {
   PinPlacement,
   PinProvenance,
   ProposalPayload,
+  ProposalResolution,
+  TaskCloseOutcome,
 } from "./entities.js";
 import type {
   ArchiveRef,
@@ -41,6 +43,13 @@ export interface BaseCanonicalEvent {
   readonly schemaVersion: typeof CAIRN_SCHEMA_VERSION;
 }
 
+/** The Living Plan a session opens with (`SessionOpenedEvent.initialPlan`). */
+export interface InitialPlanSpec {
+  readonly content: string;
+  readonly reason: string;
+  readonly sourceTaskId: TaskId;
+}
+
 export interface SessionOpenedEvent extends BaseCanonicalEvent {
   readonly type: "SessionOpened";
   readonly sessionId: SessionId;
@@ -49,11 +58,7 @@ export interface SessionOpenedEvent extends BaseCanonicalEvent {
   /** Optional controller authority mode (defaults to `"human"` when omitted). */
   readonly controllerMode?: ControllerMode;
   readonly budget: BudgetConfig;
-  readonly initialPlan?: {
-    readonly content: string;
-    readonly reason: string;
-    readonly sourceTaskId: TaskId;
-  };
+  readonly initialPlan?: InitialPlanSpec;
 }
 
 export interface TaskStartedEvent extends BaseCanonicalEvent {
@@ -153,7 +158,7 @@ export type AppliedProposalArtifact =
 export interface ProposalResolvedEvent extends BaseCanonicalEvent {
   readonly type: "ProposalResolved";
   readonly proposalId: ProposalId;
-  readonly decision: "approved" | "rejected";
+  readonly decision: ProposalResolution;
   readonly appliedArtifact?: AppliedProposalArtifact;
 }
 
@@ -186,7 +191,7 @@ export interface SpanRestoredEvent extends BaseCanonicalEvent {
 export interface TaskClosedEvent extends BaseCanonicalEvent {
   readonly type: "TaskClosed";
   readonly taskId: TaskId;
-  readonly outcome: "completed" | "abandoned";
+  readonly outcome: TaskCloseOutcome;
   readonly stubId: StubId;
   readonly stubLine: string;
   readonly archiveRef: ArchiveRef;
@@ -218,20 +223,19 @@ export interface ConsolidationCommittedEvent extends BaseCanonicalEvent {
   readonly rangeStub?: RangeStubSpec;
 }
 
+/** A proposal created by a handoff ingest (`HandoffIngestedEvent.proposals`). */
+export interface IngestedProposalSpec {
+  readonly proposalId: ProposalId;
+  readonly payload: ProposalPayload;
+  readonly provenance: PinProvenance;
+}
+
 export interface HandoffIngestedEvent extends BaseCanonicalEvent {
   readonly type: "HandoffIngested";
   readonly ingestId: IngestId;
   readonly sourceSessionId: SessionId;
-  readonly stub: {
-    readonly stubId: StubId;
-    readonly summaryLine: string;
-    readonly archiveRefs: readonly ArchiveRef[];
-  };
-  readonly proposals: readonly {
-    readonly proposalId: ProposalId;
-    readonly payload: ProposalPayload;
-    readonly provenance: PinProvenance;
-  }[];
+  readonly stub: RangeStubSpec;
+  readonly proposals: readonly IngestedProposalSpec[];
 }
 
 export interface RequestPreparedTelemetryEvent extends BaseCanonicalEvent {

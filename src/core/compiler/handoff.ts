@@ -1,7 +1,10 @@
 import { deepClone } from "../domain/clone.js";
-import type { HandoffBundle, ProposalPayload } from "../domain/entities.js";
+import type { HandoffBundle } from "../domain/entities.js";
 import { InvariantViolationError } from "../domain/errors.js";
-import type { HandoffIngestedEvent } from "../domain/events.js";
+import type {
+  HandoffIngestedEvent,
+  IngestedProposalSpec,
+} from "../domain/events.js";
 import {
   type ArchiveRef,
   asEventId,
@@ -10,7 +13,6 @@ import {
   asStubId,
   asTaskId,
   type PinId,
-  type ProposalId,
   type TaskId,
 } from "../domain/ids.js";
 import type { CanonicalSessionState } from "../domain/state.js";
@@ -167,11 +169,7 @@ export function planHandoffIngest(
     }
   }
 
-  const proposals: {
-    readonly proposalId: ProposalId;
-    readonly payload: ProposalPayload;
-    readonly provenance: { readonly sourceTaskId: TaskId };
-  }[] = [];
+  const proposals: IngestedProposalSpec[] = [];
 
   for (const pin of bundle.activePins) {
     proposals.push({

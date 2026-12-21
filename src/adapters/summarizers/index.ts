@@ -53,15 +53,19 @@ export type FetchLike = (
   text?(): Promise<string>;
 }>;
 
-export interface LlmSummarizerOptions {
-  readonly complete: LlmCompleteFn;
+/** Output-token and input-size budgets shared by every LLM-backed summarizer. */
+export interface SummarizerBudgetOptions {
   readonly maxCompactOutputTokens?: number;
   readonly maxDistillOutputTokens?: number;
   readonly maxConsolidateOutputTokens?: number;
   readonly maxTurnChars?: number;
 }
 
-export interface BaseFetchSummarizerOptions {
+export interface LlmSummarizerOptions extends SummarizerBudgetOptions {
+  readonly complete: LlmCompleteFn;
+}
+
+export interface BaseFetchSummarizerOptions extends SummarizerBudgetOptions {
   readonly modelId: string;
   readonly baseUrl?: string;
   readonly headers?: Readonly<Record<string, string>>;
@@ -70,10 +74,6 @@ export interface BaseFetchSummarizerOptions {
   readonly timeoutMs?: number;
   /** Optional caller-supplied AbortSignal to cancel in-flight summarization requests. */
   readonly signal?: AbortSignal;
-  readonly maxCompactOutputTokens?: number;
-  readonly maxDistillOutputTokens?: number;
-  readonly maxConsolidateOutputTokens?: number;
-  readonly maxTurnChars?: number;
 }
 
 export interface AnthropicSummarizerOptions extends BaseFetchSummarizerOptions {

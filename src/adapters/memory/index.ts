@@ -192,10 +192,15 @@ export interface DeterministicSummarizerOptions {
 }
 
 export class DeterministicSummarizer implements SummarizationPort {
-  readonly calls: {
-    readonly op: "compactSpan" | "distillPin" | "draftConsolidation";
-    readonly input: unknown;
-  }[] = [];
+  /** Every call in order, discriminated by `op`. */
+  readonly calls: (
+    | { readonly op: "compactSpan"; readonly input: CompactSpanInput }
+    | { readonly op: "distillPin"; readonly input: DistillPinInput }
+    | {
+        readonly op: "draftConsolidation";
+        readonly input: ConsolidationDraftInput;
+      }
+  )[] = [];
 
   private readonly options: DeterministicSummarizerOptions;
 

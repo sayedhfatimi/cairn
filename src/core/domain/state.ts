@@ -46,9 +46,12 @@ import {
   type ApprovalMode,
   type AtomicTurnGroup,
   CAIRN_SCHEMA_VERSION,
+  CONTROLLER_MODES,
   type ColdCacheMode,
   type ControllerMode,
+  EPISTEMIC_AUTHORITIES,
   type EpistemicAuthority,
+  isOneOf,
   type UsageTelemetry,
 } from "./types.js";
 
@@ -204,7 +207,7 @@ function applyLessonAddition(
 }
 
 function assertValidControllerMode(mode: unknown): ControllerMode {
-  if (mode === "human" || mode === "reversible" || mode === "autonomous") {
+  if (isOneOf(CONTROLLER_MODES, mode)) {
     return mode;
   }
   throw new InvariantViolationError(
@@ -214,7 +217,7 @@ function assertValidControllerMode(mode: unknown): ControllerMode {
 
 function assertValidActor(actor: unknown): EpistemicAuthority {
   if (actor === undefined) return "human";
-  if (actor === "human" || actor === "model_autonomous") {
+  if (isOneOf(EPISTEMIC_AUTHORITIES, actor)) {
     return actor;
   }
   throw new InvariantViolationError(

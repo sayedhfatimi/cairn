@@ -12,9 +12,26 @@ export const CAIRN_SCHEMA_VERSION = 1 as const;
 
 export type EpistemicStatus = "source_evidence" | "derived" | "authoritative";
 
-export type ApprovalMode = "strict" | "provisional";
+/**
+ * True when `value` is one of `values` (a runtime guard for the `as const` union tuples
+ * such as `CONTROLLER_MODES` or `PIN_KINDS`).
+ */
+export function isOneOf<T extends string>(
+  values: readonly T[],
+  value: unknown,
+): value is T {
+  return (values as readonly unknown[]).includes(value);
+}
 
-export type ColdCacheMode = "advisory" | "confirm";
+export const APPROVAL_MODES = ["strict", "provisional"] as const;
+
+export type ApprovalMode = (typeof APPROVAL_MODES)[number];
+
+export const COLD_CACHE_MODES = ["advisory", "confirm"] as const;
+
+export type ColdCacheMode = (typeof COLD_CACHE_MODES)[number];
+
+export const CONTROLLER_MODES = ["human", "reversible", "autonomous"] as const;
 
 /**
  * Controls which context-management operations the model may execute directly:
@@ -22,13 +39,15 @@ export type ColdCacheMode = "advisory" | "confirm";
  * - `"reversible"`: adds model-callable `cairn_close_task` and `cairn_abandon_task` (archive-backed, reversible via `cairn_restore`).
  * - `"autonomous"`: adds `cairn_pin` (tagged `[MODEL]`), `cairn_unpin`, and `cairn_supersede_pin` scoped strictly to `[MODEL]` pins.
  */
-export type ControllerMode = "human" | "reversible" | "autonomous";
+export type ControllerMode = (typeof CONTROLLER_MODES)[number];
+
+export const EPISTEMIC_AUTHORITIES = ["human", "model_autonomous"] as const;
 
 /**
  * Epistemic authority origin for Pins, Lessons, and Task Stubs.
  * Omitted on legacy v0.1–v0.6 records and treated identically to `"human"`.
  */
-export type EpistemicAuthority = "human" | "model_autonomous";
+export type EpistemicAuthority = (typeof EPISTEMIC_AUTHORITIES)[number];
 
 export interface TextBlock {
   readonly kind: "text";

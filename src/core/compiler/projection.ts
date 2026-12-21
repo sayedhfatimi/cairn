@@ -20,6 +20,7 @@ import type {
   AtomicTurnGroup,
   CAIRN_SCHEMA_VERSION,
   EpistemicAuthority,
+  EpistemicStatus,
   HarnessHeader,
   TextBlock,
 } from "../domain/types.js";
@@ -59,7 +60,7 @@ export interface CompactionSummaryWorkingEntry {
   readonly compactionId: CompactionId;
   readonly summaryText: string;
   readonly provenanceTurnIds: readonly TurnId[];
-  readonly epistemicStatus: "derived";
+  readonly epistemicStatus: Extract<EpistemicStatus, "derived">;
 }
 
 export interface RestoredSpanWorkingEntry {

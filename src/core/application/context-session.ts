@@ -53,6 +53,7 @@ import type {
   PinKind,
   PinProvenance,
   Proposal,
+  TaskCloseOutcome,
 } from "../domain/entities.js";
 import { InvariantViolationError } from "../domain/errors.js";
 import type {
@@ -118,7 +119,8 @@ import type {
 } from "../ports/summarization.js";
 import { TokenCache } from "./token-cache.js";
 
-export interface OpenSessionOptions<TWireRequest> {
+/** Ports and runtime dependencies shared by `ContextSession.open()` and `ContextSession.resume()`. */
+export interface SessionDependencies<TWireRequest> {
   readonly sessionId: SessionId;
   readonly store: SessionStore;
   readonly provider: ProviderAdapter<TWireRequest>;
@@ -128,14 +130,7 @@ export interface OpenSessionOptions<TWireRequest> {
   readonly clock?: Clock;
   readonly idGenerator?: IdGenerator;
   readonly tokenCache?: TokenCache;
-  readonly approvalMode?: ApprovalMode;
-  readonly coldCacheMode?: ColdCacheMode;
-  readonly controllerMode?: ControllerMode;
   readonly maskableTurnClassifier?: MaskableTurnClassifier;
-  readonly budget?: Partial<BudgetConfig>;
-  readonly initialPlan?: { readonly content: string; readonly reason: string };
-  readonly startInitialTask?: boolean;
-  readonly initialTaskTitle?: string;
   /**
    * Optional automatic snapshot cadence (in committed events). When set to a positive integer
    * and the underlying `SessionStore` implements `saveSnapshot()`, `ContextSession` persists
@@ -144,22 +139,19 @@ export interface OpenSessionOptions<TWireRequest> {
   readonly snapshotIntervalEvents?: number;
 }
 
-export interface ResumeSessionOptions<TWireRequest> {
-  readonly sessionId: SessionId;
-  readonly store: SessionStore;
-  readonly provider: ProviderAdapter<TWireRequest>;
-  readonly summarizer: SummarizationPort;
-  readonly governance?: GovernancePort;
-  readonly planMirror?: PlanMirror;
-  readonly clock?: Clock;
-  readonly idGenerator?: IdGenerator;
-  readonly tokenCache?: TokenCache;
-  readonly maskableTurnClassifier?: MaskableTurnClassifier;
-  /**
-   * Optional automatic snapshot cadence (in committed events) when `store.saveSnapshot()` is available.
-   */
-  readonly snapshotIntervalEvents?: number;
+export interface OpenSessionOptions<TWireRequest>
+  extends SessionDependencies<TWireRequest> {
+  readonly approvalMode?: ApprovalMode;
+  readonly coldCacheMode?: ColdCacheMode;
+  readonly controllerMode?: ControllerMode;
+  readonly budget?: Partial<BudgetConfig>;
+  readonly initialPlan?: { readonly content: string; readonly reason: string };
+  readonly startInitialTask?: boolean;
+  readonly initialTaskTitle?: string;
 }
+
+export interface ResumeSessionOptions<TWireRequest>
+  extends SessionDependencies<TWireRequest> {}
 
 export interface PrepareRequestOptions {
   readonly acknowledgeColdCache?: boolean;
@@ -199,6 +191,79 @@ export interface ConsolidatePinsResult {
   readonly committed: boolean;
   readonly diff: ConsolidationDiff;
   readonly mergedPinIds?: readonly PinId[];
+}
+
+export interface PinParams {
+  readonly kind: PinKind;
+  readonly content: string;
+  readonly provenance?: Partial<PinProvenance>;
+  readonly actor?: EpistemicAuthority;
+}
+
+export interface ProposePinParams {
+  readonly kind: PinKind;
+  readonly content: string;
+  readonly provenance?: Partial<PinProvenance>;
+}
+
+export interface ProposeDistilledPinParams {
+  readonly sourceText: string;
+  readonly guidance?: string;
+  readonly provenance?: Partial<PinProvenance>;
+}
+
+export interface ProposeLessonOptions {
+  readonly replacesLessonIds?: readonly LessonId[];
+  readonly provenance?: Partial<PinProvenance>;
+}
+
+export interface ApproveProposalEdits {
+  readonly editedContent?: string;
+  readonly editedReason?: string;
+  readonly editedPinKind?: PinKind;
+  readonly replacesLessonIds?: readonly LessonId[];
+}
+
+export interface UnpinOptions {
+  readonly actor?: EpistemicAuthority;
+}
+
+export interface SupersedePinReplacement {
+  readonly kind: PinKind;
+  readonly content: string;
+  readonly provenance?: Partial<PinProvenance>;
+  readonly reason?: string;
+  readonly actor?: EpistemicAuthority;
+}
+
+export interface AddLessonOptions {
+  readonly replacesLessonIds?: readonly LessonId[];
+  readonly provenance?: LessonProvenance;
+}
+
+export interface CompactWorkingMaterialOptions {
+  readonly runStage1?: boolean;
+  readonly runStage2?: boolean;
+  readonly exemptToolNames?: readonly string[];
+  readonly allowMaskingRestoreOutputs?: boolean;
+  readonly cacheEconomics?: Stage1CacheEconomics;
+  readonly maskableTurnClassifier?: MaskableTurnClassifier;
+}
+
+export interface CloseTaskOptions {
+  readonly outcome: TaskCloseOutcome;
+  readonly stubLine?: string;
+  readonly actor?: EpistemicAuthority;
+}
+
+export interface ConsolidatePinsOptions {
+  readonly includeStubs?: boolean;
+  readonly approved?: boolean;
+}
+
+/** Options for `ContextSession.ingestHandoff()` (distinct from the compiler's `IngestHandoffOptions`). */
+export interface IngestHandoffSessionOptions {
+  readonly includePlanProposal?: boolean;
 }
 
 export interface IngestHandoffResult {
@@ -1126,12 +1191,7 @@ export class ContextSession<TWireRequest = unknown> {
     );
   }
 
-  async pin(params: {
-    readonly kind: PinKind;
-    readonly content: string;
-    readonly provenance?: Partial<PinProvenance>;
-    readonly actor?: EpistemicAuthority;
-  }): Promise<PinId> {
+  async pin(params: PinParams): Promise<PinId> {
     return this.enqueue(async () => {
       const pinId = asPinId(this.idGenerator.next("pin"));
       const createdTaskId = this.currentSourceTaskId();
@@ -1169,19 +1229,13 @@ export class ContextSession<TWireRequest = unknown> {
     });
   }
 
-  async proposePin(params: {
-    readonly kind: PinKind;
-    readonly content: string;
-    readonly provenance?: Partial<PinProvenance>;
-  }): Promise<ProposalId> {
+  async proposePin(params: ProposePinParams): Promise<ProposalId> {
     return this.enqueue(() => this.proposePinUnlocked(params));
   }
 
-  private async proposePinUnlocked(params: {
-    readonly kind: PinKind;
-    readonly content: string;
-    readonly provenance?: Partial<PinProvenance>;
-  }): Promise<ProposalId> {
+  private async proposePinUnlocked(
+    params: ProposePinParams,
+  ): Promise<ProposalId> {
     const proposalId = asProposalId(this.idGenerator.next("prop"));
     const createdTaskId = this.currentSourceTaskId();
     const sourceTaskId = params.provenance?.sourceTaskId ?? createdTaskId;
@@ -1216,11 +1270,9 @@ export class ContextSession<TWireRequest = unknown> {
     return proposalId;
   }
 
-  async proposeDistilledPin(params: {
-    readonly sourceText: string;
-    readonly guidance?: string;
-    readonly provenance?: Partial<PinProvenance>;
-  }): Promise<ProposalId> {
+  async proposeDistilledPin(
+    params: ProposeDistilledPinParams,
+  ): Promise<ProposalId> {
     return this.enqueue(async () => {
       const distilled = await this.summarizer.distillPin({
         sourceText: params.sourceText,
@@ -1238,10 +1290,7 @@ export class ContextSession<TWireRequest = unknown> {
 
   async proposeLesson(
     content: string,
-    options?: {
-      readonly replacesLessonIds?: readonly LessonId[];
-      readonly provenance?: Partial<PinProvenance>;
-    },
+    options?: ProposeLessonOptions,
   ): Promise<ProposalId> {
     return this.enqueue(async () => {
       const proposalId = asProposalId(this.idGenerator.next("prop"));
@@ -1312,12 +1361,7 @@ export class ContextSession<TWireRequest = unknown> {
 
   async approveProposal(
     proposalId: ProposalId,
-    edits?: {
-      readonly editedContent?: string;
-      readonly editedReason?: string;
-      readonly editedPinKind?: PinKind;
-      readonly replacesLessonIds?: readonly LessonId[];
-    },
+    edits?: ApproveProposalEdits,
   ): Promise<void> {
     return this.enqueue(async () => {
       const proposal = this.currentState.proposals.get(proposalId);
@@ -1418,7 +1462,7 @@ export class ContextSession<TWireRequest = unknown> {
   async unpin(
     pinId: PinId,
     reason?: string,
-    options?: { readonly actor?: EpistemicAuthority },
+    options?: UnpinOptions,
   ): Promise<void> {
     return this.enqueue(async () => {
       const event: CanonicalEvent = {
@@ -1437,13 +1481,7 @@ export class ContextSession<TWireRequest = unknown> {
 
   async supersedePin(
     oldPinId: PinId,
-    replacement: {
-      readonly kind: PinKind;
-      readonly content: string;
-      readonly provenance?: Partial<PinProvenance>;
-      readonly reason?: string;
-      readonly actor?: EpistemicAuthority;
-    },
+    replacement: SupersedePinReplacement,
   ): Promise<PinId> {
     return this.enqueue(async () => {
       const newPinId = asPinId(this.idGenerator.next("pin"));
@@ -1513,10 +1551,7 @@ export class ContextSession<TWireRequest = unknown> {
 
   async addLesson(
     content: string,
-    options?: {
-      readonly replacesLessonIds?: readonly LessonId[];
-      readonly provenance?: LessonProvenance;
-    },
+    options?: AddLessonOptions,
   ): Promise<LessonId> {
     return this.enqueue(async () => {
       const lessonId = asLessonId(this.idGenerator.next("lesson"));
@@ -1547,25 +1582,15 @@ export class ContextSession<TWireRequest = unknown> {
     });
   }
 
-  async compactWorkingMaterial(options?: {
-    readonly runStage1?: boolean;
-    readonly runStage2?: boolean;
-    readonly exemptToolNames?: readonly string[];
-    readonly allowMaskingRestoreOutputs?: boolean;
-    readonly cacheEconomics?: Stage1CacheEconomics;
-    readonly maskableTurnClassifier?: MaskableTurnClassifier;
-  }): Promise<CompactWorkingMaterialResult> {
+  async compactWorkingMaterial(
+    options?: CompactWorkingMaterialOptions,
+  ): Promise<CompactWorkingMaterialResult> {
     return this.enqueue(() => this.compactWorkingMaterialUnlocked(options));
   }
 
-  private async compactWorkingMaterialUnlocked(options?: {
-    readonly runStage1?: boolean;
-    readonly runStage2?: boolean;
-    readonly exemptToolNames?: readonly string[];
-    readonly allowMaskingRestoreOutputs?: boolean;
-    readonly cacheEconomics?: Stage1CacheEconomics;
-    readonly maskableTurnClassifier?: MaskableTurnClassifier;
-  }): Promise<CompactWorkingMaterialResult> {
+  private async compactWorkingMaterialUnlocked(
+    options?: CompactWorkingMaterialOptions,
+  ): Promise<CompactWorkingMaterialResult> {
     const runStage1 = options?.runStage1 ?? true;
     const runStage2 = options?.runStage2 ?? true;
 
@@ -1638,11 +1663,7 @@ export class ContextSession<TWireRequest = unknown> {
     };
   }
 
-  async closeTask(options: {
-    readonly outcome: "completed" | "abandoned";
-    readonly stubLine?: string;
-    readonly actor?: EpistemicAuthority;
-  }): Promise<CloseTaskResult> {
+  async closeTask(options: CloseTaskOptions): Promise<CloseTaskResult> {
     return this.enqueue(async () => {
       const planned = planCloseTask({
         state: this.currentState,
@@ -1692,10 +1713,9 @@ export class ContextSession<TWireRequest = unknown> {
     });
   }
 
-  async consolidatePins(options?: {
-    readonly includeStubs?: boolean;
-    readonly approved?: boolean;
-  }): Promise<ConsolidatePinsResult> {
+  async consolidatePins(
+    options?: ConsolidatePinsOptions,
+  ): Promise<ConsolidatePinsResult> {
     return this.enqueue(async () => {
       const activePins = [...this.currentState.pins.values()]
         .filter((p) => p.status === "active" && p.placement === "consolidated")
@@ -1758,7 +1778,7 @@ export class ContextSession<TWireRequest = unknown> {
 
   async ingestHandoff(
     bundle: HandoffBundle,
-    options?: { readonly includePlanProposal?: boolean },
+    options?: IngestHandoffSessionOptions,
   ): Promise<IngestHandoffResult> {
     return this.enqueue(async () => {
       const event = planHandoffIngest(this.currentState, bundle, {

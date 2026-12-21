@@ -1,15 +1,24 @@
 import { type BudgetConfig, validateBudgetConfig } from "./budget.js";
 import { deepClone } from "./clone.js";
-import type {
-  CompactionRecord,
-  Lesson,
-  LivingPlan,
-  MaskBatch,
-  Pin,
-  Proposal,
-  RestoredSpan,
-  Task,
-  TaskStub,
+import {
+  type CompactionRecord,
+  LESSON_STATUSES,
+  type Lesson,
+  type LivingPlan,
+  type MaskBatch,
+  PIN_KINDS,
+  PIN_PLACEMENTS,
+  PIN_STATUSES,
+  type Pin,
+  PROPOSAL_KINDS,
+  PROPOSAL_STATUSES,
+  type Proposal,
+  type RestoredSpan,
+  TASK_STATUSES,
+  TASK_STUB_OUTCOMES,
+  TASK_STUB_STATUSES,
+  type Task,
+  type TaskStub,
 } from "./entities.js";
 import { InvariantViolationError } from "./errors.js";
 import type {
@@ -25,11 +34,16 @@ import type {
 import { validateAtomicTurnGroup } from "./invariants.js";
 import type { CanonicalSessionState, RecordedTurn } from "./state.js";
 import {
+  APPROVAL_MODES,
   type ApprovalMode,
   type AtomicTurnGroup,
   CAIRN_SCHEMA_VERSION,
+  COLD_CACHE_MODES,
+  CONTROLLER_MODES,
   type ColdCacheMode,
   type ControllerMode,
+  EPISTEMIC_AUTHORITIES,
+  isOneOf,
 } from "./types.js";
 
 export const CAIRN_SNAPSHOT_VERSION = 1 as const;
@@ -142,9 +156,7 @@ function isValidLivingPlan(value: unknown): boolean {
 function isValidTask(key: string, val: Record<string, unknown>): boolean {
   return (
     val.taskId === key &&
-    (val.status === "active" ||
-      val.status === "completed" ||
-      val.status === "abandoned") &&
+    isOneOf(TASK_STATUSES, val.status) &&
     isFiniteNumber(val.startedAt) &&
     isPositiveInt(val.startedSeq) &&
     isNonEmptyStringArray(val.turnIds)
@@ -217,18 +229,15 @@ function isValidRecordedTurn(
 }
 
 function isOptionalAuthority(val: unknown): boolean {
-  return val === undefined || val === "human" || val === "model_autonomous";
+  return val === undefined || isOneOf(EPISTEMIC_AUTHORITIES, val);
 }
 
 function isValidPin(key: string, val: Record<string, unknown>): boolean {
   return (
     val.pinId === key &&
-    (val.kind === "verbatim" || val.kind === "distilled") &&
-    (val.status === "active" ||
-      val.status === "superseded" ||
-      val.status === "consolidated" ||
-      val.status === "unpinned") &&
-    (val.placement === "in-place" || val.placement === "consolidated") &&
+    isOneOf(PIN_KINDS, val.kind) &&
+    isOneOf(PIN_STATUSES, val.status) &&
+    isOneOf(PIN_PLACEMENTS, val.placement) &&
     isNonEmptyString(val.content) &&
     val.epistemicStatus === "authoritative" &&
     isOptionalAuthority(val.authority) &&
@@ -246,7 +255,7 @@ function isValidLesson(key: string, val: Record<string, unknown>): boolean {
     isNonEmptyString(val.content) &&
     isFiniteNumber(val.tokenCount) &&
     val.tokenCount >= 0 &&
-    (val.status === "active" || val.status === "replaced") &&
+    isOneOf(LESSON_STATUSES, val.status) &&
     val.epistemicStatus === "authoritative" &&
     isOptionalAuthority(val.authority) &&
     isNonEmptyString(val.sourceTaskId) &&
@@ -258,13 +267,10 @@ function isValidLesson(key: string, val: Record<string, unknown>): boolean {
 function isValidStub(key: string, val: Record<string, unknown>): boolean {
   return (
     val.stubId === key &&
-    (val.outcome === "completed" ||
-      val.outcome === "abandoned" ||
-      val.outcome === "rollup" ||
-      val.outcome === "handoff") &&
+    isOneOf(TASK_STUB_OUTCOMES, val.outcome) &&
     isNonEmptyString(val.summaryLine) &&
     isNonEmptyStringArray(val.archiveRefs) &&
-    (val.status === "active" || val.status === "rolled_up") &&
+    isOneOf(TASK_STUB_STATUSES, val.status) &&
     isOptionalAuthority(val.authority) &&
     isFiniteNumber(val.createdAt) &&
     isPositiveInt(val.createdSeq)
@@ -274,8 +280,7 @@ function isValidStub(key: string, val: Record<string, unknown>): boolean {
 function isValidProposalPayload(payload: Record<string, unknown>): boolean {
   if (payload.kind === "pin") {
     return (
-      (payload.pinKind === "verbatim" || payload.pinKind === "distilled") &&
-      isNonEmptyString(payload.content)
+      isOneOf(PIN_KINDS, payload.pinKind) && isNonEmptyString(payload.content)
     );
   }
   if (payload.kind === "lesson") {
@@ -296,10 +301,8 @@ function isValidProposalPayload(payload: Record<string, unknown>): boolean {
 function isValidProposal(key: string, val: Record<string, unknown>): boolean {
   return (
     val.proposalId === key &&
-    (val.kind === "pin" || val.kind === "lesson" || val.kind === "plan") &&
-    (val.status === "proposed" ||
-      val.status === "approved" ||
-      val.status === "rejected") &&
+    isOneOf(PROPOSAL_KINDS, val.kind) &&
+    isOneOf(PROPOSAL_STATUSES, val.status) &&
     val.epistemicStatus === "derived" &&
     isPlainObject(val.payload) &&
     val.payload.kind === val.kind &&
@@ -407,12 +410,10 @@ export function isValidStateSnapshot(
     state.sessionId !== snap.sessionId ||
     state.lastSeq !== snap.seq ||
     state.lastEventId !== snap.anchorEventId ||
-    (state.approvalMode !== "strict" && state.approvalMode !== "provisional") ||
-    (state.coldCacheMode !== "advisory" && state.coldCacheMode !== "confirm") ||
+    !isOneOf(APPROVAL_MODES, state.approvalMode) ||
+    !isOneOf(COLD_CACHE_MODES, state.coldCacheMode) ||
     (state.controllerMode !== undefined &&
-      state.controllerMode !== "human" &&
-      state.controllerMode !== "reversible" &&
-      state.controllerMode !== "autonomous") ||
+      !isOneOf(CONTROLLER_MODES, state.controllerMode)) ||
     !Array.isArray(state.planHistory) ||
     !state.planHistory.every((p) => isValidLivingPlan(p)) ||
     !isNonEmptyStringArray(state.taskOrder) ||

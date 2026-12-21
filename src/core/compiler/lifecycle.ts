@@ -1,4 +1,4 @@
-import type { Proposal } from "../domain/entities.js";
+import type { Proposal, TaskCloseOutcome } from "../domain/entities.js";
 import { InvariantViolationError } from "../domain/errors.js";
 import type {
   ConsolidatedPinSpec,
@@ -38,7 +38,7 @@ import { renderTurnGroupText } from "./render.js";
 
 export interface PlanCloseTaskInput {
   readonly state: CanonicalSessionState;
-  readonly outcome: "completed" | "abandoned";
+  readonly outcome: TaskCloseOutcome;
   readonly stubLine?: string;
   readonly actor?: EpistemicAuthority;
   readonly idGenerator: IdGenerator;

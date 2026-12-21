@@ -3,21 +3,26 @@ import type {
   ColdCacheAdvisory,
   ColdCacheConfirmation,
 } from "../domain/budget.js";
-import type { Pin, Proposal, TaskStub } from "../domain/entities.js";
+import type {
+  Pin,
+  Proposal,
+  ProposalResolution,
+  TaskStub,
+} from "../domain/entities.js";
 import type { LessonId, ProposalId } from "../domain/ids.js";
 import type { ConsolidationDraft } from "./summarization.js";
 
 export type ProposalDecision =
   | {
       readonly proposalId: ProposalId;
-      readonly decision: "approved";
+      readonly decision: Extract<ProposalResolution, "approved">;
       readonly editedContent?: string;
       readonly editedReason?: string;
       readonly replacesLessonIds?: readonly LessonId[];
     }
   | {
       readonly proposalId: ProposalId;
-      readonly decision: "rejected";
+      readonly decision: Extract<ProposalResolution, "rejected">;
     };
 
 export interface ConsolidationDiff {

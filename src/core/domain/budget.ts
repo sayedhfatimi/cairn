@@ -173,20 +173,20 @@ export interface BudgetConflict {
   readonly message: string;
 }
 
-export interface ColdCacheAdvisory {
-  readonly kind: "ColdCacheAdvisory";
+/** Fields shared by the cold-cache advisory and the blocking cold-cache confirmation. */
+export interface ColdCacheNotice {
   readonly idleTimeMs: number;
   readonly cacheTTLMs: number;
   readonly staleWorkingTokens: number;
   readonly message: string;
 }
 
-export interface ColdCacheConfirmation {
+export interface ColdCacheAdvisory extends ColdCacheNotice {
+  readonly kind: "ColdCacheAdvisory";
+}
+
+export interface ColdCacheConfirmation extends ColdCacheNotice {
   readonly kind: "ColdCacheConfirmation";
-  readonly idleTimeMs: number;
-  readonly cacheTTLMs: number;
-  readonly staleWorkingTokens: number;
-  readonly message: string;
 }
 
 export interface ConsolidationSuggestedAdvisory {
