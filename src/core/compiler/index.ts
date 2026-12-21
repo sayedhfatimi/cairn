@@ -6,3 +6,4 @@ export * from "./inspect.js";
 export * from "./lifecycle.js";
 export * from "./masking.js";
 export * from "./projection.js";
+export * from "./render.js";
