@@ -4,7 +4,7 @@ import type {
   PinKind,
   ProposalKind,
   TaskStub,
-} from "../domain/entities.js";
+} from "./entities.js";
 import type {
   ArchiveRef,
   CompactionId,
@@ -14,8 +14,8 @@ import type {
   TaskId,
   ToolCallId,
   TurnId,
-} from "../domain/ids.js";
-import type { PROVISIONAL_MARKER } from "../domain/model-text.js";
+} from "./ids.js";
+import type { PROVISIONAL_MARKER } from "./model-text.js";
 import type {
   AtomicTurnGroup,
   CAIRN_SCHEMA_VERSION,
@@ -23,7 +23,7 @@ import type {
   EpistemicStatus,
   HarnessHeader,
   TextBlock,
-} from "../domain/types.js";
+} from "./types.js";
 
 export interface Zone2LivingPlan {
   readonly revision: number;

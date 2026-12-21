@@ -1,6 +1,6 @@
 import { InvariantViolationError } from "../domain/errors.js";
+import type { Zone2LivingPlan, Zone3Survivors } from "../domain/projection.js";
 import type { HarnessHeader } from "../domain/types.js";
-import type { Zone2LivingPlan, Zone3Survivors } from "./projection.js";
 
 const SHA256_K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,

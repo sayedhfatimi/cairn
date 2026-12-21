@@ -1,5 +1,5 @@
-import type { RequestProjection } from "../compiler/projection.js";
 import { inferCacheWriteToReadRatio } from "../domain/cache-pricing.js";
+import type { RequestProjection } from "../domain/projection.js";
 import type {
   ProviderAdapter,
   ProviderCapabilities,

@@ -1,6 +1,6 @@
-import type { RequestProjection } from "../compiler/projection.js";
 import type { TurnId } from "../domain/ids.js";
 import { validateAtomicTurnGroup } from "../domain/invariants.js";
+import type { RequestProjection } from "../domain/projection.js";
 import type {
   AssistantTurnGroup,
   TextBlock,

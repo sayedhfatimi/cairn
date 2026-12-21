@@ -18,6 +18,15 @@ import {
   validateAtomicTurnGroup,
 } from "../domain/invariants.js";
 import { CAIRN_TOOL_NAMES, PROVISIONAL_MARKER } from "../domain/model-text.js";
+import type {
+  MaskedToolOverlay,
+  MaskedTurnOverlay,
+  PrimaryCacheBreakpoint,
+  RequestProjection,
+  WorkingMaterialEntry,
+  Zone2LivingPlan,
+  Zone3Survivors,
+} from "../domain/projection.js";
 import type { CanonicalSessionState } from "../domain/state.js";
 import {
   type AtomicTurnGroup,
@@ -27,15 +36,6 @@ import {
 } from "../domain/types.js";
 import type { ProviderCapabilities } from "../ports/provider-adapter.js";
 import { computePrefixFingerprint } from "./fingerprint.js";
-import type {
-  MaskedToolOverlay,
-  MaskedTurnOverlay,
-  PrimaryCacheBreakpoint,
-  RequestProjection,
-  WorkingMaterialEntry,
-  Zone2LivingPlan,
-  Zone3Survivors,
-} from "./projection.js";
 import {
   renderLessonLine,
   renderPinLine,

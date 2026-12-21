@@ -30,7 +30,6 @@ import {
   type Stage1CacheEconomics,
   type Stage1MaskSkipReason,
 } from "../compiler/masking.js";
-import type { RequestProjection } from "../compiler/projection.js";
 import {
   renderLessonLine,
   renderPinLine,
@@ -80,6 +79,7 @@ import {
   type TurnId,
 } from "../domain/ids.js";
 import { PROVISIONAL_MARKER } from "../domain/model-text.js";
+import type { RequestProjection } from "../domain/projection.js";
 import {
   createStateSnapshot,
   isValidStateSnapshot,
