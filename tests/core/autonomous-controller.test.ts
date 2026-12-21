@@ -870,16 +870,29 @@ describe("cairn Zone 4 pressure nudge advisory", () => {
     expect(revNudges[0]?.message).toContain("cairn_close_task");
     expect(revNudges[0]?.message).not.toContain("cairn_pin");
 
-    // Autonomous mode emits cairn_pin + cairn_close_task, and message stays byte-identical
+    // Autonomous mode emits cairn_pin + cairn_supersede_pin + cairn_unpin + cairn_close_task,
+    // tracks activeModelPinIds (excluding human pins), and keeps message byte-identical
     // even as workingTokens grows across subsequent turns (KV-cache stability!)
     await session.setControllerMode("autonomous");
+    await session.pin({
+      kind: "verbatim",
+      content: "Human invariant (excluded from activeModelPinIds)",
+    });
+    const mPinForNudge = await session.pin({
+      kind: "distilled",
+      content: "Rolling status snapshot v1",
+      actor: "model_autonomous",
+    });
     const autoPrep1 = await session.prepareRequest({ systemPrompt: "Sys" });
     const nudge1 = autoPrep1.advisories.find(
       (a): a is Zone4PressureAdvisory => a.kind === "Zone4PressureAdvisory",
     );
     expect(nudge1).toBeDefined();
     expect(nudge1?.message).toContain("cairn_pin");
+    expect(nudge1?.message).toContain("cairn_supersede_pin");
+    expect(nudge1?.message).toContain("cairn_unpin");
     expect(nudge1?.message).toContain("cairn_close_task");
+    expect(nudge1?.activeModelPinIds).toEqual([mPinForNudge]);
 
     await session.recordTurn({
       kind: "user_turn",

@@ -1,5 +1,5 @@
 import { InvariantViolationError } from "./errors.js";
-import type { TaskId } from "./ids.js";
+import type { PinId, TaskId } from "./ids.js";
 import type { ControllerMode } from "./types.js";
 
 export interface BudgetConfig {
@@ -154,6 +154,8 @@ export interface Zone4PressureAdvisory {
   readonly nudgeThreshold: number;
   readonly compactionThreshold: number;
   readonly controllerMode: ControllerMode;
+  /** Active model-authored PinIds at compile time (useful for rolling-status pin hygiene). */
+  readonly activeModelPinIds?: readonly PinId[];
   readonly message: string;
 }
 

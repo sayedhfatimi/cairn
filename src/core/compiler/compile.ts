@@ -624,9 +624,15 @@ export function compileProjection(
     zone4NudgeThreshold > 0 &&
     zone4WorkingTotal >= zone4NudgeThreshold
   ) {
+    const activeModelPinIds = [...state.pins.values()]
+      .filter(
+        (p) => p.status === "active" && p.authority === "model_autonomous",
+      )
+      .sort((a, b) => a.createdSeq - b.createdSeq)
+      .map((p) => p.pinId);
     const actionHint =
       state.controllerMode === "autonomous"
-        ? "save any durable cross-phase facts or contracts with cairn_pin and call cairn_close_task with a concise stub to prune working history losslessly"
+        ? "save durable cross-phase facts or contracts with cairn_pin (or update/remove rolling status pins with cairn_supersede_pin / cairn_unpin instead of stacking duplicates) and call cairn_close_task with a concise stub to prune working history losslessly"
         : "call cairn_close_task with a concise stub to prune working history losslessly";
     const advisory: Zone4PressureAdvisory = {
       kind: "Zone4PressureAdvisory",
@@ -635,6 +641,7 @@ export function compileProjection(
       nudgeThreshold: zone4NudgeThreshold,
       compactionThreshold: state.budget.compactionThreshold,
       controllerMode: state.controllerMode,
+      ...(activeModelPinIds.length > 0 ? { activeModelPinIds } : {}),
       message: `Context window management (${state.controllerMode} mode): Zone 4 working context has reached the ${zone4NudgeThreshold}-token threshold (compaction threshold: ${state.budget.compactionThreshold}). At the end of a self-contained phase or before starting a new phase, ${actionHint} (archived turns remain searchable via cairn_restore).`,
     };
     advisories.push(advisory);

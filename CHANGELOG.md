@@ -2,6 +2,15 @@
 
 All notable changes to `@sayedhfatimi/cairn` are documented in this file.
 
+## 0.8.1 (2026-12-21)
+
+### Core (`@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core`)
+
+- **Rolling-progress `[MODEL]` pin hygiene in `Zone4PressureAdvisory` (`budget.ts`, `compile.ts`):**
+  - Added optional `activeModelPinIds?: readonly PinId[]` (deterministically sorted by `createdSeq`, excluding human-authored pins) to `Zone4PressureAdvisory` for host telemetry and pin-hygiene inspection.
+  - Updated the deterministic `"autonomous"` advisory text to recommend updating or removing rolling status pins via `cairn_supersede_pin` / `cairn_unpin` instead of stacking duplicate status pins across long sessions.
+- **Verification:** `121/121` tests (`1,326` assertions), Biome + `tsc` + `tsc.core` clean.
+
 ## 0.8.0 (2026-12-20)
 
 ### Core (`@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core`)
