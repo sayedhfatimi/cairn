@@ -377,39 +377,39 @@ function isValidRestoredSpan(val: unknown): boolean {
   );
 }
 
-/**
- * Runtime structural and version guard for snapshots loaded from untrusted disk/DB storage.
- */
-export function isValidStateSnapshot(
-  value: unknown,
-  expectedSessionId?: SessionId,
-): value is SessionStateSnapshot {
-  if (!isPlainObject(value)) {
-    return false;
-  }
-  const snap = value;
+/** Version, identity and anchor fields of a snapshot envelope (not its `state`). */
+function isValidSnapshotHeader(
+  snapshot: Record<string, unknown>,
+  expectedSessionId: SessionId | undefined,
+): boolean {
   if (
-    snap.snapshotVersion !== CAIRN_SNAPSHOT_VERSION ||
-    snap.schemaVersion !== CAIRN_SCHEMA_VERSION ||
-    !isNonEmptyString(snap.sessionId) ||
-    !isPositiveInt(snap.seq) ||
-    !isNonEmptyString(snap.anchorEventId) ||
-    !isFiniteNumber(snap.createdAt)
+    snapshot.snapshotVersion !== CAIRN_SNAPSHOT_VERSION ||
+    snapshot.schemaVersion !== CAIRN_SCHEMA_VERSION ||
+    !isNonEmptyString(snapshot.sessionId) ||
+    !isPositiveInt(snapshot.seq) ||
+    !isNonEmptyString(snapshot.anchorEventId) ||
+    !isFiniteNumber(snapshot.createdAt)
   ) {
     return false;
   }
-  if (expectedSessionId !== undefined && snap.sessionId !== expectedSessionId) {
-    return false;
-  }
-  if (!isPlainObject(snap.state)) {
-    return false;
-  }
-  const state = snap.state;
-  if (
+  return (
+    expectedSessionId === undefined || snapshot.sessionId === expectedSessionId
+  );
+}
+
+/**
+ * Serialized-state fields that must agree with the envelope, the policy modes, and every
+ * array and `[key, value]` collection.
+ */
+function hasValidStateCollections(
+  state: Record<string, unknown>,
+  snapshot: Record<string, unknown>,
+): boolean {
+  return !(
     state.opened !== true ||
-    state.sessionId !== snap.sessionId ||
-    state.lastSeq !== snap.seq ||
-    state.lastEventId !== snap.anchorEventId ||
+    state.sessionId !== snapshot.sessionId ||
+    state.lastSeq !== snapshot.seq ||
+    state.lastEventId !== snapshot.anchorEventId ||
     !isOneOf(APPROVAL_MODES, state.approvalMode) ||
     !isOneOf(COLD_CACHE_MODES, state.coldCacheMode) ||
     (state.controllerMode !== undefined &&
@@ -429,20 +429,30 @@ export function isValidStateSnapshot(
     !isUniqueTupleEntryArray(state.lessons, isValidLesson) ||
     !isUniqueTupleEntryArray(state.stubs, isValidStub) ||
     !isUniqueTupleEntryArray(state.proposals, isValidProposal)
-  ) {
+  );
+}
+
+/**
+ * `activeTaskId` is null or names an active entry of the task tuples. Call only after
+ * `hasValidStateCollections`, which proves `state.tasks` is a valid tuple array.
+ */
+function hasValidActiveTask(state: Record<string, unknown>): boolean {
+  if (state.activeTaskId === null) {
+    return true;
+  }
+  if (!isNonEmptyString(state.activeTaskId)) {
     return false;
   }
-  if (state.activeTaskId !== null) {
-    if (!isNonEmptyString(state.activeTaskId)) {
-      return false;
-    }
-    const activeEntry = state.tasks.find(
-      ([taskId]) => taskId === state.activeTaskId,
-    );
-    if (activeEntry === undefined || activeEntry[1].status !== "active") {
-      return false;
-    }
-  }
+  const tasks = state.tasks as readonly (readonly [
+    string,
+    Record<string, unknown>,
+  ])[];
+  const activeEntry = tasks.find(([taskId]) => taskId === state.activeTaskId);
+  return activeEntry !== undefined && activeEntry[1].status === "active";
+}
+
+/** Nullable scalar fields (Living Plan, request telemetry) and the budget. */
+function hasValidStateScalars(state: Record<string, unknown>): boolean {
   if (state.livingPlan !== null && !isValidLivingPlan(state.livingPlan)) {
     return false;
   }
@@ -464,6 +474,31 @@ export function isValidStateSnapshot(
     return false;
   }
   return true;
+}
+
+/**
+ * Runtime structural and version guard for snapshots loaded from untrusted disk/DB storage.
+ */
+export function isValidStateSnapshot(
+  value: unknown,
+  expectedSessionId?: SessionId,
+): value is SessionStateSnapshot {
+  if (!isPlainObject(value)) {
+    return false;
+  }
+  const snap = value;
+  if (!isValidSnapshotHeader(snap, expectedSessionId)) {
+    return false;
+  }
+  if (!isPlainObject(snap.state)) {
+    return false;
+  }
+  const state = snap.state;
+  return (
+    hasValidStateCollections(state, snap) &&
+    hasValidActiveTask(state) &&
+    hasValidStateScalars(state)
+  );
 }
 
 /**
