@@ -4,18 +4,14 @@ import type { MaskBatchAppliedEvent } from "../domain/events.js";
 import {
   type ArchiveRef,
   asBatchId,
-  asEventId,
   makeArchiveRef,
   type ToolCallId,
   type TurnId,
 } from "../domain/ids.js";
 import type { CanonicalSessionState } from "../domain/state.js";
-import {
-  type AtomicTurnGroup,
-  CAIRN_SCHEMA_VERSION,
-  type UserTurnGroup,
-} from "../domain/types.js";
+import type { AtomicTurnGroup, UserTurnGroup } from "../domain/types.js";
 import type { IdGenerator } from "../ports/runtime.js";
+import { nextEventBase } from "./event-base.js";
 import { renderTurnGroupText } from "./render.js";
 import {
   applyStage1Masks,
@@ -486,10 +482,7 @@ export function planStage1MaskBatch(
   }
 
   const event: MaskBatchAppliedEvent = {
-    eventId: asEventId(idGenerator.next("ev")),
-    seq: state.lastSeq + 1,
-    timestamp: now,
-    schemaVersion: CAIRN_SCHEMA_VERSION,
+    ...nextEventBase(state, idGenerator, now),
     type: "MaskBatchApplied",
     batchId: asBatchId(idGenerator.next("batch")),
     taskId: activeTaskId,

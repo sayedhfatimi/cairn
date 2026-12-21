@@ -10,7 +10,6 @@ import type {
 import {
   type ArchiveRef,
   asConsolidationId,
-  asEventId,
   asPinId,
   asRestoreId,
   asStubId,
@@ -24,14 +23,11 @@ import {
 } from "../domain/ids.js";
 import { FILTERED_ARCHIVE_LABEL } from "../domain/model-text.js";
 import type { CanonicalSessionState } from "../domain/state.js";
-import {
-  type AtomicTurnGroup,
-  CAIRN_SCHEMA_VERSION,
-  type EpistemicAuthority,
-} from "../domain/types.js";
+import type { AtomicTurnGroup, EpistemicAuthority } from "../domain/types.js";
 import type { ConsolidationDiff } from "../ports/governance.js";
 import type { IdGenerator } from "../ports/runtime.js";
 import type { ConsolidationDraft } from "../ports/summarization.js";
+import { nextEventBase } from "./event-base.js";
 import { canonicalStringify } from "./fingerprint.js";
 import { isCairnRestoreToolName, isRestoredArchiveOutput } from "./masking.js";
 import { renderTurnGroupText } from "./render.js";
@@ -89,10 +85,7 @@ export function planCloseTask(input: PlanCloseTaskInput): PlanCloseTaskResult {
       : defaultLabel;
 
   const event: TaskClosedEvent = {
-    eventId: asEventId(idGenerator.next("ev")),
-    seq: state.lastSeq + 1,
-    timestamp: now,
-    schemaVersion: CAIRN_SCHEMA_VERSION,
+    ...nextEventBase(state, idGenerator, now),
     type: "TaskClosed",
     taskId: activeTaskId,
     outcome,
@@ -465,10 +458,7 @@ export function planRestore(input: PlanRestoreInput): SpanRestoredEvent {
   const resolved = resolveArchiveContent(state, archiveRef, options);
 
   return {
-    eventId: asEventId(idGenerator.next("ev")),
-    seq: state.lastSeq + 1,
-    timestamp: now,
-    schemaVersion: CAIRN_SCHEMA_VERSION,
+    ...nextEventBase(state, idGenerator, now),
     type: "SpanRestored",
     restoreId: asRestoreId(idGenerator.next("restore")),
     taskId: state.activeTaskId,
@@ -600,10 +590,7 @@ export function planConsolidationCommit(
   }
 
   return {
-    eventId: asEventId(idGenerator.next("ev")),
-    seq: state.lastSeq + 1,
-    timestamp: now,
-    schemaVersion: CAIRN_SCHEMA_VERSION,
+    ...nextEventBase(state, idGenerator, now),
     type: "ConsolidationCommitted",
     consolidationId: asConsolidationId(idGenerator.next("cons")),
     sourcePinIds: [...sourcePinSet],

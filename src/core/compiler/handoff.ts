@@ -7,7 +7,6 @@ import type {
 } from "../domain/events.js";
 import {
   type ArchiveRef,
-  asEventId,
   asIngestId,
   asProposalId,
   asStubId,
@@ -18,6 +17,7 @@ import {
 import type { CanonicalSessionState } from "../domain/state.js";
 import { CAIRN_SCHEMA_VERSION } from "../domain/types.js";
 import type { IdGenerator } from "../ports/runtime.js";
+import { nextEventBase } from "./event-base.js";
 
 export interface HandoffFilter {
   readonly includePlan?: boolean;
@@ -207,10 +207,7 @@ export function planHandoffIngest(
   }
 
   return {
-    eventId: asEventId(idGenerator.next("ev")),
-    seq: parentState.lastSeq + 1,
-    timestamp: now,
-    schemaVersion: CAIRN_SCHEMA_VERSION,
+    ...nextEventBase(parentState, idGenerator, now),
     type: "HandoffIngested",
     ingestId: asIngestId(idGenerator.next("ingest")),
     sourceSessionId: bundle.sourceSessionId,

@@ -10,6 +10,7 @@ import {
   collectCompilationCountTexts,
   collectStage1CountTexts,
 } from "../compiler/count-texts.js";
+import { makeEventBase, nextEventBase } from "../compiler/event-base.js";
 import {
   exportHandoff as exportHandoffPure,
   type HandoffFilter,
@@ -48,11 +49,11 @@ import type {
 import { InvariantViolationError } from "../domain/errors.js";
 import type {
   AppliedProposalArtifact,
+  BaseCanonicalEvent,
   CanonicalEvent,
 } from "../domain/events.js";
 import {
   type ArchiveRef,
-  asEventId,
   asLessonId,
   asPinId,
   asProposalId,
@@ -80,16 +81,15 @@ import {
   fold,
   foldAll,
 } from "../domain/state.js";
-import {
-  type ApprovalMode,
-  type AtomicTurnGroup,
-  CAIRN_SCHEMA_VERSION,
-  type ColdCacheMode,
-  type ControllerMode,
-  type EpistemicAuthority,
-  type HarnessHeader,
-  type TextBlock,
-  type UsageTelemetry,
+import type {
+  ApprovalMode,
+  AtomicTurnGroup,
+  ColdCacheMode,
+  ControllerMode,
+  EpistemicAuthority,
+  HarnessHeader,
+  TextBlock,
+  UsageTelemetry,
 } from "../domain/types.js";
 import type { ConsolidationDiff, GovernancePort } from "../ports/governance.js";
 import type { PlanMirror } from "../ports/plan-mirror.js";
@@ -345,10 +345,7 @@ export class ContextSession<TWireRequest = unknown> {
 
     const events: CanonicalEvent[] = [
       {
-        eventId: asEventId(idGenerator.next("ev")),
-        seq: 1,
-        timestamp: now,
-        schemaVersion: CAIRN_SCHEMA_VERSION,
+        ...makeEventBase(idGenerator, 1, now),
         type: "SessionOpened",
         sessionId: options.sessionId,
         approvalMode: options.approvalMode ?? "strict",
@@ -371,10 +368,7 @@ export class ContextSession<TWireRequest = unknown> {
 
     if (startInitialTask) {
       events.push({
-        eventId: asEventId(idGenerator.next("ev")),
-        seq: 2,
-        timestamp: now,
-        schemaVersion: CAIRN_SCHEMA_VERSION,
+        ...makeEventBase(idGenerator, 2, now),
         type: "TaskStarted",
         taskId: initialTaskId,
         ...(options.initialTaskTitle !== undefined
@@ -558,10 +552,7 @@ export class ContextSession<TWireRequest = unknown> {
         ...patch,
       };
       const event: CanonicalEvent = {
-        eventId: asEventId(this.idGenerator.next("ev")),
-        seq: this.currentState.lastSeq + 1,
-        timestamp: this.clock.now(),
-        schemaVersion: CAIRN_SCHEMA_VERSION,
+        ...this.nextEventBase(),
         type: "BudgetUpdated",
         budget: nextBudget,
       };
@@ -573,10 +564,7 @@ export class ContextSession<TWireRequest = unknown> {
   async setApprovalMode(approvalMode: ApprovalMode): Promise<void> {
     return this.enqueue(async () => {
       const event: CanonicalEvent = {
-        eventId: asEventId(this.idGenerator.next("ev")),
-        seq: this.currentState.lastSeq + 1,
-        timestamp: this.clock.now(),
-        schemaVersion: CAIRN_SCHEMA_VERSION,
+        ...this.nextEventBase(),
         type: "PolicyUpdated",
         approvalMode,
       };
@@ -587,10 +575,7 @@ export class ContextSession<TWireRequest = unknown> {
   async setColdCacheMode(coldCacheMode: ColdCacheMode): Promise<void> {
     return this.enqueue(async () => {
       const event: CanonicalEvent = {
-        eventId: asEventId(this.idGenerator.next("ev")),
-        seq: this.currentState.lastSeq + 1,
-        timestamp: this.clock.now(),
-        schemaVersion: CAIRN_SCHEMA_VERSION,
+        ...this.nextEventBase(),
         type: "PolicyUpdated",
         coldCacheMode,
       };
@@ -601,10 +586,7 @@ export class ContextSession<TWireRequest = unknown> {
   async setControllerMode(controllerMode: ControllerMode): Promise<void> {
     return this.enqueue(async () => {
       const event: CanonicalEvent = {
-        eventId: asEventId(this.idGenerator.next("ev")),
-        seq: this.currentState.lastSeq + 1,
-        timestamp: this.clock.now(),
-        schemaVersion: CAIRN_SCHEMA_VERSION,
+        ...this.nextEventBase(),
         type: "PolicyUpdated",
         controllerMode,
       };
@@ -652,6 +634,15 @@ export class ContextSession<TWireRequest = unknown> {
       return this.currentState.activeTaskId;
     }
     return this.startTaskUnlocked();
+  }
+
+  /** Envelope for the next event (draws its event id, then reads the clock unless given `timestamp`). */
+  private nextEventBase(timestamp?: number): BaseCanonicalEvent {
+    return nextEventBase(
+      this.currentState,
+      this.idGenerator,
+      timestamp ?? this.clock,
+    );
   }
 
   private currentSourceTaskId(): TaskId {
@@ -828,10 +819,7 @@ export class ContextSession<TWireRequest = unknown> {
 
       const telemetryNow = this.clock.now();
       const telemetryEvent: CanonicalEvent = {
-        eventId: asEventId(this.idGenerator.next("ev")),
-        seq: this.currentState.lastSeq + 1,
-        timestamp: telemetryNow,
-        schemaVersion: CAIRN_SCHEMA_VERSION,
+        ...this.nextEventBase(telemetryNow),
         type: "RequestPreparedTelemetry",
         requestId: asRequestId(this.idGenerator.next("req")),
         modelId: this.provider.modelId,
@@ -856,10 +844,7 @@ export class ContextSession<TWireRequest = unknown> {
   private async startTaskUnlocked(title?: string): Promise<TaskId> {
     const taskId = asTaskId(this.idGenerator.next("task"));
     const event: CanonicalEvent = {
-      eventId: asEventId(this.idGenerator.next("ev")),
-      seq: this.currentState.lastSeq + 1,
-      timestamp: this.clock.now(),
-      schemaVersion: CAIRN_SCHEMA_VERSION,
+      ...this.nextEventBase(),
       type: "TaskStarted",
       taskId,
       ...(title !== undefined ? { title } : {}),
@@ -883,10 +868,7 @@ export class ContextSession<TWireRequest = unknown> {
   ): Promise<void> {
     const taskId = await this.ensureActiveTaskUnlocked();
     const event: CanonicalEvent = {
-      eventId: asEventId(this.idGenerator.next("ev")),
-      seq: this.currentState.lastSeq + 1,
-      timestamp: this.clock.now(),
-      schemaVersion: CAIRN_SCHEMA_VERSION,
+      ...this.nextEventBase(),
       type: "TurnRecorded",
       taskId,
       turnGroup,
@@ -913,10 +895,7 @@ export class ContextSession<TWireRequest = unknown> {
         this.currentState.activeTaskId !== null ? "in-place" : "consolidated";
 
       const event: CanonicalEvent = {
-        eventId: asEventId(this.idGenerator.next("ev")),
-        seq: this.currentState.lastSeq + 1,
-        timestamp: this.clock.now(),
-        schemaVersion: CAIRN_SCHEMA_VERSION,
+        ...this.nextEventBase(),
         type: "PinCreated",
         pinId,
         kind: params.kind,
@@ -954,10 +933,7 @@ export class ContextSession<TWireRequest = unknown> {
     const sourceTaskId = params.provenance?.sourceTaskId ?? createdTaskId;
 
     const event: CanonicalEvent = {
-      eventId: asEventId(this.idGenerator.next("ev")),
-      seq: this.currentState.lastSeq + 1,
-      timestamp: this.clock.now(),
-      schemaVersion: CAIRN_SCHEMA_VERSION,
+      ...this.nextEventBase(),
       type: "ProposalCreated",
       proposalId,
       payload: {
@@ -1011,10 +987,7 @@ export class ContextSession<TWireRequest = unknown> {
       const sourceTaskId = options?.provenance?.sourceTaskId ?? createdTaskId;
 
       const event: CanonicalEvent = {
-        eventId: asEventId(this.idGenerator.next("ev")),
-        seq: this.currentState.lastSeq + 1,
-        timestamp: this.clock.now(),
-        schemaVersion: CAIRN_SCHEMA_VERSION,
+        ...this.nextEventBase(),
         type: "ProposalCreated",
         proposalId,
         payload: {
@@ -1048,10 +1021,7 @@ export class ContextSession<TWireRequest = unknown> {
       const sourceTaskId = provenance?.sourceTaskId ?? createdTaskId;
 
       const event: CanonicalEvent = {
-        eventId: asEventId(this.idGenerator.next("ev")),
-        seq: this.currentState.lastSeq + 1,
-        timestamp: this.clock.now(),
-        schemaVersion: CAIRN_SCHEMA_VERSION,
+        ...this.nextEventBase(),
         type: "ProposalCreated",
         proposalId,
         payload: {
@@ -1136,10 +1106,7 @@ export class ContextSession<TWireRequest = unknown> {
       }
 
       const event: CanonicalEvent = {
-        eventId: asEventId(this.idGenerator.next("ev")),
-        seq: this.currentState.lastSeq + 1,
-        timestamp: this.clock.now(),
-        schemaVersion: CAIRN_SCHEMA_VERSION,
+        ...this.nextEventBase(),
         type: "ProposalResolved",
         proposalId,
         decision: "approved",
@@ -1160,10 +1127,7 @@ export class ContextSession<TWireRequest = unknown> {
   async rejectProposal(proposalId: ProposalId): Promise<void> {
     return this.enqueue(async () => {
       const event: CanonicalEvent = {
-        eventId: asEventId(this.idGenerator.next("ev")),
-        seq: this.currentState.lastSeq + 1,
-        timestamp: this.clock.now(),
-        schemaVersion: CAIRN_SCHEMA_VERSION,
+        ...this.nextEventBase(),
         type: "ProposalResolved",
         proposalId,
         decision: "rejected",
@@ -1179,10 +1143,7 @@ export class ContextSession<TWireRequest = unknown> {
   ): Promise<void> {
     return this.enqueue(async () => {
       const event: CanonicalEvent = {
-        eventId: asEventId(this.idGenerator.next("ev")),
-        seq: this.currentState.lastSeq + 1,
-        timestamp: this.clock.now(),
-        schemaVersion: CAIRN_SCHEMA_VERSION,
+        ...this.nextEventBase(),
         type: "PinUnpinned",
         pinId,
         ...(reason !== undefined ? { reason } : {}),
@@ -1203,10 +1164,7 @@ export class ContextSession<TWireRequest = unknown> {
         replacement.provenance?.sourceTaskId ?? createdTaskId;
 
       const event: CanonicalEvent = {
-        eventId: asEventId(this.idGenerator.next("ev")),
-        seq: this.currentState.lastSeq + 1,
-        timestamp: this.clock.now(),
-        schemaVersion: CAIRN_SCHEMA_VERSION,
+        ...this.nextEventBase(),
         type: "PinSuperseded",
         oldPinId,
         newPinId,
@@ -1241,10 +1199,7 @@ export class ContextSession<TWireRequest = unknown> {
   ): Promise<void> {
     return this.enqueue(async () => {
       const event: CanonicalEvent = {
-        eventId: asEventId(this.idGenerator.next("ev")),
-        seq: this.currentState.lastSeq + 1,
-        timestamp: this.clock.now(),
-        schemaVersion: CAIRN_SCHEMA_VERSION,
+        ...this.nextEventBase(),
         type: "PlanUpdated",
         content,
         reason,
@@ -1274,10 +1229,7 @@ export class ContextSession<TWireRequest = unknown> {
         (t) => this.provider.countTokens(t),
       );
       const event: CanonicalEvent = {
-        eventId: asEventId(this.idGenerator.next("ev")),
-        seq: this.currentState.lastSeq + 1,
-        timestamp: this.clock.now(),
-        schemaVersion: CAIRN_SCHEMA_VERSION,
+        ...this.nextEventBase(),
         type: "LessonAdded",
         lessonId,
         content,

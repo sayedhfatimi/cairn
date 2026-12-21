@@ -1,9 +1,10 @@
 import { InvariantViolationError } from "../domain/errors.js";
 import type { CompactionRecordedEvent } from "../domain/events.js";
-import { asCompactionId, asEventId, type TurnId } from "../domain/ids.js";
+import { asCompactionId, type TurnId } from "../domain/ids.js";
 import type { CanonicalSessionState } from "../domain/state.js";
-import { type AtomicTurnGroup, CAIRN_SCHEMA_VERSION } from "../domain/types.js";
+import type { AtomicTurnGroup } from "../domain/types.js";
 import type { IdGenerator } from "../ports/runtime.js";
+import { nextEventBase } from "./event-base.js";
 import {
   applyStage1MasksForTurn,
   collectCompactedTurnIds,
@@ -144,10 +145,7 @@ export function buildCompactionEvent(
   }
 
   return {
-    eventId: asEventId(idGenerator.next("ev")),
-    seq: state.lastSeq + 1,
-    timestamp: now,
-    schemaVersion: CAIRN_SCHEMA_VERSION,
+    ...nextEventBase(state, idGenerator, now),
     type: "CompactionRecorded",
     compactionId: asCompactionId(idGenerator.next("comp")),
     taskId: state.activeTaskId,
