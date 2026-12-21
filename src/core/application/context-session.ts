@@ -196,6 +196,15 @@ function buildPinProvenance(
   };
 }
 
+/** A compile blocked because working material overflows the context window. */
+function isWorkingMaterialOverflow(compiled: CompileProjectionResult): boolean {
+  return (
+    compiled.status === "blocked" &&
+    compiled.reason.kind === "BudgetConflict" &&
+    compiled.reason.cause === "working_material_overflow"
+  );
+}
+
 export class ContextSession<TWireRequest = unknown> {
   private currentState: CanonicalSessionState;
   private readonly sessionId: SessionId;
@@ -559,7 +568,7 @@ export class ContextSession<TWireRequest = unknown> {
     options: PrepareRequestOptions = {},
   ): Promise<PrepareRequestResult<TWireRequest>> {
     return this.enqueue(async () => {
-      let now = this.clock.now();
+      const now = this.clock.now();
       const acknowledgeColdCache = options.acknowledgeColdCache ?? false;
       const autoCompact = options.autoCompact ?? true;
 
@@ -571,71 +580,18 @@ export class ContextSession<TWireRequest = unknown> {
         acknowledgeColdCache,
       );
 
-      const shouldAutoRelieve =
+      if (
         autoCompact &&
         ((compiled.status === "ready" && compiled.needsCompaction) ||
-          (compiled.status === "blocked" &&
-            compiled.reason.kind === "BudgetConflict" &&
-            compiled.reason.cause === "working_material_overflow"));
-
-      if (shouldAutoRelieve) {
-        const isHardOverflow =
-          compiled.status === "blocked" &&
-          compiled.reason.kind === "BudgetConflict" &&
-          compiled.reason.cause === "working_material_overflow";
-        const ratio = this.provider.capabilities.cacheWriteToReadRatio;
-        const classifier =
-          options?.maskableTurnClassifier ?? this.maskableTurnClassifier;
-        // Stage 1 first (deterministic, zero LLM tokens)
-        const stage1 = await this.compactWorkingMaterialUnlocked({
-          runStage2: false,
-          ...(classifier !== undefined
-            ? { maskableTurnClassifier: classifier }
-            : {}),
-          ...(ratio !== undefined
-            ? {
-                cacheEconomics: {
-                  cacheWriteToReadRatio: ratio,
-                  forceForOverflow: isHardOverflow,
-                },
-              }
-            : {}),
-        });
-        if (stage1.stage1MaskedCount > 0) {
-          now = this.clock.now();
-          await this.primeForCompilation(harnessHeader, pendingInput);
-          compiled = this.compileSync(
-            harnessHeader,
-            pendingInput,
-            now,
-            acknowledgeColdCache,
-          );
-        }
-
-        const stillNeedsStage2 =
-          (compiled.status === "ready" &&
-            compiled.needsCompaction &&
-            stage1.stage1SkipReason !== "cache_write_unamortized") ||
-          (compiled.status === "blocked" &&
-            compiled.reason.kind === "BudgetConflict" &&
-            compiled.reason.cause === "working_material_overflow");
-
-        if (stillNeedsStage2) {
-          const stage2 = await this.compactWorkingMaterialUnlocked({
-            runStage1: false,
-            runStage2: true,
-          });
-          if (stage2.stage2SpansCompacted > 0) {
-            now = this.clock.now();
-            await this.primeForCompilation(harnessHeader, pendingInput);
-            compiled = this.compileSync(
-              harnessHeader,
-              pendingInput,
-              now,
-              acknowledgeColdCache,
-            );
-          }
-        }
+          isWorkingMaterialOverflow(compiled))
+      ) {
+        compiled = await this.relieveWorkingPressureUnlocked(
+          compiled,
+          harnessHeader,
+          pendingInput,
+          acknowledgeColdCache,
+          options?.maskableTurnClassifier,
+        );
       }
 
       if (compiled.status === "blocked") {
@@ -678,6 +634,72 @@ export class ContextSession<TWireRequest = unknown> {
         advisories: compiled.advisories,
       };
     });
+  }
+
+  /**
+   * prepareRequest's automatic relief when the compiled request needs compaction or
+   * overflows: Stage 1 masking first (cache-economics guarded unless overflowing), then
+   * Stage 2 compaction if still needed, recompiling after each stage that changed state.
+   */
+  private async relieveWorkingPressureUnlocked(
+    compiled: CompileProjectionResult,
+    harnessHeader: HarnessHeader,
+    pendingInput: readonly TextBlock[] | undefined,
+    acknowledgeColdCache: boolean,
+    classifierOverride: MaskableTurnClassifier | undefined,
+  ): Promise<CompileProjectionResult> {
+    const isHardOverflow = isWorkingMaterialOverflow(compiled);
+    const ratio = this.provider.capabilities.cacheWriteToReadRatio;
+    const classifier = classifierOverride ?? this.maskableTurnClassifier;
+    // Stage 1 first (deterministic, zero LLM tokens)
+    const stage1 = await this.compactWorkingMaterialUnlocked({
+      runStage2: false,
+      ...(classifier !== undefined
+        ? { maskableTurnClassifier: classifier }
+        : {}),
+      ...(ratio !== undefined
+        ? {
+            cacheEconomics: {
+              cacheWriteToReadRatio: ratio,
+              forceForOverflow: isHardOverflow,
+            },
+          }
+        : {}),
+    });
+    if (stage1.stage1MaskedCount > 0) {
+      const now = this.clock.now();
+      await this.primeForCompilation(harnessHeader, pendingInput);
+      compiled = this.compileSync(
+        harnessHeader,
+        pendingInput,
+        now,
+        acknowledgeColdCache,
+      );
+    }
+
+    const stillNeedsStage2 =
+      (compiled.status === "ready" &&
+        compiled.needsCompaction &&
+        stage1.stage1SkipReason !== "cache_write_unamortized") ||
+      isWorkingMaterialOverflow(compiled);
+
+    if (stillNeedsStage2) {
+      const stage2 = await this.compactWorkingMaterialUnlocked({
+        runStage1: false,
+        runStage2: true,
+      });
+      if (stage2.stage2SpansCompacted > 0) {
+        const now = this.clock.now();
+        await this.primeForCompilation(harnessHeader, pendingInput);
+        compiled = this.compileSync(
+          harnessHeader,
+          pendingInput,
+          now,
+          acknowledgeColdCache,
+        );
+      }
+    }
+    return compiled;
   }
 
   async startTask(title?: string): Promise<TaskId> {
