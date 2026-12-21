@@ -6,7 +6,6 @@ import {
   type ProviderAdapter,
   type ProviderCapabilities,
   type RequestProjection,
-  renderWorkingEntryText,
   renderZone2Text,
   type TextBlock,
   type ToolUseBlock,
@@ -19,6 +18,7 @@ import {
   formatZone1HeaderText,
   formatZone3Section,
   parseToolArgumentsJson,
+  visitZone4,
 } from "../shared/wire.js";
 
 export const OPENAI_ADAPTER_ID = "openai" as const;
@@ -257,88 +257,75 @@ export class OpenAIResponsesAdapter
     }
 
     // Zone 4 working material items
-    for (const entry of projection.zone4WorkingMaterial) {
-      switch (entry.kind) {
-        case "turn_group": {
-          const group = entry.turnGroup;
-          if (group.kind === "user_turn") {
-            input.push({
-              type: "message",
-              role: "user",
-              content: group.content.map((b) => ({
-                type: "input_text",
-                text: b.text,
-              })),
-            });
-          } else if (group.kind === "assistant_turn") {
-            input.push({
-              type: "message",
-              role: "assistant",
-              content: group.content.map((b) => ({
-                type: "output_text",
-                text: b.text,
-              })),
-            });
-          } else {
-            if (
-              group.assistantPreamble !== undefined &&
-              group.assistantPreamble.length > 0
-            ) {
-              input.push({
-                type: "message",
-                role: "assistant",
-                content: group.assistantPreamble.map((b) => ({
-                  type: "output_text",
-                  text: b.text,
-                })),
-              });
-            }
-            for (const use of group.toolUses) {
-              input.push({
-                type: "function_call",
-                call_id: use.toolCallId,
-                name: use.name,
-                arguments: canonicalStringify(use.input ?? {}),
-              });
-            }
-            for (const result of group.toolResults) {
-              input.push({
-                type: "function_call_output",
-                call_id: result.toolCallId,
-                output: result.content,
-              });
-            }
-          }
-          break;
-        }
-        case "pending_input":
+    visitZone4(projection.zone4WorkingMaterial, {
+      userTurn: (group) => {
+        input.push({
+          type: "message",
+          role: "user",
+          content: group.content.map((b) => ({
+            type: "input_text",
+            text: b.text,
+          })),
+        });
+      },
+      assistantTurn: (group) => {
+        input.push({
+          type: "message",
+          role: "assistant",
+          content: group.content.map((b) => ({
+            type: "output_text",
+            text: b.text,
+          })),
+        });
+      },
+      toolExchange: (group) => {
+        if (
+          group.assistantPreamble !== undefined &&
+          group.assistantPreamble.length > 0
+        ) {
           input.push({
             type: "message",
-            role: "user",
-            content: entry.content.map((b) => ({
-              type: "input_text",
+            role: "assistant",
+            content: group.assistantPreamble.map((b) => ({
+              type: "output_text",
               text: b.text,
             })),
           });
-          break;
-        case "compaction_summary":
-        case "restored_span":
-        case "in_place_pin":
-        case "provisional_proposal":
+        }
+        for (const use of group.toolUses) {
           input.push({
-            type: "message",
-            role: "user",
-            content: [
-              {
-                type: "input_text",
-                text: renderWorkingEntryText(entry),
-              },
-            ],
+            type: "function_call",
+            call_id: use.toolCallId,
+            name: use.name,
+            arguments: canonicalStringify(use.input ?? {}),
           });
-          break;
-      }
-    }
-
+        }
+        for (const result of group.toolResults) {
+          input.push({
+            type: "function_call_output",
+            call_id: result.toolCallId,
+            output: result.content,
+          });
+        }
+      },
+      pendingInput: (content) => {
+        input.push({
+          type: "message",
+          role: "user",
+          content: content.map((b) => ({
+            type: "input_text",
+            text: b.text,
+          })),
+        });
+      },
+      renderedEntry: (text) => {
+        input.push({
+          type: "message",
+          role: "user",
+          content: [{ type: "input_text", text }],
+        });
+      },
+    });
     const tools: OpenAIFunctionTool[] | undefined =
       projection.zone1Header.toolDefinitions !== undefined &&
       projection.zone1Header.toolDefinitions.length > 0

@@ -5,7 +5,6 @@ import {
   type ProviderAdapter,
   type ProviderCapabilities,
   type RequestProjection,
-  renderWorkingEntryText,
   renderZone2Text,
   type TextBlock,
   type ToolUseBlock,
@@ -22,6 +21,7 @@ import {
   type RoleRun,
   SESSION_RESUMED_PLACEHOLDER,
   toToolInputObject,
+  visitZone4,
 } from "../shared/wire.js";
 
 export const ANTHROPIC_ADAPTER_ID = "anthropic" as const;
@@ -279,77 +279,67 @@ export class AnthropicMessagesAdapter
 
     const rawMessages: MutableAnthropicMessage[] = [];
 
-    for (const entry of projection.zone4WorkingMaterial) {
-      switch (entry.kind) {
-        case "turn_group": {
-          const group = entry.turnGroup;
-          if (group.kind === "user_turn") {
-            appendOrCoalesce(
-              rawMessages,
-              "user",
-              group.content
-                .filter((b) => b.text.length > 0)
-                .map((b) => ({ type: "text", text: b.text })),
-            );
-          } else if (group.kind === "assistant_turn") {
-            appendOrCoalesce(
-              rawMessages,
-              "assistant",
-              group.content
-                .filter((b) => b.text.length > 0)
-                .map((b) => ({ type: "text", text: b.text })),
-            );
-          } else {
-            const assistantBlocks: AnthropicContentBlock[] = [];
-            if (group.assistantPreamble !== undefined) {
-              for (const b of group.assistantPreamble) {
-                if (b.text.length > 0) {
-                  assistantBlocks.push({ type: "text", text: b.text });
-                }
-              }
+    visitZone4(projection.zone4WorkingMaterial, {
+      userTurn: (group) => {
+        appendOrCoalesce(
+          rawMessages,
+          "user",
+          group.content
+            .filter((b) => b.text.length > 0)
+            .map((b) => ({ type: "text", text: b.text })),
+        );
+      },
+      assistantTurn: (group) => {
+        appendOrCoalesce(
+          rawMessages,
+          "assistant",
+          group.content
+            .filter((b) => b.text.length > 0)
+            .map((b) => ({ type: "text", text: b.text })),
+        );
+      },
+      toolExchange: (group) => {
+        const assistantBlocks: AnthropicContentBlock[] = [];
+        if (group.assistantPreamble !== undefined) {
+          for (const b of group.assistantPreamble) {
+            if (b.text.length > 0) {
+              assistantBlocks.push({ type: "text", text: b.text });
             }
-            for (const use of group.toolUses) {
-              assistantBlocks.push({
-                type: "tool_use",
-                id: use.toolCallId,
-                name: use.name,
-                input: toToolInputObject(use.input, { undefinedAsEmpty: true }),
-              });
-            }
-            appendOrCoalesce(rawMessages, "assistant", assistantBlocks);
-
-            const resultBlocks: AnthropicContentBlock[] = group.toolResults.map(
-              (r) => ({
-                type: "tool_result",
-                tool_use_id: r.toolCallId,
-                content: r.content,
-                ...(r.isError === true ? { is_error: true } : {}),
-              }),
-            );
-            appendOrCoalesce(rawMessages, "user", resultBlocks);
           }
-          break;
         }
-        case "pending_input":
-          appendOrCoalesce(
-            rawMessages,
-            "user",
-            entry.content
-              .filter((b) => b.text.length > 0)
-              .map((b) => ({ type: "text", text: b.text })),
-          );
-          break;
-        case "compaction_summary":
-        case "restored_span":
-        case "in_place_pin":
-        case "provisional_proposal":
-          appendOrCoalesce(rawMessages, "user", [
-            { type: "text", text: renderWorkingEntryText(entry) },
-          ]);
-          break;
-      }
-    }
+        for (const use of group.toolUses) {
+          assistantBlocks.push({
+            type: "tool_use",
+            id: use.toolCallId,
+            name: use.name,
+            input: toToolInputObject(use.input, { undefinedAsEmpty: true }),
+          });
+        }
+        appendOrCoalesce(rawMessages, "assistant", assistantBlocks);
 
+        const resultBlocks: AnthropicContentBlock[] = group.toolResults.map(
+          (r) => ({
+            type: "tool_result",
+            tool_use_id: r.toolCallId,
+            content: r.content,
+            ...(r.isError === true ? { is_error: true } : {}),
+          }),
+        );
+        appendOrCoalesce(rawMessages, "user", resultBlocks);
+      },
+      pendingInput: (content) => {
+        appendOrCoalesce(
+          rawMessages,
+          "user",
+          content
+            .filter((b) => b.text.length > 0)
+            .map((b) => ({ type: "text", text: b.text })),
+        );
+      },
+      renderedEntry: (text) => {
+        appendOrCoalesce(rawMessages, "user", [{ type: "text", text }]);
+      },
+    });
     // Anthropic Messages API requires messages[0].role === "user" when messages is non-empty
     ensureLeadingRole(rawMessages, "user", {
       type: "text",

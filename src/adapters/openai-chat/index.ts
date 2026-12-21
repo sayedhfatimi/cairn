@@ -6,7 +6,6 @@ import {
   type ProviderAdapter,
   type ProviderCapabilities,
   type RequestProjection,
-  renderWorkingEntryText,
   renderZone2Text,
   type TextBlock,
   type ToolUseBlock,
@@ -19,6 +18,7 @@ import {
   formatZone1HeaderText,
   formatZone3Section,
   parseToolArgumentsJson,
+  visitZone4,
 } from "../shared/wire.js";
 
 export const OPENAI_CHAT_ADAPTER_ID = "openai-chat" as const;
@@ -222,66 +222,55 @@ export class OpenAIChatCompletionsAdapter
       }
     }
 
-    for (const entry of projection.zone4WorkingMaterial) {
-      switch (entry.kind) {
-        case "turn_group": {
-          const group = entry.turnGroup;
-          if (group.kind === "user_turn") {
-            messages.push({
-              role: "user",
-              content: group.content.map((b) => b.text).join("\n"),
-            });
-          } else if (group.kind === "assistant_turn") {
-            messages.push({
-              role: "assistant",
-              content: group.content.map((b) => b.text).join("\n"),
-            });
-          } else {
-            const preamble =
-              group.assistantPreamble !== undefined &&
-              group.assistantPreamble.length > 0
-                ? group.assistantPreamble.map((b) => b.text).join("\n")
-                : null;
-            messages.push({
-              role: "assistant",
-              content: preamble,
-              tool_calls: group.toolUses.map((u) => ({
-                id: u.toolCallId,
-                type: "function",
-                function: {
-                  name: u.name,
-                  arguments: canonicalStringify(u.input ?? {}),
-                },
-              })),
-            });
-            for (const result of group.toolResults) {
-              messages.push({
-                role: "tool",
-                tool_call_id: result.toolCallId,
-                content: result.content,
-              });
-            }
-          }
-          break;
+    visitZone4(projection.zone4WorkingMaterial, {
+      userTurn: (group) => {
+        messages.push({
+          role: "user",
+          content: group.content.map((b) => b.text).join("\n"),
+        });
+      },
+      assistantTurn: (group) => {
+        messages.push({
+          role: "assistant",
+          content: group.content.map((b) => b.text).join("\n"),
+        });
+      },
+      toolExchange: (group) => {
+        const preamble =
+          group.assistantPreamble !== undefined &&
+          group.assistantPreamble.length > 0
+            ? group.assistantPreamble.map((b) => b.text).join("\n")
+            : null;
+        messages.push({
+          role: "assistant",
+          content: preamble,
+          tool_calls: group.toolUses.map((u) => ({
+            id: u.toolCallId,
+            type: "function",
+            function: {
+              name: u.name,
+              arguments: canonicalStringify(u.input ?? {}),
+            },
+          })),
+        });
+        for (const result of group.toolResults) {
+          messages.push({
+            role: "tool",
+            tool_call_id: result.toolCallId,
+            content: result.content,
+          });
         }
-        case "pending_input":
-          messages.push({
-            role: "user",
-            content: entry.content.map((b) => b.text).join("\n"),
-          });
-          break;
-        case "compaction_summary":
-        case "restored_span":
-        case "in_place_pin":
-        case "provisional_proposal":
-          messages.push({
-            role: "user",
-            content: renderWorkingEntryText(entry),
-          });
-          break;
-      }
-    }
-
+      },
+      pendingInput: (content) => {
+        messages.push({
+          role: "user",
+          content: content.map((b) => b.text).join("\n"),
+        });
+      },
+      renderedEntry: (text) => {
+        messages.push({ role: "user", content: text });
+      },
+    });
     const tools: OpenAIChatTool[] | undefined =
       projection.zone1Header.toolDefinitions !== undefined &&
       projection.zone1Header.toolDefinitions.length > 0

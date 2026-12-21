@@ -5,7 +5,6 @@ import {
   type ProviderAdapter,
   type ProviderCapabilities,
   type RequestProjection,
-  renderWorkingEntryText,
   renderZone2Text,
   type TextBlock,
   type ToolUseBlock,
@@ -22,6 +21,7 @@ import {
   type RoleRun,
   SESSION_RESUMED_PLACEHOLDER,
   toToolInputObject,
+  visitZone4,
 } from "../shared/wire.js";
 
 export const GEMINI_ADAPTER_ID = "gemini" as const;
@@ -247,98 +247,86 @@ export class GeminiGenerateContentAdapter
 
     const contents: MutableGeminiContent[] = [];
 
-    for (const entry of projection.zone4WorkingMaterial) {
-      switch (entry.kind) {
-        case "turn_group": {
-          const group = entry.turnGroup;
-          if (group.kind === "user_turn") {
-            pushOrCoalesceContent(
-              contents,
-              "user",
-              group.content.map((b) => ({ text: b.text })),
-            );
-          } else if (group.kind === "assistant_turn") {
-            pushOrCoalesceContent(
-              contents,
-              "model",
-              group.content.map((b) => ({ text: b.text })),
-            );
-          } else {
-            const nameById = new Map<string, string>();
-            const modelParts: GeminiPart[] = [];
-            if (group.assistantPreamble !== undefined) {
-              for (const b of group.assistantPreamble) {
-                modelParts.push({ text: b.text });
-              }
-            }
-            const hasAnyRealSig = group.toolUses.some(
-              (u) =>
-                typeof u.providerMetadata?.thoughtSignature === "string" &&
-                u.providerMetadata.thoughtSignature.length > 0,
-            );
-            for (let idx = 0; idx < group.toolUses.length; idx += 1) {
-              const use = group.toolUses[idx];
-              if (use === undefined) continue;
-              nameById.set(use.toolCallId, use.name);
-              const metaSig =
-                typeof use.providerMetadata?.thoughtSignature === "string" &&
-                use.providerMetadata.thoughtSignature.length > 0
-                  ? use.providerMetadata.thoughtSignature
-                  : undefined;
-              // Gemini 3.x only expects a thoughtSignature on the first parallel functionCall
-              // when real signatures are present; apply the fallback only if none have a real signature.
-              const thoughtSignature =
-                metaSig ??
-                (!hasAnyRealSig &&
-                idx === 0 &&
-                this.defaultThoughtSignature !== false
-                  ? this.defaultThoughtSignature
-                  : undefined);
-              modelParts.push({
-                functionCall: {
-                  id: use.toolCallId,
-                  name: use.name,
-                  args: toToolInputObject(use.input, {
-                    undefinedAsEmpty: false,
-                  }),
-                },
-                ...(thoughtSignature !== undefined ? { thoughtSignature } : {}),
-              });
-            }
-            pushOrCoalesceContent(contents, "model", modelParts);
-
-            const responseParts: GeminiPart[] = group.toolResults.map((r) => ({
-              functionResponse: {
-                id: r.toolCallId,
-                name: nameById.get(r.toolCallId) ?? "unknown_tool",
-                response: {
-                  output: r.content,
-                  ...(r.isError === true ? { isError: true } : {}),
-                },
-              },
-            }));
-            pushOrCoalesceContent(contents, "user", responseParts);
+    visitZone4(projection.zone4WorkingMaterial, {
+      userTurn: (group) => {
+        pushOrCoalesceContent(
+          contents,
+          "user",
+          group.content.map((b) => ({ text: b.text })),
+        );
+      },
+      assistantTurn: (group) => {
+        pushOrCoalesceContent(
+          contents,
+          "model",
+          group.content.map((b) => ({ text: b.text })),
+        );
+      },
+      toolExchange: (group) => {
+        const nameById = new Map<string, string>();
+        const modelParts: GeminiPart[] = [];
+        if (group.assistantPreamble !== undefined) {
+          for (const b of group.assistantPreamble) {
+            modelParts.push({ text: b.text });
           }
-          break;
         }
-        case "pending_input":
-          pushOrCoalesceContent(
-            contents,
-            "user",
-            entry.content.map((b) => ({ text: b.text })),
-          );
-          break;
-        case "compaction_summary":
-        case "restored_span":
-        case "in_place_pin":
-        case "provisional_proposal":
-          pushOrCoalesceContent(contents, "user", [
-            { text: renderWorkingEntryText(entry) },
-          ]);
-          break;
-      }
-    }
+        const hasAnyRealSig = group.toolUses.some(
+          (u) =>
+            typeof u.providerMetadata?.thoughtSignature === "string" &&
+            u.providerMetadata.thoughtSignature.length > 0,
+        );
+        for (let idx = 0; idx < group.toolUses.length; idx += 1) {
+          const use = group.toolUses[idx];
+          if (use === undefined) continue;
+          nameById.set(use.toolCallId, use.name);
+          const metaSig =
+            typeof use.providerMetadata?.thoughtSignature === "string" &&
+            use.providerMetadata.thoughtSignature.length > 0
+              ? use.providerMetadata.thoughtSignature
+              : undefined;
+          // Gemini 3.x only expects a thoughtSignature on the first parallel functionCall
+          // when real signatures are present; apply the fallback only if none have a real signature.
+          const thoughtSignature =
+            metaSig ??
+            (!hasAnyRealSig &&
+            idx === 0 &&
+            this.defaultThoughtSignature !== false
+              ? this.defaultThoughtSignature
+              : undefined);
+          modelParts.push({
+            functionCall: {
+              id: use.toolCallId,
+              name: use.name,
+              args: toToolInputObject(use.input, { undefinedAsEmpty: false }),
+            },
+            ...(thoughtSignature !== undefined ? { thoughtSignature } : {}),
+          });
+        }
+        pushOrCoalesceContent(contents, "model", modelParts);
 
+        const responseParts: GeminiPart[] = group.toolResults.map((r) => ({
+          functionResponse: {
+            id: r.toolCallId,
+            name: nameById.get(r.toolCallId) ?? "unknown_tool",
+            response: {
+              output: r.content,
+              ...(r.isError === true ? { isError: true } : {}),
+            },
+          },
+        }));
+        pushOrCoalesceContent(contents, "user", responseParts);
+      },
+      pendingInput: (content) => {
+        pushOrCoalesceContent(
+          contents,
+          "user",
+          content.map((b) => ({ text: b.text })),
+        );
+      },
+      renderedEntry: (text) => {
+        pushOrCoalesceContent(contents, "user", [{ text }]);
+      },
+    });
     // Gemini GenerateContent API requires contents[0].role === "user" when contents is non-empty
     ensureLeadingRole(contents, "user", { text: SESSION_RESUMED_PLACEHOLDER });
 

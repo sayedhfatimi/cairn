@@ -7,6 +7,7 @@
  * Zones 1–3 are the KV-cache prefix, so any change here is a cache bust.
  */
 import {
+  type AssistantTurnGroup,
   createParsedProviderResponse,
   type HarnessHeader,
   type ParsedProviderResponse,
@@ -14,9 +15,13 @@ import {
   renderLessonLine,
   renderPinLine,
   renderStubLine,
+  renderWorkingEntryText,
   type TextBlock,
+  type ToolExchangeGroup,
   type ToolUseBlock,
   type UsageTelemetry,
+  type UserTurnGroup,
+  type WorkingMaterialEntry,
   type Zone3Survivors,
 } from "../../core/index.js";
 import { isJsonObject } from "./store.js";
@@ -198,5 +203,57 @@ export function ensureLeadingRole<TRole extends string, TItem>(
 ): void {
   if (runs.length > 0 && runs[0]?.role !== userRole) {
     runs.unshift({ role: userRole, items: [placeholder] });
+  }
+}
+
+/**
+ * One callback per Zone 4 working-material shape a wire adapter must emit. The four
+ * text-rendered kinds (compaction summary, restored span, in-place pin, provisional
+ * proposal) arrive pre-rendered through `renderWorkingEntryText`.
+ */
+export interface Zone4Visitor {
+  userTurn(group: UserTurnGroup): void;
+  assistantTurn(group: AssistantTurnGroup): void;
+  toolExchange(group: ToolExchangeGroup): void;
+  pendingInput(content: readonly TextBlock[]): void;
+  renderedEntry(text: string): void;
+}
+
+/**
+ * Walks Zone 4 in order and dispatches each entry to `visitor`. Exhaustive at compile
+ * time: a new `WorkingMaterialEntry` kind fails the `never` check below until handled.
+ * At runtime an unknown kind is skipped, as the per-adapter switches did.
+ */
+export function visitZone4(
+  entries: readonly WorkingMaterialEntry[],
+  visitor: Zone4Visitor,
+): void {
+  for (const entry of entries) {
+    switch (entry.kind) {
+      case "turn_group": {
+        const group = entry.turnGroup;
+        if (group.kind === "user_turn") {
+          visitor.userTurn(group);
+        } else if (group.kind === "assistant_turn") {
+          visitor.assistantTurn(group);
+        } else {
+          visitor.toolExchange(group);
+        }
+        break;
+      }
+      case "pending_input":
+        visitor.pendingInput(entry.content);
+        break;
+      case "compaction_summary":
+      case "restored_span":
+      case "in_place_pin":
+      case "provisional_proposal":
+        visitor.renderedEntry(renderWorkingEntryText(entry));
+        break;
+      default: {
+        const unhandled: never = entry;
+        void unhandled;
+      }
+    }
   }
 }
