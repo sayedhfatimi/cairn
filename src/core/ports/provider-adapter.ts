@@ -1,5 +1,4 @@
 import type { TurnId } from "../domain/ids.js";
-import { validateAtomicTurnGroup } from "../domain/invariants.js";
 import type { RequestProjection } from "../domain/projection.js";
 import type {
   AssistantTurnGroup,
@@ -9,6 +8,10 @@ import type {
   ToolUseBlock,
   UsageTelemetry,
 } from "../domain/types.js";
+
+// Runtime helper kept importable from this port module (and so from `./core`) unchanged;
+// it lives in the application layer so ports/ holds only contracts.
+export { createParsedProviderResponse } from "../application/parsed-provider-response.js";
 
 export interface ProviderCapabilities {
   readonly maxContextWindow: number;
@@ -46,46 +49,6 @@ export interface ParsedProviderResponse {
   readonly usage: UsageTelemetry | null;
   /** Optional provider stop/finish reason (e.g. "end_turn", "tool_use", "stop", "STOP"). */
   readonly stopReason?: string;
-}
-
-export function createParsedProviderResponse(params: {
-  readonly turnId: TurnId;
-  readonly timestamp: number;
-  readonly textBlocks: readonly TextBlock[];
-  readonly toolUses: readonly ToolUseBlock[];
-  readonly usage: UsageTelemetry | null;
-  readonly stopReason?: string;
-}): ParsedProviderResponse {
-  const { turnId, timestamp, textBlocks, toolUses, usage, stopReason } = params;
-  const assistantTurn: AssistantTurnGroup | null =
-    toolUses.length === 0 && textBlocks.length > 0
-      ? {
-          kind: "assistant_turn",
-          turnId,
-          content: textBlocks,
-          timestamp,
-        }
-      : null;
-
-  return {
-    textBlocks,
-    toolUses,
-    assistantTurn,
-    toToolExchange(toolResults: readonly ToolResultBlock[]): ToolExchangeGroup {
-      const group: ToolExchangeGroup = {
-        kind: "tool_exchange",
-        turnId,
-        ...(textBlocks.length > 0 ? { assistantPreamble: textBlocks } : {}),
-        toolUses,
-        toolResults,
-        timestamp,
-      };
-      validateAtomicTurnGroup(group);
-      return group;
-    },
-    usage,
-    ...(stopReason !== undefined ? { stopReason } : {}),
-  };
 }
 
 export interface ProviderAdapter<

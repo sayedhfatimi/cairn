@@ -82,6 +82,44 @@ export interface SerializedCanonicalSessionState {
   readonly lastModelId: string | null;
 }
 
+/*
+ * Drift guard (compile time only). `SerializedCanonicalSessionState` is written out by hand
+ * on purpose: its keys are persisted in snapshot files and must not change by accident.
+ * These checks fail the build when it stops mirroring `CanonicalSessionState` key for key,
+ * with each `ReadonlyMap` field as `SnapshotEntry` tuples and every other field as-is
+ * (`controllerMode` is the only optional key, for legacy snapshots).
+ */
+type SerializedField<T> =
+  T extends ReadonlyMap<infer K, infer V> ? readonly SnapshotEntry<K, V>[] : T;
+type ExpectedSerializedState = {
+  readonly [K in keyof CanonicalSessionState]: SerializedField<
+    CanonicalSessionState[K]
+  >;
+};
+type SameKeys<A, B> = [
+  Exclude<keyof A, keyof B>,
+  Exclude<keyof B, keyof A>,
+] extends [never, never]
+  ? true
+  : false;
+type MutuallyAssignable<A, B> = [A] extends [B]
+  ? [B] extends [A]
+    ? true
+    : false
+  : false;
+type AssertTrue<T extends true> = T;
+type _SerializedStateDriftGuard = [
+  AssertTrue<SameKeys<CanonicalSessionState, SerializedCanonicalSessionState>>,
+  AssertTrue<
+    MutuallyAssignable<
+      SerializedCanonicalSessionState,
+      Omit<ExpectedSerializedState, "controllerMode"> & {
+        readonly controllerMode?: ControllerMode;
+      }
+    >
+  >,
+];
+
 /**
  * Optional folded-state checkpoint stored alongside the immutable append-only event log
  * so `ContextSession.resume()` can replay in O(1 + events since snapshot) time.
@@ -142,10 +180,8 @@ function isValidLivingPlan(value: unknown): boolean {
   if (!isPlainObject(value)) return false;
   return (
     isPositiveInt(value.revision) &&
-    typeof value.content === "string" &&
-    value.content.trim().length > 0 &&
-    typeof value.reason === "string" &&
-    value.reason.trim().length > 0 &&
+    isNonEmptyString(value.content) &&
+    isNonEmptyString(value.reason) &&
     isNonEmptyString(value.sourceTaskId) &&
     value.epistemicStatus === "authoritative" &&
     isFiniteNumber(value.updatedAt) &&
@@ -377,39 +413,39 @@ function isValidRestoredSpan(val: unknown): boolean {
   );
 }
 
-/**
- * Runtime structural and version guard for snapshots loaded from untrusted disk/DB storage.
- */
-export function isValidStateSnapshot(
-  value: unknown,
-  expectedSessionId?: SessionId,
-): value is SessionStateSnapshot {
-  if (!isPlainObject(value)) {
-    return false;
-  }
-  const snap = value;
+/** Version, identity and anchor fields of a snapshot envelope (not its `state`). */
+function isValidSnapshotHeader(
+  snapshot: Record<string, unknown>,
+  expectedSessionId: SessionId | undefined,
+): boolean {
   if (
-    snap.snapshotVersion !== CAIRN_SNAPSHOT_VERSION ||
-    snap.schemaVersion !== CAIRN_SCHEMA_VERSION ||
-    !isNonEmptyString(snap.sessionId) ||
-    !isPositiveInt(snap.seq) ||
-    !isNonEmptyString(snap.anchorEventId) ||
-    !isFiniteNumber(snap.createdAt)
+    snapshot.snapshotVersion !== CAIRN_SNAPSHOT_VERSION ||
+    snapshot.schemaVersion !== CAIRN_SCHEMA_VERSION ||
+    !isNonEmptyString(snapshot.sessionId) ||
+    !isPositiveInt(snapshot.seq) ||
+    !isNonEmptyString(snapshot.anchorEventId) ||
+    !isFiniteNumber(snapshot.createdAt)
   ) {
     return false;
   }
-  if (expectedSessionId !== undefined && snap.sessionId !== expectedSessionId) {
-    return false;
-  }
-  if (!isPlainObject(snap.state)) {
-    return false;
-  }
-  const state = snap.state;
-  if (
+  return (
+    expectedSessionId === undefined || snapshot.sessionId === expectedSessionId
+  );
+}
+
+/**
+ * Serialized-state fields that must agree with the envelope, the policy modes, and every
+ * array and `[key, value]` collection.
+ */
+function hasValidStateCollections(
+  state: Record<string, unknown>,
+  snapshot: Record<string, unknown>,
+): boolean {
+  return !(
     state.opened !== true ||
-    state.sessionId !== snap.sessionId ||
-    state.lastSeq !== snap.seq ||
-    state.lastEventId !== snap.anchorEventId ||
+    state.sessionId !== snapshot.sessionId ||
+    state.lastSeq !== snapshot.seq ||
+    state.lastEventId !== snapshot.anchorEventId ||
     !isOneOf(APPROVAL_MODES, state.approvalMode) ||
     !isOneOf(COLD_CACHE_MODES, state.coldCacheMode) ||
     (state.controllerMode !== undefined &&
@@ -429,20 +465,30 @@ export function isValidStateSnapshot(
     !isUniqueTupleEntryArray(state.lessons, isValidLesson) ||
     !isUniqueTupleEntryArray(state.stubs, isValidStub) ||
     !isUniqueTupleEntryArray(state.proposals, isValidProposal)
-  ) {
+  );
+}
+
+/**
+ * `activeTaskId` is null or names an active entry of the task tuples. Call only after
+ * `hasValidStateCollections`, which proves `state.tasks` is a valid tuple array.
+ */
+function hasValidActiveTask(state: Record<string, unknown>): boolean {
+  if (state.activeTaskId === null) {
+    return true;
+  }
+  if (!isNonEmptyString(state.activeTaskId)) {
     return false;
   }
-  if (state.activeTaskId !== null) {
-    if (!isNonEmptyString(state.activeTaskId)) {
-      return false;
-    }
-    const activeEntry = state.tasks.find(
-      ([taskId]) => taskId === state.activeTaskId,
-    );
-    if (activeEntry === undefined || activeEntry[1].status !== "active") {
-      return false;
-    }
-  }
+  const tasks = state.tasks as readonly (readonly [
+    string,
+    Record<string, unknown>,
+  ])[];
+  const activeEntry = tasks.find(([taskId]) => taskId === state.activeTaskId);
+  return activeEntry !== undefined && activeEntry[1].status === "active";
+}
+
+/** Nullable scalar fields (Living Plan, request telemetry) and the budget. */
+function hasValidStateScalars(state: Record<string, unknown>): boolean {
   if (state.livingPlan !== null && !isValidLivingPlan(state.livingPlan)) {
     return false;
   }
@@ -464,6 +510,30 @@ export function isValidStateSnapshot(
     return false;
   }
   return true;
+}
+
+/**
+ * Runtime structural and version guard for snapshots loaded from untrusted disk/DB storage.
+ */
+export function isValidStateSnapshot(
+  value: unknown,
+  expectedSessionId?: SessionId,
+): value is SessionStateSnapshot {
+  if (!isPlainObject(value)) {
+    return false;
+  }
+  if (!isValidSnapshotHeader(value, expectedSessionId)) {
+    return false;
+  }
+  if (!isPlainObject(value.state)) {
+    return false;
+  }
+  const state = value.state;
+  return (
+    hasValidStateCollections(state, value) &&
+    hasValidActiveTask(state) &&
+    hasValidStateScalars(state)
+  );
 }
 
 /**
@@ -541,31 +611,32 @@ export function restoreStateFromSnapshot(
     );
   }
 
-  const s = snapshot.state;
+  const serialized = snapshot.state;
   return {
-    opened: s.opened,
-    sessionId: s.sessionId,
-    approvalMode: s.approvalMode,
-    coldCacheMode: s.coldCacheMode,
-    controllerMode: s.controllerMode ?? "human",
-    budget: { ...s.budget },
-    lastSeq: s.lastSeq,
-    lastEventId: s.lastEventId,
-    activeTaskId: s.activeTaskId,
-    livingPlan: s.livingPlan === null ? null : deepClone(s.livingPlan),
-    planHistory: deepClone([...s.planHistory]),
-    tasks: new Map(s.tasks.map(([k, v]) => [k, deepClone(v)])),
-    taskOrder: [...s.taskOrder],
-    turns: new Map(s.turns.map(([k, v]) => [k, deepClone(v)])),
-    pins: new Map(s.pins.map(([k, v]) => [k, deepClone(v)])),
-    lessons: new Map(s.lessons.map(([k, v]) => [k, deepClone(v)])),
-    stubs: new Map(s.stubs.map(([k, v]) => [k, deepClone(v)])),
-    proposals: new Map(s.proposals.map(([k, v]) => [k, deepClone(v)])),
-    maskBatches: deepClone([...s.maskBatches]),
-    compactions: deepClone([...s.compactions]),
-    restoredSpans: deepClone([...s.restoredSpans]),
-    lastRequestAt: s.lastRequestAt,
-    lastPrefixFingerprint: s.lastPrefixFingerprint,
-    lastModelId: s.lastModelId,
+    opened: serialized.opened,
+    sessionId: serialized.sessionId,
+    approvalMode: serialized.approvalMode,
+    coldCacheMode: serialized.coldCacheMode,
+    controllerMode: serialized.controllerMode ?? "human",
+    budget: { ...serialized.budget },
+    lastSeq: serialized.lastSeq,
+    lastEventId: serialized.lastEventId,
+    activeTaskId: serialized.activeTaskId,
+    livingPlan:
+      serialized.livingPlan === null ? null : deepClone(serialized.livingPlan),
+    planHistory: deepClone([...serialized.planHistory]),
+    tasks: new Map(serialized.tasks.map(([k, v]) => [k, deepClone(v)])),
+    taskOrder: [...serialized.taskOrder],
+    turns: new Map(serialized.turns.map(([k, v]) => [k, deepClone(v)])),
+    pins: new Map(serialized.pins.map(([k, v]) => [k, deepClone(v)])),
+    lessons: new Map(serialized.lessons.map(([k, v]) => [k, deepClone(v)])),
+    stubs: new Map(serialized.stubs.map(([k, v]) => [k, deepClone(v)])),
+    proposals: new Map(serialized.proposals.map(([k, v]) => [k, deepClone(v)])),
+    maskBatches: deepClone([...serialized.maskBatches]),
+    compactions: deepClone([...serialized.compactions]),
+    restoredSpans: deepClone([...serialized.restoredSpans]),
+    lastRequestAt: serialized.lastRequestAt,
+    lastPrefixFingerprint: serialized.lastPrefixFingerprint,
+    lastModelId: serialized.lastModelId,
   };
 }

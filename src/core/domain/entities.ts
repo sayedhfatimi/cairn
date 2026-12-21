@@ -12,7 +12,11 @@ import type {
   ToolCallId,
   TurnId,
 } from "./ids.js";
-import type { EpistemicAuthority, EpistemicStatus } from "./types.js";
+import type {
+  CAIRN_SCHEMA_VERSION,
+  EpistemicAuthority,
+  EpistemicStatus,
+} from "./types.js";
 
 export interface LivingPlan {
   readonly revision: number;
@@ -237,7 +241,7 @@ export interface RestoredSpan {
 }
 
 export interface HandoffBundle {
-  readonly schemaVersion: 1;
+  readonly schemaVersion: typeof CAIRN_SCHEMA_VERSION;
   readonly sourceSessionId: SessionId;
   readonly exportedAt: number;
   readonly summaryLine: string;

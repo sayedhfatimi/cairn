@@ -50,6 +50,9 @@ function assertNonNegativeInteger(value: number, label: string): void {
   }
 }
 
+/** Share of `compactionThreshold` used when `zone4NudgeThreshold` is omitted. */
+const DEFAULT_ZONE4_NUDGE_RATIO = 0.75;
+
 /**
  * Resolves the effective Zone 4 pressure-nudge threshold from a `BudgetConfig`.
  * Defaults to 75% of `compactionThreshold` when `zone4NudgeThreshold` is omitted,
@@ -61,7 +64,7 @@ export function resolveZone4NudgeThreshold(
   if (config.zone4NudgeThreshold !== undefined) {
     return config.zone4NudgeThreshold;
   }
-  return Math.round(config.compactionThreshold * 0.75);
+  return Math.round(config.compactionThreshold * DEFAULT_ZONE4_NUDGE_RATIO);
 }
 
 interface BudgetKeyRule {
