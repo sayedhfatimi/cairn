@@ -4,7 +4,13 @@ import type { AtomicTurnGroup, HarnessHeader } from "../domain/types.js";
 import { canonicalStringify } from "./fingerprint.js";
 import type { WorkingMaterialEntry, Zone2LivingPlan } from "./projection.js";
 
-export function formatZone1ForCounting(header: HarnessHeader): string {
+/**
+ * Canonical text renderers for model-visible zone content. The wire adapters send these
+ * exact strings and `compileProjection` counts tokens over them, so their bytes are part
+ * of the KV-cache prefix.
+ */
+
+export function renderZone1Text(header: HarnessHeader): string {
   const parts: string[] = [header.systemPrompt];
   if (header.standingRules !== undefined && header.standingRules.length > 0) {
     parts.push(header.standingRules.join("\n"));
@@ -18,26 +24,26 @@ export function formatZone1ForCounting(header: HarnessHeader): string {
   return parts.join("\n\n");
 }
 
-export function formatZone2ForCounting(plan: Zone2LivingPlan): string {
+export function renderZone2Text(plan: Zone2LivingPlan): string {
   return `[Living Plan rev ${plan.revision}]\n${plan.content}`;
 }
 
-export function formatPinForCounting(pin: Pin): string {
+export function renderPinLine(pin: Pin): string {
   const authorityTag = pin.authority === "model_autonomous" ? ", MODEL" : "";
   return `[Pin ${pin.pinId} (${pin.kind}${authorityTag})]: ${pin.content}`;
 }
 
-export function formatLessonForCounting(lesson: Lesson): string {
+export function renderLessonLine(lesson: Lesson): string {
   return `[Lesson ${lesson.lessonId}]: ${lesson.content}`;
 }
 
-export function formatStubForCounting(stub: TaskStub): string {
+export function renderStubLine(stub: TaskStub): string {
   const refs = stub.archiveRefs.join(", ");
   const authorityTag = stub.authority === "model_autonomous" ? ", MODEL" : "";
   return `[Task Stub ${stub.stubId} (${stub.outcome}${authorityTag})]: ${stub.summaryLine} (archive: ${refs})`;
 }
 
-export function formatTurnGroupForCounting(group: AtomicTurnGroup): string {
+export function renderTurnGroupText(group: AtomicTurnGroup): string {
   if (group.kind === "user_turn" || group.kind === "assistant_turn") {
     return group.content.map((b) => b.text).join("\n");
   }
@@ -58,12 +64,10 @@ export function formatTurnGroupForCounting(group: AtomicTurnGroup): string {
   return parts.join("\n");
 }
 
-export function formatWorkingEntryForCounting(
-  entry: WorkingMaterialEntry,
-): string {
+export function renderWorkingEntryText(entry: WorkingMaterialEntry): string {
   switch (entry.kind) {
     case "turn_group":
-      return formatTurnGroupForCounting(entry.turnGroup);
+      return renderTurnGroupText(entry.turnGroup);
     case "compaction_summary":
       return `[Mid-Task Summary (derived, unpinned) ${entry.compactionId}]: ${entry.summaryText}`;
     case "restored_span":
@@ -79,3 +83,20 @@ export function formatWorkingEntryForCounting(
       return entry.content.map((b) => b.text).join("\n");
   }
 }
+
+// Deprecated names (cairn <= 0.8): the same bindings, so `old === new`.
+
+/** @deprecated Use `renderZone1Text`. */
+export const formatZone1ForCounting = renderZone1Text;
+/** @deprecated Use `renderZone2Text`. */
+export const formatZone2ForCounting = renderZone2Text;
+/** @deprecated Use `renderPinLine`. */
+export const formatPinForCounting = renderPinLine;
+/** @deprecated Use `renderLessonLine`. */
+export const formatLessonForCounting = renderLessonLine;
+/** @deprecated Use `renderStubLine`. */
+export const formatStubForCounting = renderStubLine;
+/** @deprecated Use `renderTurnGroupText`. */
+export const formatTurnGroupForCounting = renderTurnGroupText;
+/** @deprecated Use `renderWorkingEntryText`. */
+export const formatWorkingEntryForCounting = renderWorkingEntryText;

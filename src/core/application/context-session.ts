@@ -5,13 +5,13 @@ import {
 import {
   type CompileProjectionResult,
   compileProjection,
-  formatLessonForCounting,
-  formatPinForCounting,
-  formatStubForCounting,
-  formatTurnGroupForCounting,
-  formatWorkingEntryForCounting,
-  formatZone1ForCounting,
-  formatZone2ForCounting,
+  renderLessonLine,
+  renderPinLine,
+  renderStubLine,
+  renderTurnGroupText,
+  renderWorkingEntryText,
+  renderZone1Text,
+  renderZone2Text,
 } from "../compiler/compile.js";
 import {
   exportHandoff as exportHandoffPure,
@@ -612,11 +612,11 @@ export class ContextSession<TWireRequest = unknown> {
     pendingInput?: readonly TextBlock[],
   ): Promise<void> {
     const state = this.currentState;
-    const texts: string[] = [formatZone1ForCounting(harnessHeader)];
+    const texts: string[] = [renderZone1Text(harnessHeader)];
 
     if (state.livingPlan !== null) {
       texts.push(
-        formatZone2ForCounting({
+        renderZone2Text({
           revision: state.livingPlan.revision,
           content: state.livingPlan.content,
         }),
@@ -626,10 +626,10 @@ export class ContextSession<TWireRequest = unknown> {
     for (const pin of state.pins.values()) {
       if (pin.status !== "active") continue;
       if (pin.placement === "consolidated") {
-        texts.push(formatPinForCounting(pin));
+        texts.push(renderPinLine(pin));
       } else if (pin.createdTaskId === state.activeTaskId) {
         texts.push(
-          formatWorkingEntryForCounting({
+          renderWorkingEntryText({
             kind: "in_place_pin",
             pinId: pin.pinId,
             pinKind: pin.kind,
@@ -647,13 +647,13 @@ export class ContextSession<TWireRequest = unknown> {
 
     for (const lesson of state.lessons.values()) {
       if (lesson.status === "active") {
-        texts.push(formatLessonForCounting(lesson));
+        texts.push(renderLessonLine(lesson));
       }
     }
 
     for (const stub of state.stubs.values()) {
       if (stub.status === "active") {
-        texts.push(formatStubForCounting(stub));
+        texts.push(renderStubLine(stub));
       }
     }
 
@@ -704,9 +704,9 @@ export class ContextSession<TWireRequest = unknown> {
                 return ph !== undefined ? { ...r, content: ph } : r;
               }),
             };
-            texts.push(formatTurnGroupForCounting(maskedGroup));
+            texts.push(renderTurnGroupText(maskedGroup));
           } else {
-            texts.push(formatTurnGroupForCounting(rec.turnGroup));
+            texts.push(renderTurnGroupText(rec.turnGroup));
           }
         }
       }
@@ -714,7 +714,7 @@ export class ContextSession<TWireRequest = unknown> {
       for (const comp of state.compactions) {
         if (comp.taskId !== activeTaskId) continue;
         texts.push(
-          formatWorkingEntryForCounting({
+          renderWorkingEntryText({
             kind: "compaction_summary",
             compactionId: comp.compactionId,
             summaryText: comp.summaryText,
@@ -727,7 +727,7 @@ export class ContextSession<TWireRequest = unknown> {
       for (const restored of state.restoredSpans) {
         if (restored.taskId !== activeTaskId) continue;
         texts.push(
-          formatWorkingEntryForCounting({
+          renderWorkingEntryText({
             kind: "restored_span",
             restoreId: restored.restoreId,
             archiveRef: restored.archiveRef,
@@ -748,7 +748,7 @@ export class ContextSession<TWireRequest = unknown> {
                 ? `${prop.payload.content} (reason: ${prop.payload.reason})`
                 : prop.payload.content;
             texts.push(
-              formatWorkingEntryForCounting({
+              renderWorkingEntryText({
                 kind: "provisional_proposal",
                 proposalId: prop.proposalId,
                 proposalKind: prop.kind,
@@ -763,7 +763,7 @@ export class ContextSession<TWireRequest = unknown> {
 
     if (pendingInput !== undefined && pendingInput.length > 0) {
       texts.push(
-        formatWorkingEntryForCounting({
+        renderWorkingEntryText({
           kind: "pending_input",
           content: pendingInput,
         }),
@@ -860,7 +860,7 @@ export class ContextSession<TWireRequest = unknown> {
         ) {
           const classified = maskableTurnClassifier(rec.turnGroup);
           if (classified) {
-            const rawText = formatTurnGroupForCounting(rec.turnGroup);
+            const rawText = renderTurnGroupText(rec.turnGroup);
             rawContents.push(rawText);
             const label =
               typeof classified === "object" ? classified.label : undefined;

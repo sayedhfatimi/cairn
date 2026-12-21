@@ -32,7 +32,7 @@ import {
 import type { ConsolidationDiff } from "../ports/governance.js";
 import type { IdGenerator } from "../ports/runtime.js";
 import type { ConsolidationDraft } from "../ports/summarization.js";
-import { formatTurnGroupForCounting } from "./compile.js";
+import { renderTurnGroupText } from "./compile.js";
 import { canonicalStringify } from "./fingerprint.js";
 import { isCairnRestoreToolName, isRestoredArchiveOutput } from "./masking.js";
 
@@ -148,10 +148,10 @@ function formatTurnGroupForRestore(
   },
 ): string {
   if (group.kind !== "tool_exchange") {
-    return formatTurnGroupForCounting(group);
+    return renderTurnGroupText(group);
   }
   if (options.includeToolOutputs && !options.excludeNestedRestores) {
-    return formatTurnGroupForCounting(group);
+    return renderTurnGroupText(group);
   }
 
   const toolNameByCallId = new Map<string, string>();

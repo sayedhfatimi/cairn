@@ -2,16 +2,16 @@ import {
   asToolCallId,
   canonicalStringify,
   createParsedProviderResponse,
-  formatLessonForCounting,
-  formatPinForCounting,
-  formatStubForCounting,
-  formatWorkingEntryForCounting,
-  formatZone2ForCounting,
   type ParsedProviderResponse,
   type ParseResponseOptions,
   type ProviderAdapter,
   type ProviderCapabilities,
   type RequestProjection,
+  renderLessonLine,
+  renderPinLine,
+  renderStubLine,
+  renderWorkingEntryText,
+  renderZone2Text,
   type TextBlock,
   type ToolUseBlock,
   type UsageTelemetry,
@@ -217,17 +217,17 @@ function formatZone3Section(survivors: Zone3Survivors): string {
   const sections: string[] = [];
   if (survivors.activePins.length > 0) {
     sections.push(
-      `## Active Pins\n${survivors.activePins.map(formatPinForCounting).join("\n")}`,
+      `## Active Pins\n${survivors.activePins.map(renderPinLine).join("\n")}`,
     );
   }
   if (survivors.activeLessons.length > 0) {
     sections.push(
-      `## Lessons\n${survivors.activeLessons.map(formatLessonForCounting).join("\n")}`,
+      `## Lessons\n${survivors.activeLessons.map(renderLessonLine).join("\n")}`,
     );
   }
   if (survivors.taskStubs.length > 0) {
     sections.push(
-      `## Completed & Archived Tasks\n${survivors.taskStubs.map(formatStubForCounting).join("\n")}`,
+      `## Completed & Archived Tasks\n${survivors.taskStubs.map(renderStubLine).join("\n")}`,
     );
   }
   return sections.join("\n\n");
@@ -279,7 +279,7 @@ export class OpenAIResponsesAdapter
         content: [
           {
             type: "input_text",
-            text: formatZone2ForCounting(projection.zone2LivingPlan),
+            text: renderZone2Text(projection.zone2LivingPlan),
           },
         ],
       });
@@ -373,7 +373,7 @@ export class OpenAIResponsesAdapter
             content: [
               {
                 type: "input_text",
-                text: formatWorkingEntryForCounting(entry),
+                text: renderWorkingEntryText(entry),
               },
             ],
           });

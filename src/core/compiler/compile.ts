@@ -37,12 +37,12 @@ import type {
   Zone3Survivors,
 } from "./projection.js";
 import {
-  formatLessonForCounting,
-  formatPinForCounting,
-  formatStubForCounting,
-  formatWorkingEntryForCounting,
-  formatZone1ForCounting,
-  formatZone2ForCounting,
+  renderLessonLine,
+  renderPinLine,
+  renderStubLine,
+  renderWorkingEntryText,
+  renderZone1Text,
+  renderZone2Text,
 } from "./render.js";
 
 export {
@@ -53,6 +53,13 @@ export {
   formatWorkingEntryForCounting,
   formatZone1ForCounting,
   formatZone2ForCounting,
+  renderLessonLine,
+  renderPinLine,
+  renderStubLine,
+  renderTurnGroupText,
+  renderWorkingEntryText,
+  renderZone1Text,
+  renderZone2Text,
 } from "./render.js";
 
 export interface CompileProjectionInput {
@@ -420,10 +427,10 @@ export function compileProjection(
   };
 
   // Token accounting per zone
-  const zone1Tokens = countTokens(formatZone1ForCounting(harnessHeader));
+  const zone1Tokens = countTokens(renderZone1Text(harnessHeader));
   const zone2Tokens =
     zone2LivingPlan !== null
-      ? countTokens(formatZone2ForCounting(zone2LivingPlan))
+      ? countTokens(renderZone2Text(zone2LivingPlan))
       : 0;
 
   let zone3PinsTokens = 0;
@@ -431,13 +438,13 @@ export function compileProjection(
   let zone3StubsTokens = 0;
   if (zone3Survivors !== null) {
     for (const pin of zone3Survivors.activePins) {
-      zone3PinsTokens += countTokens(formatPinForCounting(pin));
+      zone3PinsTokens += countTokens(renderPinLine(pin));
     }
     for (const lesson of zone3Survivors.activeLessons) {
-      zone3LessonsTokens += countTokens(formatLessonForCounting(lesson));
+      zone3LessonsTokens += countTokens(renderLessonLine(lesson));
     }
     for (const stub of zone3Survivors.taskStubs) {
-      zone3StubsTokens += countTokens(formatStubForCounting(stub));
+      zone3StubsTokens += countTokens(renderStubLine(stub));
     }
   }
   const zone3TotalTokens =
@@ -447,7 +454,7 @@ export function compileProjection(
   let pendingInputTokens = 0;
   let inPlacePinTokens = 0;
   for (const entry of zone4WorkingMaterial) {
-    const tokens = countTokens(formatWorkingEntryForCounting(entry));
+    const tokens = countTokens(renderWorkingEntryText(entry));
     if (entry.kind === "pending_input") {
       pendingInputTokens += tokens;
     } else {

@@ -16,7 +16,7 @@ import {
   type UserTurnGroup,
 } from "../domain/types.js";
 import type { IdGenerator } from "../ports/runtime.js";
-import { formatTurnGroupForCounting } from "./compile.js";
+import { renderTurnGroupText } from "./compile.js";
 
 export interface Stage1CacheEconomics {
   /** Ratio of cache-write cost to cache-read cost (e.g. 25 for Claude 5.x, 12.5 for Claude 4.x). */
@@ -169,9 +169,9 @@ export function formatEffectiveTurnForCounting(
         return ph !== undefined ? { ...r, content: ph } : r;
       }),
     };
-    return formatTurnGroupForCounting(maskedGroup);
+    return renderTurnGroupText(maskedGroup);
   }
-  return formatTurnGroupForCounting(turnGroup);
+  return renderTurnGroupText(turnGroup);
 }
 
 export function planStage1MaskBatch(
@@ -288,7 +288,7 @@ export function planStage1MaskBatch(
       if (!classified) {
         continue;
       }
-      const rawText = formatTurnGroupForCounting(recorded.turnGroup);
+      const rawText = renderTurnGroupText(recorded.turnGroup);
       const originalTokens = countTokens(rawText);
       if (originalTokens < state.budget.minMaskTargetTokens) {
         continue;
