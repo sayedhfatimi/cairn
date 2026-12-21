@@ -18,6 +18,7 @@ import {
   finalizeParsedResponse,
   formatZone1HeaderText,
   formatZone3Section,
+  parseToolArgumentsJson,
 } from "../shared/wire.js";
 
 export const OPENAI_ADAPTER_ID = "openai" as const;
@@ -122,19 +123,6 @@ export interface OpenAIResponsesResponse {
   } | null;
 }
 
-function safeParseJsonArguments(raw: unknown): unknown {
-  if (typeof raw !== "string") {
-    return raw ?? {};
-  }
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return {};
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    return { raw };
-  }
-}
-
 /** Pure inbound parser mapping an OpenAI Responses API JSON reply into cairn canonical turns + telemetry. */
 export function parseOpenAIResponsesResponse(
   response: OpenAIResponsesResponse,
@@ -170,7 +158,7 @@ export function parseOpenAIResponsesResponse(
           kind: "tool_use",
           toolCallId: asToolCallId(callId),
           name: item.name,
-          input: safeParseJsonArguments(item.arguments),
+          input: parseToolArgumentsJson(item.arguments),
         });
       }
     }

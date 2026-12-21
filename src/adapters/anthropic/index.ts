@@ -17,6 +17,7 @@ import {
   finalizeParsedResponse,
   formatZone1HeaderText,
   formatZone3Section,
+  toToolInputObject,
 } from "../shared/wire.js";
 
 export const ANTHROPIC_ADAPTER_ID = "anthropic" as const;
@@ -171,16 +172,6 @@ export function inferAnthropicCacheWriteToReadRatio(modelId: string): number {
   return 12.5;
 }
 
-function normalizeToolInput(input: unknown): Record<string, unknown> {
-  if (typeof input === "object" && input !== null && !Array.isArray(input)) {
-    return input as Record<string, unknown>;
-  }
-  if (input === undefined) {
-    return {};
-  }
-  return { value: input };
-}
-
 function appendOrCoalesce(
   messages: {
     role: "user" | "assistant";
@@ -323,7 +314,7 @@ export class AnthropicMessagesAdapter
                 type: "tool_use",
                 id: use.toolCallId,
                 name: use.name,
-                input: normalizeToolInput(use.input),
+                input: toToolInputObject(use.input, { undefinedAsEmpty: true }),
               });
             }
             appendOrCoalesce(rawMessages, "assistant", assistantBlocks);

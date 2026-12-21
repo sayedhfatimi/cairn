@@ -18,6 +18,7 @@ import {
   finalizeParsedResponse,
   formatZone1HeaderText,
   formatZone3Section,
+  parseToolArgumentsJson,
 } from "../shared/wire.js";
 
 export const OPENAI_CHAT_ADAPTER_ID = "openai-chat" as const;
@@ -97,17 +98,6 @@ export interface OpenAIChatCompletionsResponse {
   } | null;
 }
 
-function safeParseToolArgs(raw: unknown): unknown {
-  if (typeof raw !== "string") return raw ?? {};
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return {};
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    return { raw };
-  }
-}
-
 /** Pure inbound parser mapping an OpenAI Chat Completions JSON reply into cairn canonical turns + telemetry. */
 export function parseOpenAIChatResponse(
   response: OpenAIChatCompletionsResponse,
@@ -144,7 +134,7 @@ export function parseOpenAIChatResponse(
       kind: "tool_use",
       toolCallId: asToolCallId(callId),
       name,
-      input: safeParseToolArgs(call?.function?.arguments),
+      input: parseToolArgumentsJson(call?.function?.arguments),
     });
   }
 

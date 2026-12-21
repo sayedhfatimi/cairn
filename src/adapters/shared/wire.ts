@@ -19,6 +19,7 @@ import {
   type UsageTelemetry,
   type Zone3Survivors,
 } from "../../core/index.js";
+import { isJsonObject } from "./store.js";
 
 /** Zone 1 text: the system prompt, then the standing rules (one per line) when present. */
 export function formatZone1HeaderText(header: HarnessHeader): string {
@@ -116,4 +117,40 @@ export function finalizeParsedResponse(
       ? { stopReason: parts.stopReason }
       : {}),
   });
+}
+
+/**
+ * Decodes vendor tool-call arguments: non-strings pass through (`null`/`undefined` → `{}`),
+ * blank strings → `{}`, valid JSON → its value, anything else → `{ raw }` with the
+ * untrimmed original.
+ */
+export function parseToolArgumentsJson(raw: unknown): unknown {
+  if (typeof raw !== "string") {
+    return raw ?? {};
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return {};
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return { raw };
+  }
+}
+
+/**
+ * Wraps a canonical tool input as the JSON object the wire requires: objects pass through,
+ * anything else becomes `{ value: input }`. With `undefinedAsEmpty`, `undefined` becomes
+ * `{}` (Anthropic) instead of `{ value: undefined }` (Gemini); both encode as `{}`.
+ */
+export function toToolInputObject(
+  input: unknown,
+  options: { readonly undefinedAsEmpty: boolean },
+): Record<string, unknown> {
+  if (isJsonObject(input)) {
+    return input;
+  }
+  if (options.undefinedAsEmpty && input === undefined) {
+    return {};
+  }
+  return { value: input };
 }

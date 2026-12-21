@@ -17,6 +17,7 @@ import {
   finalizeParsedResponse,
   formatZone1HeaderText,
   formatZone3Section,
+  toToolInputObject,
 } from "../shared/wire.js";
 
 export const GEMINI_ADAPTER_ID = "gemini" as const;
@@ -183,13 +184,6 @@ export interface GeminiAdapterOptions {
   readonly countTokens?: (text: string) => number | Promise<number>;
 }
 
-function normalizeArgs(input: unknown): Record<string, unknown> {
-  if (typeof input === "object" && input !== null && !Array.isArray(input)) {
-    return input as Record<string, unknown>;
-  }
-  return { value: input };
-}
-
 function pushOrCoalesceContent(
   contents: { role: "user" | "model"; parts: GeminiPart[] }[],
   role: "user" | "model",
@@ -301,7 +295,9 @@ export class GeminiGenerateContentAdapter
                 functionCall: {
                   id: use.toolCallId,
                   name: use.name,
-                  args: normalizeArgs(use.input),
+                  args: toToolInputObject(use.input, {
+                    undefinedAsEmpty: false,
+                  }),
                 },
                 ...(thoughtSignature !== undefined ? { thoughtSignature } : {}),
               });
