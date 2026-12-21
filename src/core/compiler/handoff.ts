@@ -17,6 +17,11 @@ import type { CanonicalSessionState } from "../domain/state.js";
 import { CAIRN_SCHEMA_VERSION } from "../domain/types.js";
 import type { IdGenerator } from "../ports/runtime.js";
 import { nextEventBase } from "./event-base.js";
+import {
+  selectActiveLessons,
+  selectActiveStubs,
+  sortedByCreatedSeq,
+} from "./selectors.js";
 import { handoffSourceTaskId } from "./source-task.js";
 
 export interface HandoffFilter {
@@ -44,39 +49,31 @@ export function exportHandoff(
   const pinIdSet =
     filter.pinIds !== undefined ? new Set<PinId>(filter.pinIds) : null;
 
-  const activePins = [...state.pins.values()]
-    .filter(
-      (p) =>
-        p.status === "active" && (pinIdSet === null || pinIdSet.has(p.pinId)),
-    )
-    .sort((a, b) => a.createdSeq - b.createdSeq)
-    .map((p) => ({
-      pinId: p.pinId,
-      kind: p.kind,
-      content: p.content,
-      provenance: deepClone(p.provenance),
-    }));
+  const activePins = sortedByCreatedSeq(
+    state.pins.values(),
+    (p) =>
+      p.status === "active" && (pinIdSet === null || pinIdSet.has(p.pinId)),
+  ).map((p) => ({
+    pinId: p.pinId,
+    kind: p.kind,
+    content: p.content,
+    provenance: deepClone(p.provenance),
+  }));
 
   const activeLessons = includeLessons
-    ? [...state.lessons.values()]
-        .filter((l) => l.status === "active")
-        .sort((a, b) => a.createdSeq - b.createdSeq)
-        .map((l) => ({
-          lessonId: l.lessonId,
-          content: l.content,
-        }))
+    ? selectActiveLessons(state).map((l) => ({
+        lessonId: l.lessonId,
+        content: l.content,
+      }))
     : [];
 
   const taskStubs = includeStubs
-    ? [...state.stubs.values()]
-        .filter((s) => s.status === "active")
-        .sort((a, b) => a.createdSeq - b.createdSeq)
-        .map((s) => ({
-          stubId: s.stubId,
-          outcome: s.outcome,
-          summaryLine: s.summaryLine,
-          archiveRefs: [...s.archiveRefs],
-        }))
+    ? selectActiveStubs(state).map((s) => ({
+        stubId: s.stubId,
+        outcome: s.outcome,
+        summaryLine: s.summaryLine,
+        archiveRefs: [...s.archiveRefs],
+      }))
     : [];
 
   const livingPlan =

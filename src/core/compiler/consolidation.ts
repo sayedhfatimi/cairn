@@ -17,6 +17,7 @@ import type { ConsolidationDiff } from "../ports/governance.js";
 import type { IdGenerator } from "../ports/runtime.js";
 import type { ConsolidationDraft } from "../ports/summarization.js";
 import { nextEventBase } from "./event-base.js";
+import { sortedByCreatedSeq } from "./selectors.js";
 import {
   CONSOLIDATION_SOURCE_TASK_ID,
   resolveSourceTaskId,
@@ -33,19 +34,19 @@ export function buildConsolidationDiff(
     }
   }
 
-  const beforePins = [...state.pins.values()]
-    .filter(
-      (p) =>
-        p.status === "active" &&
-        p.placement === "consolidated" &&
-        sourcePinSet.has(p.pinId),
-    )
-    .sort((a, b) => a.createdSeq - b.createdSeq);
+  const beforePins = sortedByCreatedSeq(
+    state.pins.values(),
+    (p) =>
+      p.status === "active" &&
+      p.placement === "consolidated" &&
+      sourcePinSet.has(p.pinId),
+  );
 
   const rolledUpSet = new Set<StubId>(draft.rangeStub?.rolledUpStubIds ?? []);
-  const beforeStubs = [...state.stubs.values()]
-    .filter((s) => s.status === "active" && rolledUpSet.has(s.stubId))
-    .sort((a, b) => a.createdSeq - b.createdSeq);
+  const beforeStubs = sortedByCreatedSeq(
+    state.stubs.values(),
+    (s) => s.status === "active" && rolledUpSet.has(s.stubId),
+  );
 
   return { beforePins, beforeStubs, draft };
 }

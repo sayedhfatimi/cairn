@@ -6,6 +6,8 @@ import type { CanonicalSessionState } from "../domain/state.js";
 import type { EpistemicAuthority } from "../domain/types.js";
 import type { IdGenerator } from "../ports/runtime.js";
 import { nextEventBase } from "./event-base.js";
+import { selectPendingProposals, sortedByCreatedSeq } from "./selectors.js";
+import { isActiveInPlacePin } from "./working-view.js";
 
 export interface PlanCloseTaskInput {
   readonly state: CanonicalSessionState;
@@ -36,19 +38,9 @@ export function planCloseTask(input: PlanCloseTaskInput): PlanCloseTaskResult {
     throw new InvariantViolationError(`Unknown active task "${activeTaskId}".`);
   }
 
-  const promotedPinIds = [...state.pins.values()]
-    .filter(
-      (p) =>
-        p.status === "active" &&
-        p.placement === "in-place" &&
-        p.createdTaskId === activeTaskId,
-    )
-    .sort((a, b) => a.createdSeq - b.createdSeq)
-    .map((p) => p.pinId);
-
-  const pendingProposals = [...state.proposals.values()]
-    .filter((p) => p.status === "proposed")
-    .sort((a, b) => a.createdSeq - b.createdSeq);
+  const promotedPinIds = sortedByCreatedSeq(state.pins.values(), (p) =>
+    isActiveInPlacePin(p, activeTaskId),
+  ).map((p) => p.pinId);
 
   const defaultLabel =
     task.title !== undefined && task.title.trim().length > 0
@@ -70,5 +62,9 @@ export function planCloseTask(input: PlanCloseTaskInput): PlanCloseTaskResult {
     ...(input.actor !== undefined ? { actor: input.actor } : {}),
   };
 
-  return { event, promotedPinIds, pendingProposals };
+  return {
+    event,
+    promotedPinIds,
+    pendingProposals: selectPendingProposals(state),
+  };
 }

@@ -15,6 +15,13 @@ import type {
   ControllerMode,
 } from "../domain/types.js";
 import {
+  selectActiveConsolidatedPins,
+  selectActiveLessons,
+  selectActiveStubs,
+  selectPendingProposals,
+  sortedByCreatedSeq,
+} from "./selectors.js";
+import {
   collectCompactedTurnIds,
   collectStage1Masks,
   renderMaskedTurnText,
@@ -138,33 +145,20 @@ export function inspectSession(
       ? (state.tasks.get(state.activeTaskId) ?? null)
       : null;
 
-  const consolidatedPins: Pin[] = [];
-  const inPlacePins: Pin[] = [];
-  for (const pin of state.pins.values()) {
-    if (pin.status !== "active") continue;
-    if (pin.placement === "consolidated") {
-      consolidatedPins.push(pin);
-    } else if (
+  const consolidatedPins = selectActiveConsolidatedPins(state);
+  // In-place pins of the active task (any non-consolidated placement, as before).
+  const inPlacePins = sortedByCreatedSeq(
+    state.pins.values(),
+    (pin) =>
+      pin.status === "active" &&
+      pin.placement !== "consolidated" &&
       state.activeTaskId !== null &&
-      pin.createdTaskId === state.activeTaskId
-    ) {
-      inPlacePins.push(pin);
-    }
-  }
-  consolidatedPins.sort((a, b) => a.createdSeq - b.createdSeq);
-  inPlacePins.sort((a, b) => a.createdSeq - b.createdSeq);
+      pin.createdTaskId === state.activeTaskId,
+  );
 
-  const activeLessons = [...state.lessons.values()]
-    .filter((l) => l.status === "active")
-    .sort((a, b) => a.createdSeq - b.createdSeq);
-
-  const activeStubs = [...state.stubs.values()]
-    .filter((s) => s.status === "active")
-    .sort((a, b) => a.createdSeq - b.createdSeq);
-
-  const pendingProposals = [...state.proposals.values()]
-    .filter((p) => p.status === "proposed")
-    .sort((a, b) => a.createdSeq - b.createdSeq);
+  const activeLessons = selectActiveLessons(state);
+  const activeStubs = selectActiveStubs(state);
+  const pendingProposals = selectPendingProposals(state);
 
   const cumulativeUsage = summarizeCumulativeUsage(state);
   const activeTaskEstimatedTokens =

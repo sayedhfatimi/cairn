@@ -43,6 +43,12 @@ import {
   renderZone1Text,
   renderZone2Text,
 } from "./render.js";
+import {
+  selectActiveConsolidatedPins,
+  selectActiveLessons,
+  selectActiveStubs,
+  sortedByCreatedSeq,
+} from "./selectors.js";
 import type { SyncTokenCounter } from "./token-counter.js";
 import {
   applyStage1MasksForTurn,
@@ -142,17 +148,9 @@ function applyMaskOverlayToTurnGroup(
 }
 
 function buildZone3(state: CanonicalSessionState): Zone3Survivors | null {
-  const activePins = [...state.pins.values()]
-    .filter((p) => p.status === "active" && p.placement === "consolidated")
-    .sort((a, b) => a.createdSeq - b.createdSeq);
-
-  const activeLessons = [...state.lessons.values()]
-    .filter((l) => l.status === "active")
-    .sort((a, b) => a.createdSeq - b.createdSeq);
-
-  const taskStubs = [...state.stubs.values()]
-    .filter((s) => s.status === "active")
-    .sort((a, b) => a.createdSeq - b.createdSeq);
+  const activePins = selectActiveConsolidatedPins(state);
+  const activeLessons = selectActiveLessons(state);
+  const taskStubs = selectActiveStubs(state);
 
   if (
     activePins.length === 0 &&
@@ -432,10 +430,10 @@ function zone4PressureAdvisory(
   ) {
     return null;
   }
-  const activeModelPinIds = [...state.pins.values()]
-    .filter((p) => p.status === "active" && p.authority === "model_autonomous")
-    .sort((a, b) => a.createdSeq - b.createdSeq)
-    .map((p) => p.pinId);
+  const activeModelPinIds = sortedByCreatedSeq(
+    state.pins.values(),
+    (p) => p.status === "active" && p.authority === "model_autonomous",
+  ).map((p) => p.pinId);
   const actionHint =
     state.controllerMode === "autonomous"
       ? `save durable cross-phase facts or contracts with ${CAIRN_TOOL_NAMES.pin} (or update/remove rolling status pins with ${CAIRN_TOOL_NAMES.supersedePin} / ${CAIRN_TOOL_NAMES.unpin} instead of stacking duplicates) and call ${CAIRN_TOOL_NAMES.closeTask} with a concise stub to prune working history losslessly`

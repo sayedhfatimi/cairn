@@ -16,6 +16,10 @@ import {
 import type { CanonicalSessionState } from "../domain/state.js";
 import type { IdGenerator } from "../ports/runtime.js";
 import type { ConsolidationDraft } from "../ports/summarization.js";
+import {
+  selectActiveConsolidatedPins,
+  selectActiveStubs,
+} from "./selectors.js";
 
 // Internal (not on the compiler barrel): pure planning steps of ContextSession's
 // governance operations (proposal approval, pin consolidation). The session keeps the
@@ -131,9 +135,7 @@ export function selectConsolidationSources(
   state: CanonicalSessionState,
   includeStubs: boolean,
 ): ConsolidationSources {
-  const activePins = [...state.pins.values()]
-    .filter((p) => p.status === "active" && p.placement === "consolidated")
-    .sort((a, b) => a.createdSeq - b.createdSeq);
+  const activePins = selectActiveConsolidatedPins(state);
 
   if (activePins.length === 0) {
     throw new InvariantViolationError(
@@ -144,10 +146,7 @@ export function selectConsolidationSources(
   if (!includeStubs) {
     return { activePins };
   }
-  const activeStubs = [...state.stubs.values()]
-    .filter((s) => s.status === "active")
-    .sort((a, b) => a.createdSeq - b.createdSeq);
-  return { activePins, activeStubs };
+  return { activePins, activeStubs: selectActiveStubs(state) };
 }
 
 /** The draft to diff and commit: without stubs, any `rangeStub` the summarizer returned is dropped. */
