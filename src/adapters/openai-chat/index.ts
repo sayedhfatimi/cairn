@@ -8,6 +8,7 @@ import {
   type RequestProjection,
   renderZone2Text,
   type TextBlock,
+  type ToolExchangeGroup,
   type ToolUseBlock,
   type UsageTelemetry,
 } from "../../core/index.js";
@@ -190,6 +191,36 @@ function systemSectionTexts(projection: RequestProjection): string[] {
   return systemSections;
 }
 
+/** A tool exchange as one assistant message with tool_calls, then one tool message per result. */
+function toolExchangeMessages(group: ToolExchangeGroup): OpenAIChatMessage[] {
+  const preamble =
+    group.assistantPreamble !== undefined && group.assistantPreamble.length > 0
+      ? joinTextBlocks(group.assistantPreamble)
+      : null;
+  const messages: OpenAIChatMessage[] = [
+    {
+      role: "assistant",
+      content: preamble,
+      tool_calls: group.toolUses.map((u) => ({
+        id: u.toolCallId,
+        type: "function",
+        function: {
+          name: u.name,
+          arguments: canonicalStringify(u.input ?? {}),
+        },
+      })),
+    },
+  ];
+  for (const result of group.toolResults) {
+    messages.push({
+      role: "tool",
+      tool_call_id: result.toolCallId,
+      content: result.content,
+    });
+  }
+  return messages;
+}
+
 export class OpenAIChatCompletionsAdapter
   implements
     ProviderAdapter<OpenAIChatCompletionsRequest, OpenAIChatCompletionsResponse>
@@ -236,10 +267,7 @@ export class OpenAIChatCompletionsAdapter
 
     visitZone4(projection.zone4WorkingMaterial, {
       userTurn: (group) => {
-        messages.push({
-          role: "user",
-          content: joinTextBlocks(group.content),
-        });
+        messages.push({ role: "user", content: joinTextBlocks(group.content) });
       },
       assistantTurn: (group) => {
         messages.push({
@@ -248,36 +276,10 @@ export class OpenAIChatCompletionsAdapter
         });
       },
       toolExchange: (group) => {
-        const preamble =
-          group.assistantPreamble !== undefined &&
-          group.assistantPreamble.length > 0
-            ? joinTextBlocks(group.assistantPreamble)
-            : null;
-        messages.push({
-          role: "assistant",
-          content: preamble,
-          tool_calls: group.toolUses.map((u) => ({
-            id: u.toolCallId,
-            type: "function",
-            function: {
-              name: u.name,
-              arguments: canonicalStringify(u.input ?? {}),
-            },
-          })),
-        });
-        for (const result of group.toolResults) {
-          messages.push({
-            role: "tool",
-            tool_call_id: result.toolCallId,
-            content: result.content,
-          });
-        }
+        messages.push(...toolExchangeMessages(group));
       },
       pendingInput: (content) => {
-        messages.push({
-          role: "user",
-          content: joinTextBlocks(content),
-        });
+        messages.push({ role: "user", content: joinTextBlocks(content) });
       },
       renderedEntry: (text) => {
         messages.push({ role: "user", content: text });

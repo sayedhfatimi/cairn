@@ -8,6 +8,7 @@ import {
   type RequestProjection,
   renderZone2Text,
   type TextBlock,
+  type ToolExchangeGroup,
   type ToolUseBlock,
   type UsageTelemetry,
 } from "../../core/index.js";
@@ -210,6 +211,57 @@ function developerMessage(text: string): OpenAIDeveloperMessageItem {
   };
 }
 
+function userMessage(content: readonly TextBlock[]): OpenAIUserMessageItem {
+  return {
+    type: "message",
+    role: "user",
+    content: content.map((b) => ({
+      type: "input_text",
+      text: b.text,
+    })),
+  };
+}
+
+function assistantMessage(
+  content: readonly TextBlock[],
+): OpenAIAssistantMessageItem {
+  return {
+    type: "message",
+    role: "assistant",
+    content: content.map((b) => ({
+      type: "output_text",
+      text: b.text,
+    })),
+  };
+}
+
+/** A tool exchange as its optional preamble message, the function_calls, then the outputs. */
+function toolExchangeItems(group: ToolExchangeGroup): OpenAIInputItem[] {
+  const items: OpenAIInputItem[] = [];
+  if (
+    group.assistantPreamble !== undefined &&
+    group.assistantPreamble.length > 0
+  ) {
+    items.push(assistantMessage(group.assistantPreamble));
+  }
+  for (const use of group.toolUses) {
+    items.push({
+      type: "function_call",
+      call_id: use.toolCallId,
+      name: use.name,
+      arguments: canonicalStringify(use.input ?? {}),
+    });
+  }
+  for (const result of group.toolResults) {
+    items.push({
+      type: "function_call_output",
+      call_id: result.toolCallId,
+      output: result.content,
+    });
+  }
+  return items;
+}
+
 export class OpenAIResponsesAdapter
   implements ProviderAdapter<OpenAIResponsesRequest, OpenAIResponsesResponse>
 {
@@ -253,64 +305,16 @@ export class OpenAIResponsesAdapter
     // Zone 4 working material items
     visitZone4(projection.zone4WorkingMaterial, {
       userTurn: (group) => {
-        input.push({
-          type: "message",
-          role: "user",
-          content: group.content.map((b) => ({
-            type: "input_text",
-            text: b.text,
-          })),
-        });
+        input.push(userMessage(group.content));
       },
       assistantTurn: (group) => {
-        input.push({
-          type: "message",
-          role: "assistant",
-          content: group.content.map((b) => ({
-            type: "output_text",
-            text: b.text,
-          })),
-        });
+        input.push(assistantMessage(group.content));
       },
       toolExchange: (group) => {
-        if (
-          group.assistantPreamble !== undefined &&
-          group.assistantPreamble.length > 0
-        ) {
-          input.push({
-            type: "message",
-            role: "assistant",
-            content: group.assistantPreamble.map((b) => ({
-              type: "output_text",
-              text: b.text,
-            })),
-          });
-        }
-        for (const use of group.toolUses) {
-          input.push({
-            type: "function_call",
-            call_id: use.toolCallId,
-            name: use.name,
-            arguments: canonicalStringify(use.input ?? {}),
-          });
-        }
-        for (const result of group.toolResults) {
-          input.push({
-            type: "function_call_output",
-            call_id: result.toolCallId,
-            output: result.content,
-          });
-        }
+        input.push(...toolExchangeItems(group));
       },
       pendingInput: (content) => {
-        input.push({
-          type: "message",
-          role: "user",
-          content: content.map((b) => ({
-            type: "input_text",
-            text: b.text,
-          })),
-        });
+        input.push(userMessage(content));
       },
       renderedEntry: (text) => {
         input.push({

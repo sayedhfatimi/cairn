@@ -274,9 +274,14 @@ function buildMessages(
       );
     },
     toolExchange: (group) => {
-      const assistantBlocks: AnthropicContentBlock[] = [
-        ...nonEmptyTextBlocks(group.assistantPreamble ?? []),
-      ];
+      const assistantBlocks: AnthropicContentBlock[] = [];
+      if (group.assistantPreamble !== undefined) {
+        for (const b of group.assistantPreamble) {
+          if (b.text.length > 0) {
+            assistantBlocks.push({ type: "text", text: b.text });
+          }
+        }
+      }
       for (const use of group.toolUses) {
         assistantBlocks.push({
           type: "tool_use",

@@ -392,7 +392,12 @@ export class GeminiGenerateContentAdapter
     readonly responseParts: GeminiPart[];
   } {
     const nameById = new Map<string, string>();
-    const modelParts: GeminiPart[] = textParts(group.assistantPreamble ?? []);
+    const modelParts: GeminiPart[] = [];
+    if (group.assistantPreamble !== undefined) {
+      for (const b of group.assistantPreamble) {
+        modelParts.push({ text: b.text });
+      }
+    }
     const hasAnyRealSig = group.toolUses.some(
       (u) =>
         readThoughtSignature(u.providerMetadata?.thoughtSignature) !==
