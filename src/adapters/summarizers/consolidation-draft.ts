@@ -18,7 +18,8 @@ export function stripOuterCodeFences(raw: string): string {
   return trimmed;
 }
 
-export function extractJsonObject(raw: string): unknown | null {
+/** The JSON value in a model reply (bare, fenced, or the outermost {...}), or `null`. */
+export function extractJsonObject(raw: string): unknown {
   const cleaned = stripOuterCodeFences(raw);
   try {
     return JSON.parse(cleaned);
