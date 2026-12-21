@@ -154,3 +154,49 @@ export function toToolInputObject(
   }
   return { value: input };
 }
+
+/**
+ * Placeholder user turn prepended when the working material would otherwise open with an
+ * assistant/model turn (Anthropic and Gemini require the first turn to be the user's).
+ */
+export const SESSION_RESUMED_PLACEHOLDER = "[Session context resumed]";
+
+/** A mutable run of same-role wire items, coalesced while a request is being built. */
+export interface RoleRun<TRole extends string, TItem> {
+  readonly role: TRole;
+  items: TItem[];
+}
+
+/**
+ * Appends `items` under `role`, merging into the last run when it has the same role.
+ * Empty `items` are a no-op. `merge` decides the merged order (default: append).
+ */
+export function coalesceByRole<TRole extends string, TItem>(
+  runs: RoleRun<TRole, TItem>[],
+  role: TRole,
+  items: readonly TItem[],
+  merge?: (existing: readonly TItem[], incoming: readonly TItem[]) => TItem[],
+): void {
+  if (items.length === 0) return;
+  const last = runs[runs.length - 1];
+  if (last !== undefined && last.role === role) {
+    if (merge !== undefined) {
+      last.items = merge(last.items, items);
+    } else {
+      last.items.push(...items);
+    }
+    return;
+  }
+  runs.push({ role, items: [...items] });
+}
+
+/** Prepends a `userRole` run holding `placeholder` when the first run has another role. */
+export function ensureLeadingRole<TRole extends string, TItem>(
+  runs: RoleRun<TRole, TItem>[],
+  userRole: TRole,
+  placeholder: TItem,
+): void {
+  if (runs.length > 0 && runs[0]?.role !== userRole) {
+    runs.unshift({ role: userRole, items: [placeholder] });
+  }
+}

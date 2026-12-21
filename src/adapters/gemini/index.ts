@@ -13,10 +13,14 @@ import {
 } from "../../core/index.js";
 import {
   buildUsageTelemetry,
+  coalesceByRole,
+  ensureLeadingRole,
   estimateTokensByChars,
   finalizeParsedResponse,
   formatZone1HeaderText,
   formatZone3Section,
+  type RoleRun,
+  SESSION_RESUMED_PLACEHOLDER,
   toToolInputObject,
 } from "../shared/wire.js";
 
@@ -184,18 +188,17 @@ export interface GeminiAdapterOptions {
   readonly countTokens?: (text: string) => number | Promise<number>;
 }
 
+type GeminiRole = GeminiContent["role"];
+
+/** A user/model content turn under construction, before it is frozen into the request. */
+type MutableGeminiContent = RoleRun<GeminiRole, GeminiPart>;
+
 function pushOrCoalesceContent(
-  contents: { role: "user" | "model"; parts: GeminiPart[] }[],
-  role: "user" | "model",
+  contents: MutableGeminiContent[],
+  role: GeminiRole,
   parts: readonly GeminiPart[],
 ): void {
-  if (parts.length === 0) return;
-  const last = contents[contents.length - 1];
-  if (last !== undefined && last.role === role) {
-    last.parts.push(...parts);
-    return;
-  }
-  contents.push({ role, parts: [...parts] });
+  coalesceByRole(contents, role, parts);
 }
 
 export class GeminiGenerateContentAdapter
@@ -242,7 +245,7 @@ export class GeminiGenerateContentAdapter
       });
     }
 
-    const contents: { role: "user" | "model"; parts: GeminiPart[] }[] = [];
+    const contents: MutableGeminiContent[] = [];
 
     for (const entry of projection.zone4WorkingMaterial) {
       switch (entry.kind) {
@@ -337,12 +340,7 @@ export class GeminiGenerateContentAdapter
     }
 
     // Gemini GenerateContent API requires contents[0].role === "user" when contents is non-empty
-    if (contents.length > 0 && contents[0]?.role === "model") {
-      contents.unshift({
-        role: "user",
-        parts: [{ text: "[Session context resumed]" }],
-      });
-    }
+    ensureLeadingRole(contents, "user", { text: SESSION_RESUMED_PLACEHOLDER });
 
     const tools =
       projection.zone1Header.toolDefinitions !== undefined &&
@@ -364,7 +362,7 @@ export class GeminiGenerateContentAdapter
       model: this.modelId,
       systemInstruction: { parts: systemParts },
       ...(tools !== undefined ? { tools } : {}),
-      contents,
+      contents: contents.map((c) => ({ role: c.role, parts: c.items })),
       ...(this.maxOutputTokens !== undefined
         ? { generationConfig: { maxOutputTokens: this.maxOutputTokens } }
         : {}),

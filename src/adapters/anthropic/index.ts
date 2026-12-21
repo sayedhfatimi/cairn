@@ -13,10 +13,14 @@ import {
 } from "../../core/index.js";
 import {
   buildUsageTelemetry,
+  coalesceByRole,
+  ensureLeadingRole,
   estimateTokensByChars,
   finalizeParsedResponse,
   formatZone1HeaderText,
   formatZone3Section,
+  type RoleRun,
+  SESSION_RESUMED_PLACEHOLDER,
   toToolInputObject,
 } from "../shared/wire.js";
 
@@ -172,41 +176,39 @@ export function inferAnthropicCacheWriteToReadRatio(modelId: string): number {
   return 12.5;
 }
 
+type AnthropicRole = AnthropicMessage["role"];
+
+/** A user/assistant message under construction, before it is frozen into the request. */
+type MutableAnthropicMessage = RoleRun<AnthropicRole, AnthropicContentBlock>;
+
+/** Anthropic requires tool_result blocks to precede any trailing text blocks in a user message. */
+function mergeUserBlocks(
+  existing: readonly AnthropicContentBlock[],
+  incoming: readonly AnthropicContentBlock[],
+): AnthropicContentBlock[] {
+  const existingToolResults = existing.filter((b) => b.type === "tool_result");
+  const existingNonTool = existing.filter((b) => b.type !== "tool_result");
+  const incomingToolResults = incoming.filter((b) => b.type === "tool_result");
+  const incomingNonTool = incoming.filter((b) => b.type !== "tool_result");
+  return [
+    ...existingToolResults,
+    ...incomingToolResults,
+    ...existingNonTool,
+    ...incomingNonTool,
+  ];
+}
+
 function appendOrCoalesce(
-  messages: {
-    role: "user" | "assistant";
-    content: AnthropicContentBlock[];
-  }[],
-  role: "user" | "assistant",
+  messages: MutableAnthropicMessage[],
+  role: AnthropicRole,
   blocks: readonly AnthropicContentBlock[],
 ): void {
-  if (blocks.length === 0) return;
-  const last = messages[messages.length - 1];
-  if (last !== undefined && last.role === role) {
-    if (role === "user") {
-      // Anthropic requires tool_result blocks to precede any trailing text blocks in a user message
-      const existingToolResults = last.content.filter(
-        (b) => b.type === "tool_result",
-      );
-      const existingNonTool = last.content.filter(
-        (b) => b.type !== "tool_result",
-      );
-      const incomingToolResults = blocks.filter(
-        (b) => b.type === "tool_result",
-      );
-      const incomingNonTool = blocks.filter((b) => b.type !== "tool_result");
-      last.content = [
-        ...existingToolResults,
-        ...incomingToolResults,
-        ...existingNonTool,
-        ...incomingNonTool,
-      ];
-    } else {
-      last.content.push(...blocks);
-    }
-    return;
-  }
-  messages.push({ role, content: [...blocks] });
+  coalesceByRole(
+    messages,
+    role,
+    blocks,
+    role === "user" ? mergeUserBlocks : undefined,
+  );
 }
 
 export class AnthropicMessagesAdapter
@@ -275,10 +277,7 @@ export class AnthropicMessagesAdapter
       });
     }
 
-    const rawMessages: {
-      role: "user" | "assistant";
-      content: AnthropicContentBlock[];
-    }[] = [];
+    const rawMessages: MutableAnthropicMessage[] = [];
 
     for (const entry of projection.zone4WorkingMaterial) {
       switch (entry.kind) {
@@ -352,12 +351,10 @@ export class AnthropicMessagesAdapter
     }
 
     // Anthropic Messages API requires messages[0].role === "user" when messages is non-empty
-    if (rawMessages.length > 0 && rawMessages[0]?.role === "assistant") {
-      rawMessages.unshift({
-        role: "user",
-        content: [{ type: "text", text: "[Session context resumed]" }],
-      });
-    }
+    ensureLeadingRole(rawMessages, "user", {
+      type: "text",
+      text: SESSION_RESUMED_PLACEHOLDER,
+    });
 
     const tools: AnthropicToolDefinition[] | undefined =
       projection.zone1Header.toolDefinitions !== undefined &&
@@ -374,7 +371,7 @@ export class AnthropicMessagesAdapter
       max_tokens: this.maxTokens,
       system,
       ...(tools !== undefined ? { tools } : {}),
-      messages: rawMessages,
+      messages: rawMessages.map((m) => ({ role: m.role, content: m.items })),
     };
   }
 
