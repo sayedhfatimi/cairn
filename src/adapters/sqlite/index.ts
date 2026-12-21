@@ -191,7 +191,7 @@ export class SqliteSessionStore implements SessionStore {
             `Expected JSON object for session "${sessionId}" at seq ${row.seq}.`,
           );
         }
-        // Stored lines are trusted as canonical events (shape is not re-validated here).
+        // Stored rows are trusted as canonical events (shape is not re-validated here).
         events.push(parsed as unknown as CanonicalEvent);
       }
       return events;

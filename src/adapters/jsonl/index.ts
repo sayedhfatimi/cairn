@@ -99,8 +99,8 @@ async function writeFileAtomic(
 }
 
 function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
+  return new Promise((wake) => {
+    setTimeout(wake, ms);
   });
 }
 
@@ -257,8 +257,8 @@ export class JsonlSessionStore implements SessionStore {
   ): Promise<T> {
     const prior = this.writeQueues.get(sessionId) ?? Promise.resolve();
     let releaseQueue: (() => void) | undefined;
-    const currentGate = new Promise<void>((res) => {
-      releaseQueue = res;
+    const currentGate = new Promise<void>((release) => {
+      releaseQueue = release;
     });
     this.writeQueues.set(sessionId, currentGate);
 
@@ -291,7 +291,7 @@ export class JsonlSessionStore implements SessionStore {
   }
 
   /**
-   * Retries creating the lock file up to `lockMaxRetries` times, `lockRetryDelayMs` apart.
+   * Tries to create the lock file `lockMaxRetries + 1` times, `lockRetryDelayMs` apart.
    * A contended lock that is stale (`lockStaleMs`) is reclaimed and retried at once, as is
    * one that vanished between attempts; otherwise the attempt waits. Throws on timeout.
    */
