@@ -82,6 +82,44 @@ export interface SerializedCanonicalSessionState {
   readonly lastModelId: string | null;
 }
 
+/*
+ * Drift guard (compile time only). `SerializedCanonicalSessionState` is written out by hand
+ * on purpose: its keys are persisted in snapshot files and must not change by accident.
+ * These checks fail the build when it stops mirroring `CanonicalSessionState` key for key,
+ * with each `ReadonlyMap` field as `SnapshotEntry` tuples and every other field as-is
+ * (`controllerMode` is the only optional key, for legacy snapshots).
+ */
+type SerializedField<T> =
+  T extends ReadonlyMap<infer K, infer V> ? readonly SnapshotEntry<K, V>[] : T;
+type ExpectedSerializedState = {
+  readonly [K in keyof CanonicalSessionState]: SerializedField<
+    CanonicalSessionState[K]
+  >;
+};
+type SameKeys<A, B> = [
+  Exclude<keyof A, keyof B>,
+  Exclude<keyof B, keyof A>,
+] extends [never, never]
+  ? true
+  : false;
+type MutuallyAssignable<A, B> = [A] extends [B]
+  ? [B] extends [A]
+    ? true
+    : false
+  : false;
+type AssertTrue<T extends true> = T;
+type _SerializedStateDriftGuard = [
+  AssertTrue<SameKeys<CanonicalSessionState, SerializedCanonicalSessionState>>,
+  AssertTrue<
+    MutuallyAssignable<
+      SerializedCanonicalSessionState,
+      Omit<ExpectedSerializedState, "controllerMode"> & {
+        readonly controllerMode?: ControllerMode;
+      }
+    >
+  >,
+];
+
 /**
  * Optional folded-state checkpoint stored alongside the immutable append-only event log
  * so `ContextSession.resume()` can replay in O(1 + events since snapshot) time.
