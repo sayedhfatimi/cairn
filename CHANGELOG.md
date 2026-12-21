@@ -2,7 +2,7 @@
 
 All notable changes to `@sayedhfatimi/cairn` are documented in this file.
 
-## Unreleased
+## 0.9.0 (2026-12-21)
 
 ### Core (`@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core`)
 
