@@ -18,6 +18,7 @@ import type {
 } from "./entities.js";
 import { EventSequenceError, InvariantViolationError } from "./errors.js";
 import type {
+  BaseCanonicalEvent,
   BudgetUpdatedEvent,
   CanonicalEvent,
   CompactionRecordedEvent,
@@ -156,6 +157,32 @@ function assertValidInPlacePlacement(
       `${context}: in-place pin must belong to the active task "${String(state.activeTaskId)}" (got "${createdTaskId}").`,
     );
   }
+}
+
+/**
+ * The Living Plan revision that follows `previous` (revision 1 when `previous` is null),
+ * stamped with the event's timestamp and seq. Callers validate content and reason first.
+ */
+function buildNextLivingPlan(
+  previous: LivingPlan | null,
+  spec: Pick<
+    LivingPlan,
+    "content" | "reason" | "sourceTaskId" | "sourceTurnId"
+  >,
+  at: Pick<BaseCanonicalEvent, "timestamp" | "seq">,
+): LivingPlan {
+  return {
+    revision: (previous?.revision ?? 0) + 1,
+    content: spec.content,
+    reason: spec.reason,
+    sourceTaskId: spec.sourceTaskId,
+    ...(spec.sourceTurnId !== undefined
+      ? { sourceTurnId: spec.sourceTurnId }
+      : {}),
+    epistemicStatus: "authoritative",
+    updatedAt: at.timestamp,
+    updatedSeq: at.seq,
+  };
 }
 
 function applyLessonAddition(
@@ -442,19 +469,18 @@ function foldProposalResolved(
     const reason = artifact.editedReason ?? proposal.payload.reason;
     assertNonEmptyString(content, "Approved Living Plan content");
     assertNonEmptyString(reason, "Approved Living Plan reason");
-    const nextRevision = (state.livingPlan?.revision ?? 0) + 1;
-    const nextPlan: LivingPlan = {
-      revision: nextRevision,
-      content,
-      reason,
-      sourceTaskId: proposal.provenance.sourceTaskId,
-      ...(proposal.provenance.sourceTurnId !== undefined
-        ? { sourceTurnId: proposal.provenance.sourceTurnId }
-        : {}),
-      epistemicStatus: "authoritative",
-      updatedAt: event.timestamp,
-      updatedSeq: event.seq,
-    };
+    const nextPlan = buildNextLivingPlan(
+      state.livingPlan,
+      {
+        content,
+        reason,
+        sourceTaskId: proposal.provenance.sourceTaskId,
+        ...(proposal.provenance.sourceTurnId !== undefined
+          ? { sourceTurnId: proposal.provenance.sourceTurnId }
+          : {}),
+      },
+      event,
+    );
     return {
       ...state,
       proposals: nextProposals,
@@ -738,15 +764,16 @@ function foldSessionOpened(
   if (event.initialPlan !== undefined) {
     assertNonEmptyString(event.initialPlan.content, "Initial plan content");
     assertNonEmptyString(event.initialPlan.reason, "Initial plan reason");
-    livingPlan = {
-      revision: 1,
-      content: event.initialPlan.content,
-      reason: event.initialPlan.reason,
-      sourceTaskId: event.initialPlan.sourceTaskId,
-      epistemicStatus: "authoritative",
-      updatedAt: event.timestamp,
-      updatedSeq: event.seq,
-    };
+    // Fields copied one by one: a stray sourceTurnId on a stored initialPlan is dropped.
+    livingPlan = buildNextLivingPlan(
+      null,
+      {
+        content: event.initialPlan.content,
+        reason: event.initialPlan.reason,
+        sourceTaskId: event.initialPlan.sourceTaskId,
+      },
+      event,
+    );
     planHistory.push(livingPlan);
   }
 
@@ -846,19 +873,7 @@ function foldPlanUpdated(
 ): CanonicalSessionState {
   assertNonEmptyString(event.content, "Living Plan content");
   assertNonEmptyString(event.reason, "Living Plan reason");
-  const nextRevision = (state.livingPlan?.revision ?? 0) + 1;
-  const nextPlan: LivingPlan = {
-    revision: nextRevision,
-    content: event.content,
-    reason: event.reason,
-    sourceTaskId: event.sourceTaskId,
-    ...(event.sourceTurnId !== undefined
-      ? { sourceTurnId: event.sourceTurnId }
-      : {}),
-    epistemicStatus: "authoritative",
-    updatedAt: event.timestamp,
-    updatedSeq: event.seq,
-  };
+  const nextPlan = buildNextLivingPlan(state.livingPlan, event, event);
   return {
     ...state,
     livingPlan: nextPlan,
