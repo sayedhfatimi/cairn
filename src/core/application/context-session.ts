@@ -22,7 +22,6 @@ import {
   resolveArchiveContent,
 } from "../compiler/lifecycle.js";
 import {
-  formatEffectiveTurnForCounting,
   formatMaskPlaceholder,
   formatUserTurnMaskPlaceholder,
   type MaskableTurnClassifier,
@@ -39,7 +38,13 @@ import {
   renderZone1Text,
   renderZone2Text,
 } from "../compiler/render.js";
-import { applyStage1Masks } from "../compiler/working-view.js";
+import {
+  collectCompactedTurnIds,
+  collectStage1Masks,
+  hasToolMask,
+  renderMaskedTurnText,
+  uncompactedTurnIds,
+} from "../compiler/working-view.js";
 import type {
   PrefixTelemetry,
   PrepareBlockReason,
@@ -726,39 +731,14 @@ export class ContextSession<TWireRequest = unknown> {
 
     if (state.activeTaskId !== null) {
       const activeTaskId = state.activeTaskId;
-      const masksByTurn = new Map<TurnId, Map<ToolCallId, string>>();
-      const userTurnMasks = new Map<TurnId, string>();
-      for (const batch of state.maskBatches) {
-        if (batch.taskId !== activeTaskId) continue;
-        for (const target of batch.targets) {
-          if (target.targetKind === "user_turn") {
-            userTurnMasks.set(target.turnId, target.placeholder);
-            continue;
-          }
-          if (target.toolCallId === undefined) continue;
-          let map = masksByTurn.get(target.turnId);
-          if (map === undefined) {
-            map = new Map();
-            masksByTurn.set(target.turnId, map);
-          }
-          map.set(target.toolCallId, target.placeholder);
-        }
-      }
+      const masks = collectStage1Masks(state, activeTaskId);
 
       const activeTask = state.tasks.get(activeTaskId);
       if (activeTask !== undefined) {
         for (const turnId of activeTask.turnIds) {
           const rec = state.turns.get(turnId);
           if (rec === undefined) continue;
-          texts.push(
-            renderTurnGroupText(
-              applyStage1Masks(
-                rec.turnGroup,
-                masksByTurn.get(turnId),
-                userTurnMasks.get(turnId),
-              ),
-            ),
-          );
+          texts.push(renderMaskedTurnText(rec.turnGroup, masks, turnId));
         }
       }
 
@@ -835,16 +815,9 @@ export class ContextSession<TWireRequest = unknown> {
     const activeTask = state.tasks.get(activeTaskId);
     if (activeTask === undefined) return;
 
-    const compactedTurnIds = new Set<TurnId>();
-    for (const comp of state.compactions) {
-      if (comp.taskId !== activeTaskId) continue;
-      for (const tid of comp.replacedTurnIds) {
-        compactedTurnIds.add(tid);
-      }
-    }
-
-    const visibleTurnIds = activeTask.turnIds.filter(
-      (tid) => !compactedTurnIds.has(tid),
+    const visibleTurnIds = uncompactedTurnIds(
+      activeTask.turnIds,
+      collectCompactedTurnIds(state, activeTaskId),
     );
     const staleCount = Math.max(
       0,
@@ -852,24 +825,7 @@ export class ContextSession<TWireRequest = unknown> {
     );
     const staleTurnSet = new Set<TurnId>(visibleTurnIds.slice(0, staleCount));
 
-    const existingMasksByTurn = new Map<TurnId, Map<ToolCallId, string>>();
-    const existingUserTurnMasks = new Map<TurnId, string>();
-    for (const batch of state.maskBatches) {
-      if (batch.taskId !== activeTaskId) continue;
-      for (const target of batch.targets) {
-        if (target.targetKind === "user_turn") {
-          existingUserTurnMasks.set(target.turnId, target.placeholder);
-          continue;
-        }
-        if (target.toolCallId === undefined) continue;
-        let map = existingMasksByTurn.get(target.turnId);
-        if (map === undefined) {
-          map = new Map();
-          existingMasksByTurn.set(target.turnId, map);
-        }
-        map.set(target.toolCallId, target.placeholder);
-      }
-    }
+    const existingMasks = collectStage1Masks(state, activeTaskId);
 
     const rawContents: string[] = [];
     const placeholderPairs: (
@@ -890,14 +846,8 @@ export class ContextSession<TWireRequest = unknown> {
     for (const turnId of visibleTurnIds) {
       const rec = state.turns.get(turnId);
       if (rec === undefined) continue;
-      const overlays = existingMasksByTurn.get(turnId);
-      const userPlaceholder = existingUserTurnMasks.get(turnId);
       rawContents.push(
-        formatEffectiveTurnForCounting(
-          rec.turnGroup,
-          overlays,
-          userPlaceholder,
-        ),
+        renderMaskedTurnText(rec.turnGroup, existingMasks, turnId),
       );
 
       if (!staleTurnSet.has(turnId)) {
@@ -907,7 +857,7 @@ export class ContextSession<TWireRequest = unknown> {
       if (rec.turnGroup.kind === "user_turn") {
         if (
           maskableTurnClassifier !== undefined &&
-          userPlaceholder === undefined
+          !existingMasks.userTurnMasks.has(turnId)
         ) {
           const classified = maskableTurnClassifier(rec.turnGroup);
           if (classified) {
@@ -930,7 +880,7 @@ export class ContextSession<TWireRequest = unknown> {
         continue;
       }
       for (const result of rec.turnGroup.toolResults) {
-        if (overlays?.has(result.toolCallId)) continue;
+        if (hasToolMask(existingMasks, turnId, result.toolCallId)) continue;
         rawContents.push(result.content);
         placeholderPairs.push({
           kind: "tool_result",

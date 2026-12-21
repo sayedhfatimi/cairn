@@ -17,7 +17,15 @@ import {
 } from "../domain/types.js";
 import type { IdGenerator } from "../ports/runtime.js";
 import { renderTurnGroupText } from "./render.js";
-import { applyStage1Masks } from "./working-view.js";
+import {
+  applyStage1Masks,
+  collectCompactedTurnIds,
+  collectStage1Masks,
+  hasToolMask,
+  isActiveInPlacePin,
+  renderMaskedTurnText,
+  uncompactedTurnIds,
+} from "./working-view.js";
 
 export interface Stage1CacheEconomics {
   /** Ratio of cache-write cost to cache-read cost (e.g. 25 for Claude 5.x, 12.5 for Claude 4.x). */
@@ -187,16 +195,9 @@ export function planStage1MaskBatch(
   }
 
   // Exclude turns already replaced by Stage-2 compaction in this task
-  const compactedTurnIds = new Set<TurnId>();
-  for (const comp of state.compactions) {
-    if (comp.taskId !== activeTaskId) continue;
-    for (const tid of comp.replacedTurnIds) {
-      compactedTurnIds.add(tid);
-    }
-  }
-
-  const visibleTurnIds = activeTask.turnIds.filter(
-    (tid) => !compactedTurnIds.has(tid),
+  const visibleTurnIds = uncompactedTurnIds(
+    activeTask.turnIds,
+    collectCompactedTurnIds(state, activeTaskId),
   );
   const staleCount = Math.max(
     0,
@@ -204,37 +205,14 @@ export function planStage1MaskBatch(
   );
   const staleTurnIds = visibleTurnIds.slice(0, staleCount);
 
-  // Track already-masked tool outputs and synthetic user turns in this task (and their placeholders for suffix sizing)
-  const alreadyMasked = new Map<TurnId, Set<ToolCallId>>();
-  const existingMasksByTurn = new Map<TurnId, Map<ToolCallId, string>>();
-  const existingUserTurnMasks = new Map<TurnId, string>();
-  for (const batch of state.maskBatches) {
-    if (batch.taskId !== activeTaskId) continue;
-    for (const target of batch.targets) {
-      if (target.targetKind === "user_turn") {
-        existingUserTurnMasks.set(target.turnId, target.placeholder);
-        continue;
-      }
-      if (target.toolCallId === undefined) continue;
-      addToolPair(alreadyMasked, target.turnId, target.toolCallId);
-      let map = existingMasksByTurn.get(target.turnId);
-      if (map === undefined) {
-        map = new Map();
-        existingMasksByTurn.set(target.turnId, map);
-      }
-      map.set(target.toolCallId, target.placeholder);
-    }
-  }
+  // Already-masked tool outputs and synthetic user turns in this task (and their placeholders for suffix sizing)
+  const existingMasks = collectStage1Masks(state, activeTaskId);
 
   // Track pin-protected turns and specific tool outputs (active in-place pins)
   const pinnedWholeTurns = new Set<TurnId>();
   const pinnedToolOutputs = new Map<TurnId, Set<ToolCallId>>();
   for (const pin of state.pins.values()) {
-    if (
-      pin.status !== "active" ||
-      pin.placement !== "in-place" ||
-      pin.createdTaskId !== activeTaskId
-    ) {
+    if (!isActiveInPlacePin(pin, activeTaskId)) {
       continue;
     }
     const { sourceTurnId, toolCallId } = pin.provenance;
@@ -266,7 +244,7 @@ export function planStage1MaskBatch(
     if (recorded.turnGroup.kind === "user_turn") {
       if (
         input.maskableTurnClassifier === undefined ||
-        existingUserTurnMasks.has(turnId)
+        existingMasks.userTurnMasks.has(turnId)
       ) {
         continue;
       }
@@ -331,7 +309,7 @@ export function planStage1MaskBatch(
       const result = recorded.turnGroup.toolResults[resultIdx];
       if (result === undefined) continue;
       if (
-        hasToolPair(alreadyMasked, turnId, result.toolCallId) ||
+        hasToolMask(existingMasks, turnId, result.toolCallId) ||
         hasToolPair(pinnedToolOutputs, turnId, result.toolCallId)
       ) {
         continue;
@@ -419,7 +397,7 @@ export function planStage1MaskBatch(
           const sibling = earliestRec.turnGroup.toolResults[rIdx];
           if (sibling === undefined) continue;
           if (
-            hasToolPair(alreadyMasked, earliestTurnId, sibling.toolCallId) ||
+            hasToolMask(existingMasks, earliestTurnId, sibling.toolCallId) ||
             hasToolPair(
               candidateToolIdsByTurn,
               earliestTurnId,
@@ -443,11 +421,7 @@ export function planStage1MaskBatch(
       const rec = state.turns.get(tid);
       if (rec === undefined) continue;
       const preMaskTurnTokens = countTokens(
-        formatEffectiveTurnForCounting(
-          rec.turnGroup,
-          existingMasksByTurn.get(tid),
-          existingUserTurnMasks.get(tid),
-        ),
+        renderMaskedTurnText(rec.turnGroup, existingMasks, tid),
       );
       rewrittenSuffixTokens += Math.max(
         0,

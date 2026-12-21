@@ -7,14 +7,19 @@ import type {
   Task,
   TaskStub,
 } from "../domain/entities.js";
-import type { SessionId, ToolCallId, TurnId } from "../domain/ids.js";
+import type { SessionId } from "../domain/ids.js";
 import type { CanonicalSessionState } from "../domain/state.js";
 import type {
   ApprovalMode,
   ColdCacheMode,
   ControllerMode,
 } from "../domain/types.js";
-import { formatEffectiveTurnForCounting } from "./masking.js";
+import {
+  collectCompactedTurnIds,
+  collectStage1Masks,
+  renderMaskedTurnText,
+  uncompactedTurnIds,
+} from "./working-view.js";
 
 export interface CumulativeUsageSummary {
   readonly inputTokens: number;
@@ -112,39 +117,19 @@ export function inspectSession(
 
   let activeTaskEstimatedTokens = 0;
   if (activeTask !== null) {
-    const compactedTurnIds = new Set<TurnId>();
+    const compactedTurnIds = collectCompactedTurnIds(state, activeTask.taskId);
     for (const comp of state.compactions) {
       if (comp.taskId !== activeTask.taskId) continue;
-      for (const tid of comp.replacedTurnIds) compactedTurnIds.add(tid);
       activeTaskEstimatedTokens += Math.ceil(comp.summaryText.length / 4);
     }
-    const masksByTurn = new Map<TurnId, Map<ToolCallId, string>>();
-    const userTurnMasks = new Map<TurnId, string>();
-    for (const batch of state.maskBatches) {
-      if (batch.taskId !== activeTask.taskId) continue;
-      for (const target of batch.targets) {
-        if (target.targetKind === "user_turn") {
-          userTurnMasks.set(target.turnId, target.placeholder);
-          continue;
-        }
-        if (target.toolCallId === undefined) continue;
-        let map = masksByTurn.get(target.turnId);
-        if (map === undefined) {
-          map = new Map();
-          masksByTurn.set(target.turnId, map);
-        }
-        map.set(target.toolCallId, target.placeholder);
-      }
-    }
-    for (const tid of activeTask.turnIds) {
-      if (compactedTurnIds.has(tid)) continue;
+    const masks = collectStage1Masks(state, activeTask.taskId);
+    for (const tid of uncompactedTurnIds(
+      activeTask.turnIds,
+      compactedTurnIds,
+    )) {
       const rec = state.turns.get(tid);
       if (rec === undefined) continue;
-      const text = formatEffectiveTurnForCounting(
-        rec.turnGroup,
-        masksByTurn.get(tid),
-        userTurnMasks.get(tid),
-      );
+      const text = renderMaskedTurnText(rec.turnGroup, masks, tid);
       activeTaskEstimatedTokens += Math.ceil(text.length / 4);
     }
     for (const span of state.restoredSpans) {

@@ -1,15 +1,17 @@
 import { InvariantViolationError } from "../domain/errors.js";
 import type { CompactionRecordedEvent } from "../domain/events.js";
-import {
-  asCompactionId,
-  asEventId,
-  type ToolCallId,
-  type TurnId,
-} from "../domain/ids.js";
+import { asCompactionId, asEventId, type TurnId } from "../domain/ids.js";
 import type { CanonicalSessionState } from "../domain/state.js";
 import { type AtomicTurnGroup, CAIRN_SCHEMA_VERSION } from "../domain/types.js";
 import type { IdGenerator } from "../ports/runtime.js";
-import { applyStage1Masks } from "./working-view.js";
+import {
+  applyStage1MasksForTurn,
+  collectCompactedTurnIds,
+  collectStage1Masks,
+  compactionAnchorSeq,
+  isActiveInPlacePin,
+  uncompactedTurnIds,
+} from "./working-view.js";
 
 export interface CompactionSpan {
   readonly turnIds: readonly TurnId[];
@@ -28,44 +30,17 @@ export function planStage2CompactionSpans(
     return [];
   }
 
-  const replacedTurnIds = new Set<TurnId>();
-  for (const comp of state.compactions) {
-    if (comp.taskId !== activeTaskId) continue;
-    for (const tid of comp.replacedTurnIds) {
-      replacedTurnIds.add(tid);
-    }
-  }
+  const replacedTurnIds = collectCompactedTurnIds(state, activeTaskId);
 
-  // Build Stage-1 mask maps so summarizer receives already-masked payloads
-  const masksByTurn = new Map<TurnId, Map<ToolCallId, string>>();
-  const userTurnMasks = new Map<TurnId, string>();
-  for (const batch of state.maskBatches) {
-    if (batch.taskId !== activeTaskId) continue;
-    for (const target of batch.targets) {
-      if (target.targetKind === "user_turn") {
-        userTurnMasks.set(target.turnId, target.placeholder);
-        continue;
-      }
-      if (target.toolCallId === undefined) continue;
-      let map = masksByTurn.get(target.turnId);
-      if (map === undefined) {
-        map = new Map();
-        masksByTurn.set(target.turnId, map);
-      }
-      map.set(target.toolCallId, target.placeholder);
-    }
-  }
+  // Stage-1 masks, so the summarizer receives already-masked payloads
+  const masks = collectStage1Masks(state, activeTaskId);
 
   // Gather active in-place pins, restored spans, and prior compactions as chronological
   // barriers so Stage-2 compaction never merges turns across an intermediate Zone 4 entry.
   const pinnedTurnIds = new Set<TurnId>();
   const barrierSeqs: number[] = [];
   for (const pin of state.pins.values()) {
-    if (
-      pin.status !== "active" ||
-      pin.placement !== "in-place" ||
-      pin.createdTaskId !== activeTaskId
-    ) {
+    if (!isActiveInPlacePin(pin, activeTaskId)) {
       continue;
     }
     barrierSeqs.push(pin.createdSeq);
@@ -80,19 +55,11 @@ export function planStage2CompactionSpans(
   }
   for (const comp of state.compactions) {
     if (comp.taskId !== activeTaskId) continue;
-    let earliestSeq = comp.createdSeq;
-    for (const tid of comp.replacedTurnIds) {
-      const rec = state.turns.get(tid);
-      if (rec !== undefined && rec.seq < earliestSeq) {
-        earliestSeq = rec.seq;
-      }
-    }
-    barrierSeqs.push(earliestSeq);
+    barrierSeqs.push(compactionAnchorSeq(state, comp));
   }
   barrierSeqs.sort((a, b) => a - b);
 
-  const visibleTurns = activeTask.turnIds
-    .filter((tid) => !replacedTurnIds.has(tid))
+  const visibleTurns = uncompactedTurnIds(activeTask.turnIds, replacedTurnIds)
     .map((tid) => state.turns.get(tid))
     .filter((rec): rec is NonNullable<typeof rec> => rec !== undefined)
     .sort((a, b) => a.seq - b.seq);
@@ -140,10 +107,10 @@ export function planStage2CompactionSpans(
 
     currentIds.push(recorded.turnGroup.turnId);
     currentTurns.push(
-      applyStage1Masks(
+      applyStage1MasksForTurn(
         recorded.turnGroup,
-        masksByTurn.get(recorded.turnGroup.turnId),
-        userTurnMasks.get(recorded.turnGroup.turnId),
+        masks,
+        recorded.turnGroup.turnId,
       ),
     );
     prevSeq = recorded.seq;

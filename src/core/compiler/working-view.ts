@@ -1,5 +1,8 @@
-import type { ToolCallId } from "../domain/ids.js";
+import type { CompactionRecord, MaskTarget, Pin } from "../domain/entities.js";
+import type { TaskId, ToolCallId, TurnId } from "../domain/ids.js";
+import type { CanonicalSessionState } from "../domain/state.js";
 import type { AtomicTurnGroup } from "../domain/types.js";
+import { renderTurnGroupText } from "./render.js";
 
 // Internal: the active task's working view (what Zone 4 shows of it after Stage-1 masks and
 // Stage-2 compactions). Not re-exported from the compiler barrel.
@@ -44,4 +47,117 @@ export function applyStage1Masks(
     return { ...result, content: placeholderText(mask) };
   });
   return applied ? { ...group, toolResults } : group;
+}
+
+/** Stage-1 masks of one task, keyed by turn (later batches win for the same target). */
+export interface Stage1Masks {
+  readonly toolMasks: ReadonlyMap<TurnId, ReadonlyMap<ToolCallId, MaskTarget>>;
+  readonly userTurnMasks: ReadonlyMap<TurnId, MaskTarget>;
+}
+
+/** Collects the Stage-1 mask targets of `taskId`'s batches, in batch order. */
+export function collectStage1Masks(
+  state: CanonicalSessionState,
+  taskId: TaskId,
+): Stage1Masks {
+  const toolMasks = new Map<TurnId, Map<ToolCallId, MaskTarget>>();
+  const userTurnMasks = new Map<TurnId, MaskTarget>();
+  for (const batch of state.maskBatches) {
+    if (batch.taskId !== taskId) continue;
+    for (const target of batch.targets) {
+      if (target.targetKind === "user_turn") {
+        userTurnMasks.set(target.turnId, target);
+        continue;
+      }
+      if (target.toolCallId === undefined) continue;
+      let turnMasks = toolMasks.get(target.turnId);
+      if (turnMasks === undefined) {
+        turnMasks = new Map();
+        toolMasks.set(target.turnId, turnMasks);
+      }
+      turnMasks.set(target.toolCallId, target);
+    }
+  }
+  return { toolMasks, userTurnMasks };
+}
+
+/** True when `toolCallId`'s output in `turnId` already carries a Stage-1 mask. */
+export function hasToolMask(
+  masks: Stage1Masks,
+  turnId: TurnId,
+  toolCallId: ToolCallId,
+): boolean {
+  return masks.toolMasks.get(turnId)?.has(toolCallId) ?? false;
+}
+
+/** Applies `masks` to `group` (recorded as `turnId`). */
+export function applyStage1MasksForTurn(
+  group: AtomicTurnGroup,
+  masks: Stage1Masks,
+  turnId: TurnId,
+): AtomicTurnGroup {
+  return applyStage1Masks(
+    group,
+    masks.toolMasks.get(turnId),
+    masks.userTurnMasks.get(turnId),
+  );
+}
+
+/** Text of `group` (recorded as `turnId`) as Zone 4 shows it after Stage-1 masks. */
+export function renderMaskedTurnText(
+  group: AtomicTurnGroup,
+  masks: Stage1Masks,
+  turnId: TurnId,
+): string {
+  return renderTurnGroupText(applyStage1MasksForTurn(group, masks, turnId));
+}
+
+/** Turn ids that `taskId`'s Stage-2 compactions replaced. */
+export function collectCompactedTurnIds(
+  state: CanonicalSessionState,
+  taskId: TaskId,
+): Set<TurnId> {
+  const compacted = new Set<TurnId>();
+  for (const comp of state.compactions) {
+    if (comp.taskId !== taskId) continue;
+    for (const turnId of comp.replacedTurnIds) {
+      compacted.add(turnId);
+    }
+  }
+  return compacted;
+}
+
+/** The task's turn ids, in recorded order, minus the ones `compacted` lists. */
+export function uncompactedTurnIds(
+  turnIds: readonly TurnId[],
+  compacted: ReadonlySet<TurnId>,
+): TurnId[] {
+  return turnIds.filter((turnId) => !compacted.has(turnId));
+}
+
+/**
+ * Chronological position of a compaction summary in Zone 4: the earliest seq of the turns
+ * it replaced (or its own seq when none of them is recorded earlier).
+ */
+export function compactionAnchorSeq(
+  state: CanonicalSessionState,
+  comp: CompactionRecord,
+): number {
+  let earliestSeq = comp.createdSeq;
+  for (const turnId of comp.replacedTurnIds) {
+    const recorded = state.turns.get(turnId);
+    if (recorded !== undefined && recorded.seq < earliestSeq) {
+      earliestSeq = recorded.seq;
+    }
+  }
+  return earliestSeq;
+}
+
+/** An active in-place (Zone 4) pin created in `taskId`. */
+export function isActiveInPlacePin(pin: Pin, taskId: TaskId | null): boolean {
+  return (
+    pin.status === "active" &&
+    pin.placement === "in-place" &&
+    pin.createdTaskId === taskId
+  );
 }

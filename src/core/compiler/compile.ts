@@ -44,7 +44,14 @@ import {
   renderZone1Text,
   renderZone2Text,
 } from "./render.js";
-import { applyStage1Masks } from "./working-view.js";
+import {
+  applyStage1MasksForTurn,
+  collectCompactedTurnIds,
+  collectStage1Masks,
+  compactionAnchorSeq,
+  isActiveInPlacePin,
+  type Stage1Masks,
+} from "./working-view.js";
 
 export {
   formatLessonForCounting,
@@ -102,30 +109,39 @@ function formatProposalContent(payload: ProposalPayload): string {
 
 function applyMaskOverlayToTurnGroup(
   group: AtomicTurnGroup,
-  toolOverlays: ReadonlyMap<ToolCallId, MaskedToolOverlay> | undefined,
-  userTurnOverlay: MaskedTurnOverlay | undefined,
+  masks: Stage1Masks,
+  turnId: TurnId,
 ): {
   readonly turnGroup: AtomicTurnGroup;
   readonly appliedOverlays: readonly MaskedToolOverlay[];
   readonly appliedUserTurnOverlay?: MaskedTurnOverlay;
 } {
-  const turnGroup = applyStage1Masks(group, toolOverlays, userTurnOverlay);
+  const turnGroup = applyStage1MasksForTurn(group, masks, turnId);
   if (turnGroup === group) {
     return { turnGroup: group, appliedOverlays: [] };
   }
-  if (group.kind === "user_turn" && userTurnOverlay !== undefined) {
+  const userTurnMask = masks.userTurnMasks.get(turnId);
+  if (group.kind === "user_turn" && userTurnMask !== undefined) {
     return {
       turnGroup,
       appliedOverlays: [],
-      appliedUserTurnOverlay: userTurnOverlay,
+      appliedUserTurnOverlay: {
+        placeholder: userTurnMask.placeholder,
+        archiveRef: userTurnMask.archiveRef,
+      },
     };
   }
   const appliedOverlays: MaskedToolOverlay[] = [];
-  if (group.kind === "tool_exchange" && toolOverlays !== undefined) {
+  const toolMasks = masks.toolMasks.get(turnId);
+  if (group.kind === "tool_exchange" && toolMasks !== undefined) {
     for (const result of group.toolResults) {
-      const overlay = toolOverlays.get(result.toolCallId);
-      if (overlay !== undefined) {
-        appliedOverlays.push(overlay);
+      const target = toolMasks.get(result.toolCallId);
+      if (target !== undefined) {
+        appliedOverlays.push({
+          toolCallId: result.toolCallId,
+          placeholder: target.placeholder,
+          archiveRef: target.archiveRef,
+        });
       }
     }
   }
@@ -168,49 +184,13 @@ function buildZone4(
   const activeTaskId = state.activeTaskId;
   if (activeTaskId !== null) {
     const activeTask = state.tasks.get(activeTaskId);
-    const masksByTurn = new Map<TurnId, Map<ToolCallId, MaskedToolOverlay>>();
-    const userTurnMasks = new Map<TurnId, MaskedTurnOverlay>();
-    for (const batch of state.maskBatches) {
-      if (batch.taskId !== activeTaskId) continue;
-      for (const target of batch.targets) {
-        if (target.targetKind === "user_turn") {
-          userTurnMasks.set(target.turnId, {
-            placeholder: target.placeholder,
-            archiveRef: target.archiveRef,
-          });
-          continue;
-        }
-        if (target.toolCallId === undefined) continue;
-        let turnMasks = masksByTurn.get(target.turnId);
-        if (turnMasks === undefined) {
-          turnMasks = new Map();
-          masksByTurn.set(target.turnId, turnMasks);
-        }
-        turnMasks.set(target.toolCallId, {
-          toolCallId: target.toolCallId,
-          placeholder: target.placeholder,
-          archiveRef: target.archiveRef,
-        });
-      }
-    }
+    const masks = collectStage1Masks(state, activeTaskId);
+    const replacedTurnIds = collectCompactedTurnIds(state, activeTaskId);
 
-    const replacedTurnIds = new Set<TurnId>();
-    const activeCompactions = state.compactions.filter(
-      (c) => c.taskId === activeTaskId,
-    );
-    for (const comp of activeCompactions) {
-      for (const turnId of comp.replacedTurnIds) {
-        replacedTurnIds.add(turnId);
-      }
-      let earliestSeq = comp.createdSeq;
-      for (const turnId of comp.replacedTurnIds) {
-        const rec = state.turns.get(turnId);
-        if (rec !== undefined && rec.seq < earliestSeq) {
-          earliestSeq = rec.seq;
-        }
-      }
+    for (const comp of state.compactions) {
+      if (comp.taskId !== activeTaskId) continue;
       entries.push({
-        sortSeq: earliestSeq,
+        sortSeq: compactionAnchorSeq(state, comp),
         entry: {
           kind: "compaction_summary",
           compactionId: comp.compactionId,
@@ -227,11 +207,7 @@ function buildZone4(
         const recorded = state.turns.get(turnId);
         if (recorded === undefined) continue;
         const { turnGroup, appliedOverlays, appliedUserTurnOverlay } =
-          applyMaskOverlayToTurnGroup(
-            recorded.turnGroup,
-            masksByTurn.get(turnId),
-            userTurnMasks.get(turnId),
-          );
+          applyMaskOverlayToTurnGroup(recorded.turnGroup, masks, turnId);
         validateAtomicTurnGroup(turnGroup);
         entries.push({
           sortSeq: recorded.seq,
@@ -251,11 +227,7 @@ function buildZone4(
     }
 
     for (const pin of state.pins.values()) {
-      if (
-        pin.status === "active" &&
-        pin.placement === "in-place" &&
-        pin.createdTaskId === activeTaskId
-      ) {
+      if (isActiveInPlacePin(pin, activeTaskId)) {
         entries.push({
           sortSeq: pin.createdSeq,
           entry: {
