@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
   mkdtemp,
+  open,
   readdir,
   readFile,
   rm,
@@ -91,6 +92,12 @@ async function snapshotAt(
 
 const OLD = new Date(Date.now() - 3_600_000);
 
+function delayMs(ms: number): Promise<void> {
+  return new Promise((wake) => {
+    setTimeout(wake, ms);
+  });
+}
+
 describe("JsonlSessionStore characterisation", () => {
   test("a fresh foreign lock times out with the exact message and is left untouched", async () => {
     const dir = await makeTempDir();
@@ -147,7 +154,73 @@ describe("JsonlSessionStore characterisation", () => {
     expect(await readFile(lockPath, "utf8")).toBe("foreign");
   });
 
-  test("a left-over .lock.reclaim guard blocks stale reclaim until retries run out (current semantics, tracker B1)", async () => {
+  test("an abandoned .lock.reclaim guard (older than lockStaleMs) is removed and the stale lock reclaimed (tracker B1)", async () => {
+    const dir = await makeTempDir();
+    const store = new JsonlSessionStore({
+      directory: dir,
+      lockMaxRetries: 3,
+      lockRetryDelayMs: 1,
+      lockStaleMs: 1_000,
+    });
+    const lockPath = join(dir, "s.jsonl.lock");
+    const guardPath = `${lockPath}.reclaim`;
+    await writeFile(lockPath, "foreign", "utf8");
+    await utimes(lockPath, OLD, OLD);
+    await writeFile(guardPath, "", "utf8");
+    await utimes(guardPath, OLD, OLD);
+    await store.appendEvents(asSessionId("s"), 0, [fakeEvent(1)]);
+    expect((await readdir(dir)).sort()).toEqual(["s.jsonl"]);
+    expect(await readFile(join(dir, "s.jsonl"), "utf8")).toBe(
+      `${JSON.stringify({ cairnFormatVersion: 1, sessionId: "s" })}\n${JSON.stringify(fakeEvent(1))}\n`,
+    );
+
+    // The same wedge on the snapshot path recovers too.
+    await writeFile(lockPath, "foreign", "utf8");
+    await utimes(lockPath, OLD, OLD);
+    await writeFile(guardPath, "foreign-guard", "utf8");
+    await utimes(guardPath, OLD, OLD);
+    await store.saveSnapshot(await snapshotAt("s", 1));
+    expect((await readdir(dir)).sort()).toEqual(["s.jsonl", "s.snapshot.json"]);
+  });
+
+  test("a fresh .lock.reclaim guard is waited for with the retry delay, never removed, and the call succeeds once it goes away", async () => {
+    const dir = await makeTempDir();
+    const lockPath = join(dir, "s.jsonl.lock");
+    const guardPath = `${lockPath}.reclaim`;
+
+    // Held for the whole call: times out, and neither the lock nor the guard is touched.
+    const short = new JsonlSessionStore({
+      directory: dir,
+      lockMaxRetries: 2,
+      lockRetryDelayMs: 1,
+      lockStaleMs: 60_000,
+    });
+    await writeFile(lockPath, "foreign", "utf8");
+    await utimes(lockPath, OLD, OLD);
+    await writeFile(guardPath, "foreign-guard", "utf8");
+    await expect(
+      short.appendEvents(asSessionId("s"), 0, [fakeEvent(1)]),
+    ).rejects.toThrow(`Timed out acquiring JSONL advisory lock "${lockPath}".`);
+    expect(await readFile(lockPath, "utf8")).toBe("foreign");
+    expect(await readFile(guardPath, "utf8")).toBe("foreign-guard");
+
+    // Released part-way: the waiting call retries with delays (no zero-delay spin that
+    // burns every retry at once) and reclaims the stale lock after the guard is gone.
+    const patient = new JsonlSessionStore({
+      directory: dir,
+      lockMaxRetries: 40,
+      lockRetryDelayMs: 10,
+      lockStaleMs: 60_000,
+    });
+    const started = Date.now();
+    const releaseGuard = delayMs(60).then(() => rm(guardPath));
+    await patient.appendEvents(asSessionId("s"), 0, [fakeEvent(1)]);
+    await releaseGuard;
+    expect(Date.now() - started).toBeGreaterThanOrEqual(50);
+    expect((await readdir(dir)).sort()).toEqual(["s.jsonl"]);
+  });
+
+  test("a reclaim guard whose close() fails does not wedge the store", async () => {
     const dir = await makeTempDir();
     const store = new JsonlSessionStore({
       directory: dir,
@@ -158,10 +231,56 @@ describe("JsonlSessionStore characterisation", () => {
     const lockPath = join(dir, "s.jsonl.lock");
     await writeFile(lockPath, "foreign", "utf8");
     await utimes(lockPath, OLD, OLD);
-    await writeFile(`${lockPath}.reclaim`, "", "utf8");
+
+    // The first FileHandle closed during the call is the reclaim guard's (the lock's own
+    // `open(…, "wx")` fails with EEXIST first, so it never gets a handle).
+    const probe = await open(join(dir, "probe"), "w");
+    const fileHandleProto = Object.getPrototypeOf(probe) as {
+      close(): Promise<void>;
+    };
+    await probe.close();
+    await rm(join(dir, "probe"));
+    const realClose = fileHandleProto.close;
+    let failures = 0;
+    const closeSpy = spyOn(fileHandleProto, "close").mockImplementation(
+      async function (this: unknown) {
+        await realClose.call(this);
+        if (failures === 0) {
+          failures += 1;
+          throw Object.assign(new Error("EIO: injected close failure"), {
+            code: "EIO",
+          });
+        }
+      },
+    );
+    try {
+      await store.appendEvents(asSessionId("s"), 0, [fakeEvent(1)]);
+    } finally {
+      closeSpy.mockRestore();
+    }
+    expect(failures).toBe(1);
+    expect((await readdir(dir)).sort()).toEqual(["s.jsonl"]);
+  });
+
+  test("lockStaleMs <= 0 never reclaims anything: a stale lock and a stale guard are both left untouched", async () => {
+    const dir = await makeTempDir();
+    const store = new JsonlSessionStore({
+      directory: dir,
+      lockMaxRetries: 2,
+      lockRetryDelayMs: 1,
+      lockStaleMs: 0,
+    });
+    const lockPath = join(dir, "s.jsonl.lock");
+    const guardPath = `${lockPath}.reclaim`;
+    await writeFile(lockPath, "foreign", "utf8");
+    await utimes(lockPath, OLD, OLD);
+    await writeFile(guardPath, "foreign-guard", "utf8");
+    await utimes(guardPath, OLD, OLD);
     await expect(
       store.appendEvents(asSessionId("s"), 0, [fakeEvent(1)]),
     ).rejects.toThrow(`Timed out acquiring JSONL advisory lock "${lockPath}".`);
+    expect(await readFile(lockPath, "utf8")).toBe("foreign");
+    expect(await readFile(guardPath, "utf8")).toBe("foreign-guard");
     expect((await readdir(dir)).sort()).toEqual([
       "s.jsonl.lock",
       "s.jsonl.lock.reclaim",
