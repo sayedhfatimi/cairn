@@ -127,6 +127,27 @@ export interface SessionDependencies<TWireRequest> {
   readonly snapshotIntervalEvents?: number;
 }
 
+/** `SessionDependencies` with the runtime defaults resolved (internal). */
+interface ResolvedSessionDependencies<TWireRequest> {
+  readonly sessionId: SessionId;
+  readonly store: SessionStore;
+  readonly provider: ProviderAdapter<TWireRequest>;
+  readonly summarizer: SummarizationPort;
+  readonly governance: GovernancePort | undefined;
+  readonly planMirror: PlanMirror | undefined;
+  readonly clock: Clock;
+  readonly idGenerator: IdGenerator;
+  readonly tokenCache: TokenCache;
+  readonly maskableTurnClassifier: MaskableTurnClassifier | undefined;
+  readonly snapshotIntervalEvents: number | undefined;
+}
+
+/** One policy field of a `PolicyUpdated` event (internal). */
+type PolicyPatch =
+  | { readonly approvalMode: ApprovalMode }
+  | { readonly coldCacheMode: ColdCacheMode }
+  | { readonly controllerMode: ControllerMode };
+
 export interface OpenSessionOptions<TWireRequest>
   extends SessionDependencies<TWireRequest> {
   readonly approvalMode?: ApprovalMode;
@@ -326,34 +347,43 @@ export class ContextSession<TWireRequest = unknown> {
     return `${this.provider.id}:${this.provider.modelId}`;
   }
 
-  private constructor(params: {
-    readonly state: CanonicalSessionState;
-    readonly sessionId: SessionId;
-    readonly store: SessionStore;
-    readonly provider: ProviderAdapter<TWireRequest>;
-    readonly summarizer: SummarizationPort;
-    readonly governance?: GovernancePort;
-    readonly planMirror?: PlanMirror;
-    readonly clock: Clock;
-    readonly idGenerator: IdGenerator;
-    readonly tokenCache: TokenCache;
-    readonly maskableTurnClassifier?: MaskableTurnClassifier;
-    readonly snapshotIntervalEvents?: number;
-    readonly lastSnapshotSeq?: number;
-  }) {
-    this.currentState = params.state;
-    this.sessionId = params.sessionId;
-    this.store = params.store;
-    this.provider = params.provider;
-    this.summarizer = params.summarizer;
-    this.governance = params.governance;
-    this.planMirror = params.planMirror;
-    this.clock = params.clock;
-    this.idGenerator = params.idGenerator;
-    this.tokenCache = params.tokenCache;
-    this.maskableTurnClassifier = params.maskableTurnClassifier;
-    this.snapshotIntervalEvents = params.snapshotIntervalEvents;
-    this.lastSnapshotSeq = params.lastSnapshotSeq ?? 0;
+  private constructor(
+    state: CanonicalSessionState,
+    deps: ResolvedSessionDependencies<TWireRequest>,
+    lastSnapshotSeq: number,
+  ) {
+    this.currentState = state;
+    this.sessionId = deps.sessionId;
+    this.store = deps.store;
+    this.provider = deps.provider;
+    this.summarizer = deps.summarizer;
+    this.governance = deps.governance;
+    this.planMirror = deps.planMirror;
+    this.clock = deps.clock;
+    this.idGenerator = deps.idGenerator;
+    this.tokenCache = deps.tokenCache;
+    this.maskableTurnClassifier = deps.maskableTurnClassifier;
+    this.snapshotIntervalEvents = deps.snapshotIntervalEvents;
+    this.lastSnapshotSeq = lastSnapshotSeq;
+  }
+
+  /** `options` with the runtime defaults (clock, id generator, token cache) filled in. */
+  private static resolveDependencies<TWireRequest>(
+    options: SessionDependencies<TWireRequest>,
+  ): ResolvedSessionDependencies<TWireRequest> {
+    return {
+      sessionId: options.sessionId,
+      store: options.store,
+      provider: options.provider,
+      summarizer: options.summarizer,
+      governance: options.governance,
+      planMirror: options.planMirror,
+      clock: options.clock ?? defaultClock,
+      idGenerator: options.idGenerator ?? createDefaultIdGenerator(),
+      tokenCache: options.tokenCache ?? new TokenCache(),
+      maskableTurnClassifier: options.maskableTurnClassifier,
+      snapshotIntervalEvents: options.snapshotIntervalEvents,
+    };
   }
 
   private static validateSnapshotInterval(value: number | undefined): void {
@@ -368,9 +398,8 @@ export class ContextSession<TWireRequest = unknown> {
     options: OpenSessionOptions<TWireRequest>,
   ): Promise<ContextSession<TWireRequest>> {
     ContextSession.validateSnapshotInterval(options.snapshotIntervalEvents);
-    const clock = options.clock ?? defaultClock;
-    const idGenerator = options.idGenerator ?? createDefaultIdGenerator();
-    const tokenCache = options.tokenCache ?? new TokenCache();
+    const deps = ContextSession.resolveDependencies(options);
+    const { clock, idGenerator } = deps;
     const budget: BudgetConfig = {
       ...DEFAULT_BUDGET_CONFIG,
       ...options.budget,
@@ -418,29 +447,7 @@ export class ContextSession<TWireRequest = unknown> {
     const state = foldAll(events, createInitialState());
     await options.store.appendEvents(options.sessionId, 0, events);
 
-    const session = new ContextSession({
-      state,
-      sessionId: options.sessionId,
-      store: options.store,
-      provider: options.provider,
-      summarizer: options.summarizer,
-      ...(options.governance !== undefined
-        ? { governance: options.governance }
-        : {}),
-      ...(options.planMirror !== undefined
-        ? { planMirror: options.planMirror }
-        : {}),
-      clock,
-      idGenerator,
-      tokenCache,
-      ...(options.maskableTurnClassifier !== undefined
-        ? { maskableTurnClassifier: options.maskableTurnClassifier }
-        : {}),
-      ...(options.snapshotIntervalEvents !== undefined
-        ? { snapshotIntervalEvents: options.snapshotIntervalEvents }
-        : {}),
-      lastSnapshotSeq: 0,
-    });
+    const session = new ContextSession(state, deps, 0);
     await session.maybeAutoSnapshotUnlocked();
     if (options.planMirror !== undefined && state.livingPlan !== null) {
       await options.planMirror.write(state.livingPlan);
@@ -511,29 +518,11 @@ export class ContextSession<TWireRequest = unknown> {
       }
     }
 
-    return new ContextSession({
+    return new ContextSession(
       state,
-      sessionId: options.sessionId,
-      store: options.store,
-      provider: options.provider,
-      summarizer: options.summarizer,
-      ...(options.governance !== undefined
-        ? { governance: options.governance }
-        : {}),
-      ...(options.planMirror !== undefined
-        ? { planMirror: options.planMirror }
-        : {}),
-      clock: options.clock ?? defaultClock,
-      idGenerator: options.idGenerator ?? createDefaultIdGenerator(),
-      tokenCache: options.tokenCache ?? new TokenCache(),
-      ...(options.maskableTurnClassifier !== undefined
-        ? { maskableTurnClassifier: options.maskableTurnClassifier }
-        : {}),
-      ...(options.snapshotIntervalEvents !== undefined
-        ? { snapshotIntervalEvents: options.snapshotIntervalEvents }
-        : {}),
+      ContextSession.resolveDependencies(options),
       lastSnapshotSeq,
-    });
+    );
   }
 
   /**
@@ -600,60 +589,52 @@ export class ContextSession<TWireRequest = unknown> {
   }
 
   async setApprovalMode(approvalMode: ApprovalMode): Promise<void> {
-    return this.enqueue(async () => {
-      const event: CanonicalEvent = {
-        ...this.nextEventBase(),
-        type: "PolicyUpdated",
-        approvalMode,
-      };
-      await this.commitEventsUnlocked([event]);
-    });
+    return this.enqueue(() =>
+      this.commitPolicyUpdateUnlocked({ approvalMode }),
+    );
   }
 
   async setColdCacheMode(coldCacheMode: ColdCacheMode): Promise<void> {
-    return this.enqueue(async () => {
-      const event: CanonicalEvent = {
-        ...this.nextEventBase(),
-        type: "PolicyUpdated",
-        coldCacheMode,
-      };
-      await this.commitEventsUnlocked([event]);
-    });
+    return this.enqueue(() =>
+      this.commitPolicyUpdateUnlocked({ coldCacheMode }),
+    );
   }
 
   async setControllerMode(controllerMode: ControllerMode): Promise<void> {
-    return this.enqueue(async () => {
-      const event: CanonicalEvent = {
-        ...this.nextEventBase(),
-        type: "PolicyUpdated",
-        controllerMode,
-      };
-      await this.commitEventsUnlocked([event]);
-    });
+    return this.enqueue(() =>
+      this.commitPolicyUpdateUnlocked({ controllerMode }),
+    );
+  }
+
+  private async commitPolicyUpdateUnlocked(policy: PolicyPatch): Promise<void> {
+    const event: CanonicalEvent = {
+      ...this.nextEventBase(),
+      type: "PolicyUpdated",
+      ...policy,
+    };
+    await this.commitEventsUnlocked([event]);
   }
 
   switchProvider<TNextWire>(
     nextProvider: ProviderAdapter<TNextWire>,
   ): ContextSession<TNextWire> {
-    return new ContextSession<TNextWire>({
-      state: this.currentState,
-      sessionId: this.sessionId,
-      store: this.store,
-      provider: nextProvider,
-      summarizer: this.summarizer,
-      ...(this.governance !== undefined ? { governance: this.governance } : {}),
-      ...(this.planMirror !== undefined ? { planMirror: this.planMirror } : {}),
-      clock: this.clock,
-      idGenerator: this.idGenerator,
-      tokenCache: this.tokenCache,
-      ...(this.maskableTurnClassifier !== undefined
-        ? { maskableTurnClassifier: this.maskableTurnClassifier }
-        : {}),
-      ...(this.snapshotIntervalEvents !== undefined
-        ? { snapshotIntervalEvents: this.snapshotIntervalEvents }
-        : {}),
-      lastSnapshotSeq: this.lastSnapshotSeq,
-    });
+    return new ContextSession<TNextWire>(
+      this.currentState,
+      {
+        sessionId: this.sessionId,
+        store: this.store,
+        provider: nextProvider,
+        summarizer: this.summarizer,
+        governance: this.governance,
+        planMirror: this.planMirror,
+        clock: this.clock,
+        idGenerator: this.idGenerator,
+        tokenCache: this.tokenCache,
+        maskableTurnClassifier: this.maskableTurnClassifier,
+        snapshotIntervalEvents: this.snapshotIntervalEvents,
+      },
+      this.lastSnapshotSeq,
+    );
   }
 
   private async commitEventsUnlocked(
@@ -915,13 +896,12 @@ export class ContextSession<TWireRequest = unknown> {
     await this.commitEventsUnlocked([event]);
   }
 
-  async recordResponse(
+  /** Same as `recordTurn` (named for recording the model's reply). */
+  recordResponse(
     assistantTurn: AtomicTurnGroup,
     usageTelemetry?: UsageTelemetry,
   ): Promise<void> {
-    return this.enqueue(() =>
-      this.recordTurnUnlocked(assistantTurn, usageTelemetry),
-    );
+    return this.recordTurn(assistantTurn, usageTelemetry);
   }
 
   async pin(params: PinParams): Promise<PinId> {
