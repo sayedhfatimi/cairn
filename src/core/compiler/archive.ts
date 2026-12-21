@@ -98,15 +98,23 @@ function formatTurnGroupForRestore(
 }
 
 function safeUtf16Slice(text: string, start: number, end: number): string {
-  let s = Math.max(0, Math.min(text.length, start));
-  let e = Math.max(s, Math.min(text.length, end));
-  if (s > 0 && s < text.length && splitsSurrogatePair(text, s)) {
-    s += 1;
+  let sliceStart = Math.max(0, Math.min(text.length, start));
+  let sliceEnd = Math.max(sliceStart, Math.min(text.length, end));
+  if (
+    sliceStart > 0 &&
+    sliceStart < text.length &&
+    splitsSurrogatePair(text, sliceStart)
+  ) {
+    sliceStart += 1;
   }
-  if (e > s && e < text.length && splitsSurrogatePair(text, e)) {
-    e -= 1;
+  if (
+    sliceEnd > sliceStart &&
+    sliceEnd < text.length &&
+    splitsSurrogatePair(text, sliceEnd)
+  ) {
+    sliceEnd -= 1;
   }
-  return text.slice(s, e);
+  return text.slice(sliceStart, sliceEnd);
 }
 
 /** Default `RestoreOptions.contextLines`. */
@@ -322,12 +330,12 @@ export function resolveArchiveContent(
     }
   } else {
     turnIds = [...sourceTask.turnIds];
-    for (const tid of sourceTask.turnIds) {
-      const rec = state.turns.get(tid);
-      if (rec !== undefined) {
+    for (const turnId of sourceTask.turnIds) {
+      const recorded = state.turns.get(turnId);
+      if (recorded !== undefined) {
         sections.push({
-          label: `${tid} (${rec.turnGroup.kind})`,
-          text: formatTurnGroupForRestore(rec.turnGroup, {
+          label: `${turnId} (${recorded.turnGroup.kind})`,
+          text: formatTurnGroupForRestore(recorded.turnGroup, {
             includeToolOutputs,
             excludeNestedRestores,
           }),

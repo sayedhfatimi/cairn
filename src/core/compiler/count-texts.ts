@@ -92,9 +92,9 @@ export function collectCompilationCountTexts(
       }
     }
 
-    for (const comp of state.compactions) {
-      if (comp.taskId !== activeTaskId) continue;
-      texts.push(renderWorkingEntryText(compactionSummaryEntry(comp)));
+    for (const compaction of state.compactions) {
+      if (compaction.taskId !== activeTaskId) continue;
+      texts.push(renderWorkingEntryText(compactionSummaryEntry(compaction)));
     }
 
     for (const restored of state.restoredSpans) {

@@ -211,11 +211,11 @@ function collectActiveTaskEntries(
 ): SortableZone4Entry[] {
   const entries: SortableZone4Entry[] = [];
 
-  for (const comp of state.compactions) {
-    if (comp.taskId !== activeTaskId) continue;
+  for (const compaction of state.compactions) {
+    if (compaction.taskId !== activeTaskId) continue;
     entries.push({
-      sortSeq: compactionAnchorSeq(state, comp),
-      entry: compactionSummaryEntry(comp),
+      sortSeq: compactionAnchorSeq(state, compaction),
+      entry: compactionSummaryEntry(compaction),
     });
   }
 

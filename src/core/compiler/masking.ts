@@ -138,24 +138,24 @@ export function formatUserTurnMaskPlaceholder(
 }
 
 function addToolPair(
-  map: Map<TurnId, Set<ToolCallId>>,
+  pairs: Map<TurnId, Set<ToolCallId>>,
   turnId: TurnId,
   toolCallId: ToolCallId,
 ): void {
-  let set = map.get(turnId);
+  let set = pairs.get(turnId);
   if (set === undefined) {
     set = new Set();
-    map.set(turnId, set);
+    pairs.set(turnId, set);
   }
   set.add(toolCallId);
 }
 
 function hasToolPair(
-  map: ReadonlyMap<TurnId, ReadonlySet<ToolCallId>>,
+  pairs: ReadonlyMap<TurnId, ReadonlySet<ToolCallId>>,
   turnId: TurnId,
   toolCallId: ToolCallId,
 ): boolean {
-  return map.get(turnId)?.has(toolCallId) ?? false;
+  return pairs.get(turnId)?.has(toolCallId) ?? false;
 }
 
 export function formatEffectiveTurnForCounting(
@@ -259,7 +259,7 @@ function collectStage1Candidates(
   const { state, countTokens } = input;
   const pinned = collectPinProtection(state, activeTaskId);
   const exemptSet = new Set<string>(input.exemptToolNames ?? []);
-  const exemptRestores = input.allowMaskingRestoreOutputs !== true;
+  const exemptRestoreOutputs = input.allowMaskingRestoreOutputs !== true;
 
   const found: Stage1Candidates = {
     candidates: [],
@@ -349,11 +349,11 @@ function collectStage1Candidates(
         if (exemptSet.has(toolName)) {
           continue;
         }
-        if (exemptRestores && isCairnRestoreToolName(toolName)) {
+        if (exemptRestoreOutputs && isCairnRestoreToolName(toolName)) {
           continue;
         }
       }
-      if (exemptRestores && isRestoredArchiveOutput(result.content)) {
+      if (exemptRestoreOutputs && isRestoredArchiveOutput(result.content)) {
         continue;
       }
 

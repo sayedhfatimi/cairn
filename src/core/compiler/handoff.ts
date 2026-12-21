@@ -191,7 +191,11 @@ function buildIngestedProposals(
     });
   }
 
-  if (includePlanProposal && bundle.livingPlan != null) {
+  if (
+    includePlanProposal &&
+    bundle.livingPlan !== null &&
+    bundle.livingPlan !== undefined
+  ) {
     proposals.push({
       proposalId: asProposalId(idGenerator.next("prop")),
       payload: {

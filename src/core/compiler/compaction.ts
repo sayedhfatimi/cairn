@@ -54,15 +54,18 @@ export function planStage2CompactionSpans(
       barrierSeqs.push(restored.createdSeq);
     }
   }
-  for (const comp of state.compactions) {
-    if (comp.taskId !== activeTaskId) continue;
-    barrierSeqs.push(compactionAnchorSeq(state, comp));
+  for (const compaction of state.compactions) {
+    if (compaction.taskId !== activeTaskId) continue;
+    barrierSeqs.push(compactionAnchorSeq(state, compaction));
   }
   barrierSeqs.sort((a, b) => a - b);
 
   const visibleTurns = uncompactedTurnIds(activeTask.turnIds, replacedTurnIds)
-    .map((tid) => state.turns.get(tid))
-    .filter((rec): rec is NonNullable<typeof rec> => rec !== undefined)
+    .map((turnId) => state.turns.get(turnId))
+    .filter(
+      (recorded): recorded is NonNullable<typeof recorded> =>
+        recorded !== undefined,
+    )
     .sort((a, b) => a.seq - b.seq);
 
   const eligibleCount = Math.max(

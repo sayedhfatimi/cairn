@@ -558,7 +558,7 @@ export class ContextSession<TWireRequest = unknown> {
     );
   }
 
-  private compileSync(
+  private compileFromPrimedCache(
     harnessHeader: HarnessHeader,
     pendingInput: readonly TextBlock[] | undefined,
     now: number,
@@ -587,7 +587,7 @@ export class ContextSession<TWireRequest = unknown> {
       const autoCompact = options.autoCompact ?? true;
 
       await this.primeForCompilation(harnessHeader, pendingInput);
-      let compiled = this.compileSync(
+      let compiled = this.compileFromPrimedCache(
         harnessHeader,
         pendingInput,
         now,
@@ -604,7 +604,7 @@ export class ContextSession<TWireRequest = unknown> {
           harnessHeader,
           pendingInput,
           acknowledgeColdCache,
-          options?.maskableTurnClassifier,
+          options.maskableTurnClassifier,
         );
       }
 
@@ -683,7 +683,7 @@ export class ContextSession<TWireRequest = unknown> {
     if (stage1.stage1MaskedCount > 0) {
       const now = this.clock.now();
       await this.primeForCompilation(harnessHeader, pendingInput);
-      compiled = this.compileSync(
+      compiled = this.compileFromPrimedCache(
         harnessHeader,
         pendingInput,
         now,
@@ -705,7 +705,7 @@ export class ContextSession<TWireRequest = unknown> {
       if (stage2.stage2SpansCompacted > 0) {
         const now = this.clock.now();
         await this.primeForCompilation(harnessHeader, pendingInput);
-        compiled = this.compileSync(
+        compiled = this.compileFromPrimedCache(
           harnessHeader,
           pendingInput,
           now,
@@ -1098,15 +1098,15 @@ export class ContextSession<TWireRequest = unknown> {
             turns: span.turns,
             turnIds: span.turnIds,
           });
-          const ev = buildCompactionEvent({
+          const compactionEvent = buildCompactionEvent({
             state: workingState,
             span,
             summaryText: result.summary,
             idGenerator: this.idGenerator,
             now: this.clock.now(),
           });
-          workingState = fold(workingState, ev);
-          events.push(ev);
+          workingState = fold(workingState, compactionEvent);
+          events.push(compactionEvent);
         }
         await this.commitEventsUnlocked(events);
         stage2SpansCompacted = events.length;

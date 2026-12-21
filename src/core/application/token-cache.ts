@@ -137,8 +137,8 @@ export class TokenCache {
       return this.byModel.get(modelId)?.size ?? 0;
     }
     let total = 0;
-    for (const map of this.byModel.values()) {
-      total += map.size;
+    for (const modelMap of this.byModel.values()) {
+      total += modelMap.size;
     }
     return total;
   }

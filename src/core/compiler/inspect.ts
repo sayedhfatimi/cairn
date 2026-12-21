@@ -106,15 +106,20 @@ function estimateActiveTaskTokens(
 ): number {
   let activeTaskEstimatedTokens = 0;
   const compactedTurnIds = collectCompactedTurnIds(state, activeTask.taskId);
-  for (const comp of state.compactions) {
-    if (comp.taskId !== activeTask.taskId) continue;
-    activeTaskEstimatedTokens += estimateTokensFromChars(comp.summaryText);
+  for (const compaction of state.compactions) {
+    if (compaction.taskId !== activeTask.taskId) continue;
+    activeTaskEstimatedTokens += estimateTokensFromChars(
+      compaction.summaryText,
+    );
   }
   const masks = collectStage1Masks(state, activeTask.taskId);
-  for (const tid of uncompactedTurnIds(activeTask.turnIds, compactedTurnIds)) {
-    const rec = state.turns.get(tid);
-    if (rec === undefined) continue;
-    const text = renderMaskedTurnText(rec.turnGroup, masks, tid);
+  for (const turnId of uncompactedTurnIds(
+    activeTask.turnIds,
+    compactedTurnIds,
+  )) {
+    const recorded = state.turns.get(turnId);
+    if (recorded === undefined) continue;
+    const text = renderMaskedTurnText(recorded.turnGroup, masks, turnId);
     activeTaskEstimatedTokens += estimateTokensFromChars(text);
   }
   for (const span of state.restoredSpans) {

@@ -127,9 +127,9 @@ export function collectCompactedTurnIds(
   taskId: TaskId,
 ): Set<TurnId> {
   const compacted = new Set<TurnId>();
-  for (const comp of state.compactions) {
-    if (comp.taskId !== taskId) continue;
-    for (const turnId of comp.replacedTurnIds) {
+  for (const compaction of state.compactions) {
+    if (compaction.taskId !== taskId) continue;
+    for (const turnId of compaction.replacedTurnIds) {
       compacted.add(turnId);
     }
   }
@@ -150,10 +150,10 @@ export function uncompactedTurnIds(
  */
 export function compactionAnchorSeq(
   state: CanonicalSessionState,
-  comp: CompactionRecord,
+  compaction: CompactionRecord,
 ): number {
-  let earliestSeq = comp.createdSeq;
-  for (const turnId of comp.replacedTurnIds) {
+  let earliestSeq = compaction.createdSeq;
+  for (const turnId of compaction.replacedTurnIds) {
     const recorded = state.turns.get(turnId);
     if (recorded !== undefined && recorded.seq < earliestSeq) {
       earliestSeq = recorded.seq;
@@ -175,13 +175,13 @@ export function isActiveInPlacePin(pin: Pin, taskId: TaskId | null): boolean {
 // enumeration so both see the same entry (and so the same rendered text).
 
 export function compactionSummaryEntry(
-  comp: CompactionRecord,
+  compaction: CompactionRecord,
 ): WorkingMaterialEntry {
   return {
     kind: "compaction_summary",
-    compactionId: comp.compactionId,
-    summaryText: comp.summaryText,
-    provenanceTurnIds: comp.provenanceTurnIds,
+    compactionId: compaction.compactionId,
+    summaryText: compaction.summaryText,
+    provenanceTurnIds: compaction.provenanceTurnIds,
     epistemicStatus: "derived",
   };
 }
