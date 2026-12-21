@@ -7,16 +7,13 @@ import {
   type ProviderAdapter,
   type ProviderCapabilities,
   type RequestProjection,
-  renderLessonLine,
-  renderPinLine,
-  renderStubLine,
   renderWorkingEntryText,
   renderZone2Text,
   type TextBlock,
   type ToolUseBlock,
   type UsageTelemetry,
-  type Zone3Survivors,
 } from "../../core/index.js";
+import { formatZone1HeaderText, formatZone3Section } from "../shared/wire.js";
 
 export const OPENAI_CHAT_ADAPTER_ID = "openai-chat" as const;
 
@@ -180,26 +177,6 @@ export interface OpenAIChatAdapterOptions {
   readonly countTokens?: (text: string) => number | Promise<number>;
 }
 
-function formatZone3Section(survivors: Zone3Survivors): string {
-  const sections: string[] = [];
-  if (survivors.activePins.length > 0) {
-    sections.push(
-      `## Active Pins\n${survivors.activePins.map(renderPinLine).join("\n")}`,
-    );
-  }
-  if (survivors.activeLessons.length > 0) {
-    sections.push(
-      `## Lessons\n${survivors.activeLessons.map(renderLessonLine).join("\n")}`,
-    );
-  }
-  if (survivors.taskStubs.length > 0) {
-    sections.push(
-      `## Completed & Archived Tasks\n${survivors.taskStubs.map(renderStubLine).join("\n")}`,
-    );
-  }
-  return sections.join("\n\n");
-}
-
 export class OpenAIChatCompletionsAdapter
   implements
     ProviderAdapter<OpenAIChatCompletionsRequest, OpenAIChatCompletionsResponse>
@@ -233,14 +210,7 @@ export class OpenAIChatCompletionsAdapter
 
     // Zones 1–3 serialize as stable leading system messages for prefix-cache compatibility across OpenAI-compatible providers
     const systemSections: string[] = [];
-    const headerParts: string[] = [projection.zone1Header.systemPrompt];
-    if (
-      projection.zone1Header.standingRules !== undefined &&
-      projection.zone1Header.standingRules.length > 0
-    ) {
-      headerParts.push(projection.zone1Header.standingRules.join("\n"));
-    }
-    systemSections.push(headerParts.join("\n\n"));
+    systemSections.push(formatZone1HeaderText(projection.zone1Header));
 
     if (projection.zone2LivingPlan !== null) {
       systemSections.push(renderZone2Text(projection.zone2LivingPlan));

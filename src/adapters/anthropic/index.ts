@@ -6,16 +6,13 @@ import {
   type ProviderAdapter,
   type ProviderCapabilities,
   type RequestProjection,
-  renderLessonLine,
-  renderPinLine,
-  renderStubLine,
   renderWorkingEntryText,
   renderZone2Text,
   type TextBlock,
   type ToolUseBlock,
   type UsageTelemetry,
-  type Zone3Survivors,
 } from "../../core/index.js";
+import { formatZone1HeaderText, formatZone3Section } from "../shared/wire.js";
 
 export const ANTHROPIC_ADAPTER_ID = "anthropic" as const;
 
@@ -172,26 +169,6 @@ export function inferAnthropicCacheWriteToReadRatio(modelId: string): number {
   return 12.5;
 }
 
-function formatZone3Section(survivors: Zone3Survivors): string {
-  const sections: string[] = [];
-  if (survivors.activePins.length > 0) {
-    sections.push(
-      `## Active Pins\n${survivors.activePins.map(renderPinLine).join("\n")}`,
-    );
-  }
-  if (survivors.activeLessons.length > 0) {
-    sections.push(
-      `## Lessons\n${survivors.activeLessons.map(renderLessonLine).join("\n")}`,
-    );
-  }
-  if (survivors.taskStubs.length > 0) {
-    sections.push(
-      `## Completed & Archived Tasks\n${survivors.taskStubs.map(renderStubLine).join("\n")}`,
-    );
-  }
-  return sections.join("\n\n");
-}
-
 function normalizeToolInput(input: unknown): Record<string, unknown> {
   if (typeof input === "object" && input !== null && !Array.isArray(input)) {
     return input as Record<string, unknown>;
@@ -279,19 +256,12 @@ export class AnthropicMessagesAdapter
 
   serialize(projection: RequestProjection): AnthropicMessagesRequest {
     const system: AnthropicSystemTextBlock[] = [];
-    const headerParts: string[] = [projection.zone1Header.systemPrompt];
-    if (
-      projection.zone1Header.standingRules !== undefined &&
-      projection.zone1Header.standingRules.length > 0
-    ) {
-      headerParts.push(projection.zone1Header.standingRules.join("\n"));
-    }
 
     const breakpointZone = projection.primaryCacheBreakpoint.afterZone;
     // Place cache breakpoint on Zone 1 (stable across plan updates/closeTask) and on final non-empty prefix zone
     system.push({
       type: "text",
-      text: headerParts.join("\n\n"),
+      text: formatZone1HeaderText(projection.zone1Header),
       cache_control: { type: "ephemeral" },
     });
 

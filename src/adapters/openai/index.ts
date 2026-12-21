@@ -7,16 +7,13 @@ import {
   type ProviderAdapter,
   type ProviderCapabilities,
   type RequestProjection,
-  renderLessonLine,
-  renderPinLine,
-  renderStubLine,
   renderWorkingEntryText,
   renderZone2Text,
   type TextBlock,
   type ToolUseBlock,
   type UsageTelemetry,
-  type Zone3Survivors,
 } from "../../core/index.js";
+import { formatZone1HeaderText, formatZone3Section } from "../shared/wire.js";
 
 export const OPENAI_ADAPTER_ID = "openai" as const;
 
@@ -213,26 +210,6 @@ export interface OpenAIAdapterOptions {
   readonly countTokens?: (text: string) => number | Promise<number>;
 }
 
-function formatZone3Section(survivors: Zone3Survivors): string {
-  const sections: string[] = [];
-  if (survivors.activePins.length > 0) {
-    sections.push(
-      `## Active Pins\n${survivors.activePins.map(renderPinLine).join("\n")}`,
-    );
-  }
-  if (survivors.activeLessons.length > 0) {
-    sections.push(
-      `## Lessons\n${survivors.activeLessons.map(renderLessonLine).join("\n")}`,
-    );
-  }
-  if (survivors.taskStubs.length > 0) {
-    sections.push(
-      `## Completed & Archived Tasks\n${survivors.taskStubs.map(renderStubLine).join("\n")}`,
-    );
-  }
-  return sections.join("\n\n");
-}
-
 export class OpenAIResponsesAdapter
   implements ProviderAdapter<OpenAIResponsesRequest, OpenAIResponsesResponse>
 {
@@ -261,14 +238,6 @@ export class OpenAIResponsesAdapter
   }
 
   serialize(projection: RequestProjection): OpenAIResponsesRequest {
-    const instructionParts: string[] = [projection.zone1Header.systemPrompt];
-    if (
-      projection.zone1Header.standingRules !== undefined &&
-      projection.zone1Header.standingRules.length > 0
-    ) {
-      instructionParts.push(projection.zone1Header.standingRules.join("\n"));
-    }
-
     const input: OpenAIInputItem[] = [];
 
     // Zones 2 & 3 emit as deterministic leading developer messages to maximize OpenAI automatic prefix caching
@@ -394,7 +363,7 @@ export class OpenAIResponsesAdapter
 
     return {
       model: this.modelId,
-      instructions: instructionParts.join("\n\n"),
+      instructions: formatZone1HeaderText(projection.zone1Header),
       ...(tools !== undefined ? { tools } : {}),
       input,
       ...(this.maxOutputTokens !== undefined
