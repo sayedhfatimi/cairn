@@ -46,20 +46,26 @@ function extractErrorMessage(body: unknown, status: number): string {
   return `HTTP ${status}`;
 }
 
-export async function fetchJsonSafely(
-  fetchFn: FetchLike,
-  url: string,
-  init: {
-    readonly method: string;
-    readonly headers: Readonly<Record<string, string>>;
-    readonly body: string;
-  },
+/** A request signal linked to the caller's signal and the timeout, and its cleanup. */
+interface LinkedAbortSignal {
+  /** `undefined` when there is neither a timeout nor a caller signal. */
+  readonly signal: AbortSignal | undefined;
+  /** Clears the timer and detaches from the caller's signal. */
+  dispose(): void;
+}
+
+/**
+ * Links an AbortController to `options.signal` (aborting with its reason, at once if it
+ * already fired) and to a finite positive `timeoutMs` (aborting with a
+ * "<label> summarizer timed out after Nms" error).
+ */
+function linkAbortSignal(
   providerLabel: string,
   options: {
     readonly timeoutMs?: number;
     readonly signal?: AbortSignal;
   },
-): Promise<unknown> {
+): LinkedAbortSignal {
   const hasFiniteTimeout =
     typeof options.timeoutMs === "number" &&
     Number.isFinite(options.timeoutMs) &&
@@ -90,39 +96,89 @@ export async function fetchJsonSafely(
     }
   }
 
-  try {
-    const res = await fetchFn(url, {
-      ...init,
-      ...(controller !== undefined ? { signal: controller.signal } : {}),
-    });
-
-    let body: unknown = null;
-    let rawText: string | undefined;
-    if (typeof res.text === "function") {
-      rawText = await res.text();
-      if (rawText.trim().length > 0) {
-        try {
-          body = JSON.parse(rawText);
-        } catch {
-          body = null;
-        }
+  return {
+    signal: controller?.signal,
+    dispose(): void {
+      if (timer !== undefined) {
+        clearTimeout(timer);
       }
-    } else {
+      if (options.signal !== undefined) {
+        options.signal.removeEventListener("abort", onParentAbort);
+      }
+    },
+  };
+}
+
+/**
+ * Reads the body once: via `text()` when the response has it (blank → `null` body,
+ * non-JSON → `null` body, raw text kept for error messages), otherwise via `json()`
+ * (a failure → `null` body). A rejected `text()` propagates.
+ */
+async function readResponseBody(
+  res: Awaited<ReturnType<FetchLike>>,
+): Promise<{ readonly body: unknown; readonly rawText: string | undefined }> {
+  let body: unknown = null;
+  let rawText: string | undefined;
+  if (typeof res.text === "function") {
+    rawText = await res.text();
+    if (rawText.trim().length > 0) {
       try {
-        body = await res.json();
+        body = JSON.parse(rawText);
       } catch {
         body = null;
       }
     }
+  } else {
+    try {
+      body = await res.json();
+    } catch {
+      body = null;
+    }
+  }
+  return { body, rawText };
+}
+
+/** The detail of an HTTP failure: the JSON error message, a raw-text snippet, or the status. */
+function httpFailureDetail(
+  body: unknown,
+  rawText: string | undefined,
+  status: number,
+): string {
+  return body !== null
+    ? extractErrorMessage(body, status)
+    : rawText !== undefined && rawText.trim().length > 0
+      ? `HTTP ${status}: ${rawText.trim().slice(0, ERROR_BODY_SNIPPET_CHARS)}`
+      : `HTTP ${status}`;
+}
+
+export async function fetchJsonSafely(
+  fetchFn: FetchLike,
+  url: string,
+  init: {
+    readonly method: string;
+    readonly headers: Readonly<Record<string, string>>;
+    readonly body: string;
+  },
+  providerLabel: string,
+  options: {
+    readonly timeoutMs?: number;
+    readonly signal?: AbortSignal;
+  },
+): Promise<unknown> {
+  const abort = linkAbortSignal(providerLabel, options);
+
+  try {
+    const res = await fetchFn(url, {
+      ...init,
+      ...(abort.signal !== undefined ? { signal: abort.signal } : {}),
+    });
+
+    const { body, rawText } = await readResponseBody(res);
 
     if (!res.ok) {
-      const detail =
-        body !== null
-          ? extractErrorMessage(body, res.status)
-          : rawText !== undefined && rawText.trim().length > 0
-            ? `HTTP ${res.status}: ${rawText.trim().slice(0, ERROR_BODY_SNIPPET_CHARS)}`
-            : `HTTP ${res.status}`;
-      throw new Error(`${providerLabel} summarizer failed: ${detail}`);
+      throw new Error(
+        `${providerLabel} summarizer failed: ${httpFailureDetail(body, rawText, res.status)}`,
+      );
     }
 
     if (body === null) {
@@ -132,11 +188,6 @@ export async function fetchJsonSafely(
     }
     return body;
   } finally {
-    if (timer !== undefined) {
-      clearTimeout(timer);
-    }
-    if (options.signal !== undefined) {
-      options.signal.removeEventListener("abort", onParentAbort);
-    }
+    abort.dispose();
   }
 }
