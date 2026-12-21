@@ -1,0 +1,1394 @@
+{
+  "baseState": {
+    "snapshotVersion": 1,
+    "schemaVersion": 1,
+    "sessionId": "sess-c",
+    "seq": 15,
+    "anchorEventId": "ev-15",
+    "createdAt": 0,
+    "state": {
+      "opened": true,
+      "sessionId": "sess-c",
+      "approvalMode": "strict",
+      "coldCacheMode": "advisory",
+      "controllerMode": "autonomous",
+      "budget": {
+        "outputReserve": 8192,
+        "lessonsCap": 1500,
+        "pinsSoftCap": 8000,
+        "minWorkingHeadroom": 16384,
+        "compactionThreshold": 48000,
+        "minReclaimTokens": 2000,
+        "maskRecencyTurns": 2,
+        "minMaskTargetTokens": 400,
+        "compactionKeepRecentTurns": 1,
+        "coldCacheThresholdTokens": 4000
+      },
+      "lastSeq": 15,
+      "lastEventId": "ev-15",
+      "activeTaskId": "task-1",
+      "livingPlan": {
+        "revision": 1,
+        "content": "Initial plan",
+        "reason": "Kickoff",
+        "sourceTaskId": "task-0",
+        "epistemicStatus": "authoritative",
+        "updatedAt": 1010,
+        "updatedSeq": 1
+      },
+      "planHistory": [
+        {
+          "revision": 1,
+          "content": "Initial plan",
+          "reason": "Kickoff",
+          "sourceTaskId": "task-0",
+          "epistemicStatus": "authoritative",
+          "updatedAt": 1010,
+          "updatedSeq": 1
+        }
+      ],
+      "tasks": [
+        [
+          "task-0",
+          {
+            "taskId": "task-0",
+            "title": "Zero",
+            "status": "completed",
+            "startedAt": 1020,
+            "startedSeq": 2,
+            "turnIds": ["turn-u0"],
+            "closedAt": 1040,
+            "closedSeq": 4,
+            "stubId": "stub-0"
+          }
+        ],
+        [
+          "task-1",
+          {
+            "taskId": "task-1",
+            "status": "active",
+            "startedAt": 1050,
+            "startedSeq": 5,
+            "turnIds": ["turn-u1", "turn-t1", "turn-a1"]
+          }
+        ]
+      ],
+      "taskOrder": ["task-0", "task-1"],
+      "turns": [
+        [
+          "turn-u0",
+          {
+            "taskId": "task-0",
+            "seq": 3,
+            "turnGroup": {
+              "kind": "user_turn",
+              "turnId": "turn-u0",
+              "content": [
+                {
+                  "kind": "text",
+                  "text": "zero"
+                }
+              ],
+              "timestamp": 5
+            }
+          }
+        ],
+        [
+          "turn-u1",
+          {
+            "taskId": "task-1",
+            "seq": 6,
+            "turnGroup": {
+              "kind": "user_turn",
+              "turnId": "turn-u1",
+              "content": [
+                {
+                  "kind": "text",
+                  "text": "hello"
+                }
+              ],
+              "timestamp": 5
+            },
+            "usageTelemetry": {
+              "inputTokens": 10,
+              "outputTokens": 2,
+              "modelId": "m"
+            }
+          }
+        ],
+        [
+          "turn-t1",
+          {
+            "taskId": "task-1",
+            "seq": 7,
+            "turnGroup": {
+              "kind": "tool_exchange",
+              "turnId": "turn-t1",
+              "assistantPreamble": [
+                {
+                  "kind": "text",
+                  "text": "reading"
+                }
+              ],
+              "toolUses": [
+                {
+                  "kind": "tool_use",
+                  "toolCallId": "call-1",
+                  "name": "read",
+                  "input": {
+                    "path": "a.ts"
+                  },
+                  "providerMetadata": {
+                    "thoughtSignature": "sig"
+                  }
+                }
+              ],
+              "toolResults": [
+                {
+                  "kind": "tool_result",
+                  "toolCallId": "call-1",
+                  "content": "file body",
+                  "isError": false
+                }
+              ],
+              "timestamp": 6
+            }
+          }
+        ],
+        [
+          "turn-a1",
+          {
+            "taskId": "task-1",
+            "seq": 8,
+            "turnGroup": {
+              "kind": "assistant_turn",
+              "turnId": "turn-a1",
+              "content": [
+                {
+                  "kind": "text",
+                  "text": "done"
+                }
+              ],
+              "timestamp": 7
+            }
+          }
+        ]
+      ],
+      "pins": [
+        [
+          "pin-human",
+          {
+            "pinId": "pin-human",
+            "kind": "verbatim",
+            "status": "active",
+            "placement": "consolidated",
+            "content": "Human pin",
+            "epistemicStatus": "authoritative",
+            "provenance": {
+              "sourceTaskId": "task-1",
+              "sourceTurnId": "turn-u1"
+            },
+            "createdTaskId": "task-1",
+            "createdAt": 1090,
+            "createdSeq": 9
+          }
+        ],
+        [
+          "pin-model",
+          {
+            "pinId": "pin-model",
+            "kind": "distilled",
+            "status": "active",
+            "placement": "consolidated",
+            "content": "Model pin",
+            "epistemicStatus": "authoritative",
+            "authority": "model_autonomous",
+            "provenance": {
+              "sourceTaskId": "task-1"
+            },
+            "createdTaskId": "task-1",
+            "createdAt": 1100,
+            "createdSeq": 10
+          }
+        ],
+        [
+          "pin-inplace",
+          {
+            "pinId": "pin-inplace",
+            "kind": "verbatim",
+            "status": "active",
+            "placement": "in-place",
+            "content": "In-place pin",
+            "epistemicStatus": "authoritative",
+            "provenance": {
+              "sourceTaskId": "task-1",
+              "toolCallId": "call-1",
+              "excerptRange": {
+                "start": 0,
+                "end": 4
+              }
+            },
+            "createdTaskId": "task-1",
+            "createdAt": 1110,
+            "createdSeq": 11
+          }
+        ]
+      ],
+      "lessons": [
+        [
+          "lesson-1",
+          {
+            "lessonId": "lesson-1",
+            "content": "Lesson one",
+            "tokenCount": 10,
+            "status": "active",
+            "epistemicStatus": "authoritative",
+            "sourceTaskId": "task-1",
+            "createdAt": 1120,
+            "createdSeq": 12
+          }
+        ]
+      ],
+      "stubs": [
+        [
+          "stub-0",
+          {
+            "stubId": "stub-0",
+            "taskId": "task-0",
+            "outcome": "completed",
+            "summaryLine": "Task zero done",
+            "archiveRefs": ["cairn://sess-c/task-0"],
+            "status": "active",
+            "createdAt": 1040,
+            "createdSeq": 4
+          }
+        ]
+      ],
+      "proposals": [
+        [
+          "prop-pin",
+          {
+            "proposalId": "prop-pin",
+            "kind": "pin",
+            "status": "proposed",
+            "epistemicStatus": "derived",
+            "payload": {
+              "kind": "pin",
+              "pinKind": "distilled",
+              "content": "Proposed pin"
+            },
+            "provenance": {
+              "sourceTaskId": "task-1",
+              "sourceTurnId": "turn-t1"
+            },
+            "createdTaskId": "task-1",
+            "createdAt": 1130,
+            "createdSeq": 13
+          }
+        ],
+        [
+          "prop-lesson",
+          {
+            "proposalId": "prop-lesson",
+            "kind": "lesson",
+            "status": "proposed",
+            "epistemicStatus": "derived",
+            "payload": {
+              "kind": "lesson",
+              "content": "Proposed lesson",
+              "replacesLessonIds": ["lesson-1"]
+            },
+            "provenance": {
+              "sourceTaskId": "task-1",
+              "sourceTurnId": "turn-a1"
+            },
+            "createdTaskId": "task-1",
+            "createdAt": 1140,
+            "createdSeq": 14
+          }
+        ],
+        [
+          "prop-plan",
+          {
+            "proposalId": "prop-plan",
+            "kind": "plan",
+            "status": "proposed",
+            "epistemicStatus": "derived",
+            "payload": {
+              "kind": "plan",
+              "content": "Proposed plan",
+              "reason": "Because"
+            },
+            "provenance": {
+              "sourceTaskId": "task-1",
+              "sourceTurnId": "turn-a1"
+            },
+            "createdTaskId": "task-1",
+            "createdAt": 1150,
+            "createdSeq": 15
+          }
+        ]
+      ],
+      "maskBatches": [],
+      "compactions": [],
+      "restoredSpans": [],
+      "lastRequestAt": null,
+      "lastPrefixFingerprint": null,
+      "lastModelId": null
+    }
+  },
+  "fullState": {
+    "snapshotVersion": 1,
+    "schemaVersion": 1,
+    "sessionId": "sess-c",
+    "seq": 43,
+    "anchorEventId": "ev-43",
+    "createdAt": 0,
+    "state": {
+      "opened": true,
+      "sessionId": "sess-c",
+      "approvalMode": "provisional",
+      "coldCacheMode": "confirm",
+      "controllerMode": "autonomous",
+      "budget": {
+        "outputReserve": 8192,
+        "lessonsCap": 1500,
+        "pinsSoftCap": 8000,
+        "minWorkingHeadroom": 16384,
+        "compactionThreshold": 48000,
+        "minReclaimTokens": 2000,
+        "maskRecencyTurns": 2,
+        "minMaskTargetTokens": 400,
+        "compactionKeepRecentTurns": 1,
+        "coldCacheThresholdTokens": 4000,
+        "zone4NudgeThreshold": 0
+      },
+      "lastSeq": 43,
+      "lastEventId": "ev-43",
+      "activeTaskId": "task-2",
+      "livingPlan": {
+        "revision": 3,
+        "content": "Direct plan",
+        "reason": "Direct reason",
+        "sourceTaskId": "task-1",
+        "sourceTurnId": "turn-a1",
+        "epistemicStatus": "authoritative",
+        "updatedAt": 1230,
+        "updatedSeq": 23
+      },
+      "planHistory": [
+        {
+          "revision": 1,
+          "content": "Initial plan",
+          "reason": "Kickoff",
+          "sourceTaskId": "task-0",
+          "epistemicStatus": "authoritative",
+          "updatedAt": 1010,
+          "updatedSeq": 1
+        },
+        {
+          "revision": 2,
+          "content": "Proposed plan",
+          "reason": "Edited reason",
+          "sourceTaskId": "task-1",
+          "sourceTurnId": "turn-a1",
+          "epistemicStatus": "authoritative",
+          "updatedAt": 1220,
+          "updatedSeq": 22
+        },
+        {
+          "revision": 3,
+          "content": "Direct plan",
+          "reason": "Direct reason",
+          "sourceTaskId": "task-1",
+          "sourceTurnId": "turn-a1",
+          "epistemicStatus": "authoritative",
+          "updatedAt": 1230,
+          "updatedSeq": 23
+        }
+      ],
+      "tasks": [
+        [
+          "task-0",
+          {
+            "taskId": "task-0",
+            "title": "Zero",
+            "status": "completed",
+            "startedAt": 1020,
+            "startedSeq": 2,
+            "turnIds": ["turn-u0"],
+            "closedAt": 1040,
+            "closedSeq": 4,
+            "stubId": "stub-0"
+          }
+        ],
+        [
+          "task-1",
+          {
+            "taskId": "task-1",
+            "status": "abandoned",
+            "startedAt": 1050,
+            "startedSeq": 5,
+            "turnIds": ["turn-u1", "turn-t1", "turn-a1"],
+            "closedAt": 1330,
+            "closedSeq": 33,
+            "stubId": "stub-1"
+          }
+        ],
+        [
+          "task-2",
+          {
+            "taskId": "task-2",
+            "title": "Two",
+            "status": "active",
+            "startedAt": 1370,
+            "startedSeq": 37,
+            "turnIds": ["turn-t2"]
+          }
+        ]
+      ],
+      "taskOrder": ["task-0", "task-1", "task-2"],
+      "turns": [
+        [
+          "turn-u0",
+          {
+            "taskId": "task-0",
+            "seq": 3,
+            "turnGroup": {
+              "kind": "user_turn",
+              "turnId": "turn-u0",
+              "content": [
+                {
+                  "kind": "text",
+                  "text": "zero"
+                }
+              ],
+              "timestamp": 5
+            }
+          }
+        ],
+        [
+          "turn-u1",
+          {
+            "taskId": "task-1",
+            "seq": 6,
+            "turnGroup": {
+              "kind": "user_turn",
+              "turnId": "turn-u1",
+              "content": [
+                {
+                  "kind": "text",
+                  "text": "hello"
+                }
+              ],
+              "timestamp": 5
+            },
+            "usageTelemetry": {
+              "inputTokens": 10,
+              "outputTokens": 2,
+              "modelId": "m"
+            }
+          }
+        ],
+        [
+          "turn-t1",
+          {
+            "taskId": "task-1",
+            "seq": 7,
+            "turnGroup": {
+              "kind": "tool_exchange",
+              "turnId": "turn-t1",
+              "assistantPreamble": [
+                {
+                  "kind": "text",
+                  "text": "reading"
+                }
+              ],
+              "toolUses": [
+                {
+                  "kind": "tool_use",
+                  "toolCallId": "call-1",
+                  "name": "read",
+                  "input": {
+                    "path": "a.ts"
+                  },
+                  "providerMetadata": {
+                    "thoughtSignature": "sig"
+                  }
+                }
+              ],
+              "toolResults": [
+                {
+                  "kind": "tool_result",
+                  "toolCallId": "call-1",
+                  "content": "file body",
+                  "isError": false
+                }
+              ],
+              "timestamp": 6
+            }
+          }
+        ],
+        [
+          "turn-a1",
+          {
+            "taskId": "task-1",
+            "seq": 8,
+            "turnGroup": {
+              "kind": "assistant_turn",
+              "turnId": "turn-a1",
+              "content": [
+                {
+                  "kind": "text",
+                  "text": "done"
+                }
+              ],
+              "timestamp": 7
+            }
+          }
+        ],
+        [
+          "turn-t2",
+          {
+            "taskId": "task-2",
+            "seq": 39,
+            "turnGroup": {
+              "kind": "tool_exchange",
+              "turnId": "turn-t2",
+              "assistantPreamble": [
+                {
+                  "kind": "text",
+                  "text": "reading"
+                }
+              ],
+              "toolUses": [
+                {
+                  "kind": "tool_use",
+                  "toolCallId": "call-2",
+                  "name": "read",
+                  "input": {
+                    "path": "a.ts"
+                  },
+                  "providerMetadata": {
+                    "thoughtSignature": "sig"
+                  }
+                }
+              ],
+              "toolResults": [
+                {
+                  "kind": "tool_result",
+                  "toolCallId": "call-2",
+                  "content": "file body",
+                  "isError": false
+                }
+              ],
+              "timestamp": 6
+            }
+          }
+        ]
+      ],
+      "pins": [
+        [
+          "pin-human",
+          {
+            "pinId": "pin-human",
+            "kind": "verbatim",
+            "status": "consolidated",
+            "placement": "consolidated",
+            "content": "Human pin",
+            "epistemicStatus": "authoritative",
+            "provenance": {
+              "sourceTaskId": "task-1",
+              "sourceTurnId": "turn-u1"
+            },
+            "createdTaskId": "task-1",
+            "createdAt": 1090,
+            "createdSeq": 9,
+            "mergedInto": "pin-merged-a"
+          }
+        ],
+        [
+          "pin-model",
+          {
+            "pinId": "pin-model",
+            "kind": "distilled",
+            "status": "superseded",
+            "placement": "consolidated",
+            "content": "Model pin",
+            "epistemicStatus": "authoritative",
+            "authority": "model_autonomous",
+            "provenance": {
+              "sourceTaskId": "task-1"
+            },
+            "createdTaskId": "task-1",
+            "createdAt": 1100,
+            "createdSeq": 10,
+            "supersededBy": "pin-model-2"
+          }
+        ],
+        [
+          "pin-inplace",
+          {
+            "pinId": "pin-inplace",
+            "kind": "verbatim",
+            "status": "superseded",
+            "placement": "in-place",
+            "content": "In-place pin",
+            "epistemicStatus": "authoritative",
+            "provenance": {
+              "sourceTaskId": "task-1",
+              "toolCallId": "call-1",
+              "excerptRange": {
+                "start": 0,
+                "end": 4
+              }
+            },
+            "createdTaskId": "task-1",
+            "createdAt": 1110,
+            "createdSeq": 11,
+            "supersededBy": "pin-inplace-2"
+          }
+        ],
+        [
+          "pin-model-2",
+          {
+            "pinId": "pin-model-2",
+            "kind": "verbatim",
+            "status": "unpinned",
+            "placement": "consolidated",
+            "content": "Model pin v2",
+            "epistemicStatus": "authoritative",
+            "authority": "model_autonomous",
+            "provenance": {
+              "sourceTaskId": "task-1"
+            },
+            "createdTaskId": "task-1",
+            "createdAt": 1160,
+            "createdSeq": 16,
+            "supersedes": "pin-model"
+          }
+        ],
+        [
+          "pin-inplace-2",
+          {
+            "pinId": "pin-inplace-2",
+            "kind": "distilled",
+            "status": "active",
+            "placement": "consolidated",
+            "content": "In-place v2",
+            "epistemicStatus": "authoritative",
+            "provenance": {
+              "sourceTaskId": "task-1"
+            },
+            "createdTaskId": "task-1",
+            "createdAt": 1170,
+            "createdSeq": 17,
+            "supersedes": "pin-inplace"
+          }
+        ],
+        [
+          "pin-approved",
+          {
+            "pinId": "pin-approved",
+            "kind": "distilled",
+            "status": "consolidated",
+            "placement": "consolidated",
+            "content": "Approved pin (edited)",
+            "epistemicStatus": "authoritative",
+            "provenance": {
+              "sourceTaskId": "task-1",
+              "sourceTurnId": "turn-t1",
+              "proposalId": "prop-pin"
+            },
+            "createdTaskId": "task-1",
+            "createdAt": 1200,
+            "createdSeq": 20,
+            "mergedInto": "pin-merged-a"
+          }
+        ],
+        [
+          "pin-inplace-3",
+          {
+            "pinId": "pin-inplace-3",
+            "kind": "verbatim",
+            "status": "consolidated",
+            "placement": "consolidated",
+            "content": "Promoted on close",
+            "epistemicStatus": "authoritative",
+            "provenance": {
+              "sourceTaskId": "task-1"
+            },
+            "createdTaskId": "task-1",
+            "createdAt": 1320,
+            "createdSeq": 32,
+            "mergedInto": "pin-merged-a"
+          }
+        ],
+        [
+          "pin-merged-a",
+          {
+            "pinId": "pin-merged-a",
+            "kind": "distilled",
+            "status": "active",
+            "placement": "consolidated",
+            "content": "Merged A",
+            "epistemicStatus": "authoritative",
+            "provenance": {
+              "sourceTaskId": "task-1"
+            },
+            "createdTaskId": "task-1",
+            "createdAt": 1340,
+            "createdSeq": 34,
+            "mergedFrom": ["pin-human", "pin-approved"]
+          }
+        ],
+        [
+          "pin-merged-b",
+          {
+            "pinId": "pin-merged-b",
+            "kind": "verbatim",
+            "status": "consolidated",
+            "placement": "consolidated",
+            "content": "Merged B",
+            "epistemicStatus": "authoritative",
+            "provenance": {
+              "sourceTaskId": "task-1"
+            },
+            "createdTaskId": "task-1",
+            "createdAt": 1340,
+            "createdSeq": 34,
+            "mergedFrom": ["pin-approved"],
+            "mergedInto": "pin-merged-c"
+          }
+        ],
+        [
+          "pin-merged-c",
+          {
+            "pinId": "pin-merged-c",
+            "kind": "verbatim",
+            "status": "active",
+            "placement": "consolidated",
+            "content": "Merged C",
+            "epistemicStatus": "authoritative",
+            "provenance": {
+              "sourceTaskId": "task-1"
+            },
+            "createdTaskId": "task-1",
+            "createdAt": 1350,
+            "createdSeq": 35,
+            "mergedFrom": ["pin-merged-b"]
+          }
+        ],
+        [
+          "pin-model-3",
+          {
+            "pinId": "pin-model-3",
+            "kind": "verbatim",
+            "status": "unpinned",
+            "placement": "consolidated",
+            "content": "Model pin three",
+            "epistemicStatus": "authoritative",
+            "authority": "model_autonomous",
+            "provenance": {
+              "sourceTaskId": "task-2"
+            },
+            "createdTaskId": "task-2",
+            "createdAt": 1410,
+            "createdSeq": 41
+          }
+        ]
+      ],
+      "lessons": [
+        [
+          "lesson-1",
+          {
+            "lessonId": "lesson-1",
+            "content": "Lesson one",
+            "tokenCount": 10,
+            "status": "replaced",
+            "epistemicStatus": "authoritative",
+            "sourceTaskId": "task-1",
+            "createdAt": 1120,
+            "createdSeq": 12,
+            "replacedBy": "lesson-2"
+          }
+        ],
+        [
+          "lesson-2",
+          {
+            "lessonId": "lesson-2",
+            "content": "Proposed lesson",
+            "tokenCount": 12,
+            "status": "replaced",
+            "epistemicStatus": "authoritative",
+            "sourceTaskId": "task-1",
+            "provenance": {
+              "proposalId": "prop-lesson",
+              "sourceTurnId": "turn-a1"
+            },
+            "createdAt": 1210,
+            "createdSeq": 21,
+            "replacedBy": "lesson-3"
+          }
+        ],
+        [
+          "lesson-3",
+          {
+            "lessonId": "lesson-3",
+            "content": "Lesson three",
+            "tokenCount": 5,
+            "status": "active",
+            "epistemicStatus": "authoritative",
+            "sourceTaskId": "task-1",
+            "provenance": {
+              "sourceTurnId": "turn-u1"
+            },
+            "createdAt": 1240,
+            "createdSeq": 24
+          }
+        ]
+      ],
+      "stubs": [
+        [
+          "stub-0",
+          {
+            "stubId": "stub-0",
+            "taskId": "task-0",
+            "outcome": "completed",
+            "summaryLine": "Task zero done",
+            "archiveRefs": ["cairn://sess-c/task-0"],
+            "status": "rolled_up",
+            "createdAt": 1040,
+            "createdSeq": 4,
+            "rolledUpInto": "stub-range"
+          }
+        ],
+        [
+          "stub-1",
+          {
+            "stubId": "stub-1",
+            "taskId": "task-1",
+            "outcome": "abandoned",
+            "summaryLine": "Task one abandoned",
+            "archiveRefs": ["cairn://sess-c/task-1"],
+            "status": "rolled_up",
+            "authority": "model_autonomous",
+            "createdAt": 1330,
+            "createdSeq": 33,
+            "rolledUpInto": "stub-range"
+          }
+        ],
+        [
+          "stub-range",
+          {
+            "stubId": "stub-range",
+            "outcome": "rollup",
+            "summaryLine": "Tasks zero and one",
+            "archiveRefs": ["cairn://sess-c/task-0", "cairn://sess-c/task-1"],
+            "status": "active",
+            "createdAt": 1340,
+            "createdSeq": 34
+          }
+        ],
+        [
+          "stub-handoff",
+          {
+            "stubId": "stub-handoff",
+            "outcome": "handoff",
+            "summaryLine": "Handoff from other",
+            "archiveRefs": ["cairn://other-sess/task-0"],
+            "status": "active",
+            "createdAt": 1360,
+            "createdSeq": 36
+          }
+        ],
+        [
+          "stub-handoff-2",
+          {
+            "stubId": "stub-handoff-2",
+            "outcome": "handoff",
+            "summaryLine": "Second handoff",
+            "archiveRefs": [],
+            "status": "active",
+            "createdAt": 1380,
+            "createdSeq": 38
+          }
+        ]
+      ],
+      "proposals": [
+        [
+          "prop-pin",
+          {
+            "proposalId": "prop-pin",
+            "kind": "pin",
+            "status": "approved",
+            "epistemicStatus": "derived",
+            "payload": {
+              "kind": "pin",
+              "pinKind": "distilled",
+              "content": "Proposed pin"
+            },
+            "provenance": {
+              "sourceTaskId": "task-1",
+              "sourceTurnId": "turn-t1"
+            },
+            "createdTaskId": "task-1",
+            "createdAt": 1130,
+            "createdSeq": 13,
+            "resolvedAt": 1200,
+            "resolvedSeq": 20
+          }
+        ],
+        [
+          "prop-lesson",
+          {
+            "proposalId": "prop-lesson",
+            "kind": "lesson",
+            "status": "approved",
+            "epistemicStatus": "derived",
+            "payload": {
+              "kind": "lesson",
+              "content": "Proposed lesson",
+              "replacesLessonIds": ["lesson-1"]
+            },
+            "provenance": {
+              "sourceTaskId": "task-1",
+              "sourceTurnId": "turn-a1"
+            },
+            "createdTaskId": "task-1",
+            "createdAt": 1140,
+            "createdSeq": 14,
+            "resolvedAt": 1210,
+            "resolvedSeq": 21
+          }
+        ],
+        [
+          "prop-plan",
+          {
+            "proposalId": "prop-plan",
+            "kind": "plan",
+            "status": "approved",
+            "epistemicStatus": "derived",
+            "payload": {
+              "kind": "plan",
+              "content": "Proposed plan",
+              "reason": "Because"
+            },
+            "provenance": {
+              "sourceTaskId": "task-1",
+              "sourceTurnId": "turn-a1"
+            },
+            "createdTaskId": "task-1",
+            "createdAt": 1150,
+            "createdSeq": 15,
+            "resolvedAt": 1220,
+            "resolvedSeq": 22
+          }
+        ],
+        [
+          "prop-reject",
+          {
+            "proposalId": "prop-reject",
+            "kind": "pin",
+            "status": "rejected",
+            "epistemicStatus": "derived",
+            "payload": {
+              "kind": "pin",
+              "pinKind": "verbatim",
+              "content": "Rejected"
+            },
+            "provenance": {
+              "sourceTaskId": "task-1"
+            },
+            "createdTaskId": "task-1",
+            "createdAt": 1180,
+            "createdSeq": 18,
+            "resolvedAt": 1190,
+            "resolvedSeq": 19
+          }
+        ],
+        [
+          "prop-handoff",
+          {
+            "proposalId": "prop-handoff",
+            "kind": "pin",
+            "status": "proposed",
+            "epistemicStatus": "derived",
+            "payload": {
+              "kind": "pin",
+              "pinKind": "verbatim",
+              "content": "Handed off"
+            },
+            "provenance": {
+              "sourceTaskId": "other-task"
+            },
+            "createdTaskId": "other-task",
+            "createdAt": 1360,
+            "createdSeq": 36
+          }
+        ],
+        [
+          "prop-handoff-2",
+          {
+            "proposalId": "prop-handoff-2",
+            "kind": "lesson",
+            "status": "proposed",
+            "epistemicStatus": "derived",
+            "payload": {
+              "kind": "lesson",
+              "content": "Handed lesson"
+            },
+            "provenance": {
+              "sourceTaskId": "other-task"
+            },
+            "createdTaskId": "task-2",
+            "createdAt": 1380,
+            "createdSeq": 38
+          }
+        ]
+      ],
+      "maskBatches": [
+        {
+          "batchId": "batch-1",
+          "taskId": "task-1",
+          "targets": [
+            {
+              "turnId": "turn-t1",
+              "toolCallId": "call-1",
+              "archiveRef": "cairn://sess-c/task-1/turn-t1/call-1",
+              "placeholder": "[masked]",
+              "originalTokens": 100,
+              "reclaimedTokens": 90
+            },
+            {
+              "turnId": "turn-u1",
+              "targetKind": "user_turn",
+              "archiveRef": "cairn://sess-c/task-1/turn-u1",
+              "placeholder": "[masked user]",
+              "originalTokens": 50,
+              "reclaimedTokens": 40
+            }
+          ],
+          "createdAt": 1250,
+          "createdSeq": 25
+        }
+      ],
+      "compactions": [
+        {
+          "compactionId": "comp-1",
+          "taskId": "task-1",
+          "replacedTurnIds": ["turn-u1", "turn-t1"],
+          "summaryText": "Summary of early turns",
+          "epistemicStatus": "derived",
+          "provenanceTurnIds": ["turn-u1", "turn-t1"],
+          "createdAt": 1260,
+          "createdSeq": 26
+        }
+      ],
+      "restoredSpans": [
+        {
+          "restoreId": "restore-1",
+          "taskId": "task-1",
+          "archiveRef": "cairn://sess-c/task-0",
+          "sourceTaskId": "task-0",
+          "turnIds": ["turn-u0"],
+          "content": "zero",
+          "createdAt": 1270,
+          "createdSeq": 27
+        }
+      ],
+      "lastRequestAt": 1280,
+      "lastPrefixFingerprint": "fp-1",
+      "lastModelId": "model-x"
+    }
+  },
+  "foldErrors": {
+    "fold: bad schemaVersion": "InvariantViolationError: Unsupported event schemaVersion 2 (expected 1).",
+    "fold: non-finite timestamp": "InvariantViolationError: Event \"ev-2\" timestamp must be finite (got NaN).",
+    "fold: seq gap": "EventSequenceError: Expected event sequence 2, received 5.",
+    "fold: seq replay": "EventSequenceError: Expected event sequence 2, received 1.",
+    "open: first event not SessionOpened": "InvariantViolationError: First event must be SessionOpened, received \"TaskStarted\".",
+    "open: invalid budget": "InvariantViolationError: BudgetConfig.lessonsCap must be a non-negative finite number, got -1.",
+    "open: invalid budget integer": "InvariantViolationError: BudgetConfig.maskRecencyTurns must be a non-negative integer, got 1.5.",
+    "open: empty initial plan content": "InvariantViolationError: Initial plan content must be non-empty.",
+    "open: empty initial plan reason": "InvariantViolationError: Initial plan reason must be non-empty.",
+    "open: invalid controllerMode": "InvariantViolationError: Invalid controllerMode \"bogus\" (expected \"human\", \"reversible\", or \"autonomous\").",
+    "open: twice": "InvariantViolationError: SessionOpened cannot appear more than once in a session stream.",
+    "TaskStarted: while active": "InvariantViolationError: Cannot start task \"task-2\" while task \"task-1\" is still active.",
+    "TaskStarted: duplicate": "InvariantViolationError: Duplicate TaskId \"task-1\".",
+    "TurnRecorded: wrong task": "InvariantViolationError: Cannot record turn for task \"task-2\": active task is \"task-1\".",
+    "TurnRecorded: unknown task": "InvariantViolationError: Unknown task \"task-2\".",
+    "TurnRecorded: invalid group": "InvariantViolationError: user_turn (t-x) must contain at least one content block.",
+    "TurnRecorded: orphan tool_use": "InvariantViolationError: Orphaned tool_use \"call-1\" with no matching tool_result in turn t-x.",
+    "TurnRecorded: duplicate turn": "InvariantViolationError: Duplicate TurnId \"turn-u1\".",
+    "PlanUpdated: empty content": "InvariantViolationError: Living Plan content must be non-empty.",
+    "PlanUpdated: empty reason": "InvariantViolationError: Living Plan reason must be non-empty.",
+    "PinCreated: invalid actor": "InvariantViolationError: Invalid actor \"bogus\" (expected \"human\" or \"model_autonomous\").",
+    "PinCreated: autonomous in human": "InvariantViolationError: Autonomous pin creation is disabled in controllerMode \"human\" (requires \"autonomous\").",
+    "PinCreated: autonomous in reversible": "InvariantViolationError: Autonomous pin creation is disabled in controllerMode \"reversible\" (requires \"autonomous\").",
+    "PinCreated: duplicate": "InvariantViolationError: Duplicate PinId \"pin-human\".",
+    "PinCreated: empty content": "InvariantViolationError: Pin content must be non-empty.",
+    "PinCreated: in-place other task": "InvariantViolationError: PinCreated(\"pin-new\"): in-place pin must belong to the active task \"task-1\" (got \"task-0\").",
+    "PinCreated: in-place no active task": "InvariantViolationError: PinCreated(\"pin-new\"): in-place pin must belong to the active task \"null\" (got \"task-1\").",
+    "PinSuperseded: invalid actor": "InvariantViolationError: Invalid actor \"bogus\" (expected \"human\" or \"model_autonomous\").",
+    "PinSuperseded: autonomous in reversible": "InvariantViolationError: Autonomous pin supersede is disabled in controllerMode \"reversible\" (requires \"autonomous\").",
+    "PinSuperseded: unknown pin": "InvariantViolationError: Cannot supersede unknown pin \"pin-missing\".",
+    "PinSuperseded: not active": "InvariantViolationError: Cannot supersede pin \"pin-model\" with status \"unpinned\".",
+    "PinSuperseded: model vs human pin": "InvariantViolationError: Autonomous actor cannot supersede human-authored pin \"pin-human\". Use cairn_propose_pin to suggest an update.",
+    "PinSuperseded: duplicate new id": "InvariantViolationError: Duplicate PinId \"pin-human\".",
+    "PinSuperseded: empty content": "InvariantViolationError: Superseded pin content must be non-empty.",
+    "PinSuperseded: in-place other task": "InvariantViolationError: PinSuperseded(\"pin-new\"): in-place pin must belong to the active task \"task-1\" (got \"task-0\").",
+    "PinUnpinned: invalid actor": "InvariantViolationError: Invalid actor \"7\" (expected \"human\" or \"model_autonomous\").",
+    "PinUnpinned: autonomous in human": "InvariantViolationError: Autonomous unpinning is disabled in controllerMode \"human\" (requires \"autonomous\").",
+    "PinUnpinned: unknown": "InvariantViolationError: Cannot unpin unknown pin \"pin-missing\".",
+    "PinUnpinned: not active": "InvariantViolationError: Cannot unpin pin \"pin-model\" with status \"unpinned\".",
+    "PinUnpinned: model vs human pin": "InvariantViolationError: Autonomous actor cannot unpin human-authored pin \"pin-human\". Human action is required.",
+    "LessonAdded: empty content": "InvariantViolationError: Lesson content must be non-empty.",
+    "LessonAdded: duplicate": "InvariantViolationError: Duplicate LessonId \"lesson-1\".",
+    "LessonAdded: negative tokens": "InvariantViolationError: Incoming lesson token count must be a non-negative finite number, got -1.",
+    "LessonAdded: replaces unknown": "InvariantViolationError: Cannot replace lesson \"lesson-missing\": not an active lesson.",
+    "LessonAdded: cap exceeded": "LessonCapExceededError: Lesson cap exceeded: 1501 tokens > cap 1500 (currently 10 across 1 active lessons). Specify replacements or merge before adding.",
+    "ProposalCreated: duplicate": "InvariantViolationError: Duplicate ProposalId \"prop-pin\".",
+    "ProposalCreated: empty pin content": "InvariantViolationError: Proposal pin content must be non-empty.",
+    "ProposalCreated: empty lesson content": "InvariantViolationError: Proposal lesson content must be non-empty.",
+    "ProposalCreated: empty plan content": "InvariantViolationError: Proposal plan content must be non-empty.",
+    "ProposalCreated: empty plan reason": "InvariantViolationError: Proposal plan reason must be non-empty.",
+    "ProposalResolved: unknown": "InvariantViolationError: Cannot resolve unknown proposal \"prop-missing\".",
+    "ProposalResolved: already resolved": "InvariantViolationError: Proposal \"prop-pin\" is already resolved (approved).",
+    "ProposalResolved: missing artifact": "InvariantViolationError: Approved ProposalResolved for \"prop-pin\" must include appliedArtifact.",
+    "ProposalResolved: kind mismatch": "InvariantViolationError: ProposalResolved artifact kind \"plan\" does not match proposal kind \"pin\".",
+    "ProposalResolved: pin duplicate": "InvariantViolationError: Duplicate PinId \"pin-human\".",
+    "ProposalResolved: pin empty edit": "InvariantViolationError: Approved pin content must be non-empty.",
+    "ProposalResolved: pin in-place other task": "InvariantViolationError: ProposalResolved(\"prop-pin\"): in-place pin must belong to the active task \"task-1\" (got \"task-0\").",
+    "ProposalResolved: lesson empty edit": "InvariantViolationError: Lesson content must be non-empty.",
+    "ProposalResolved: lesson duplicate": "InvariantViolationError: Duplicate LessonId \"lesson-1\".",
+    "ProposalResolved: lesson cap": "LessonCapExceededError: Lesson cap exceeded: 1501 tokens > cap 1500 (currently 10 across 1 active lessons). Specify replacements or merge before adding.",
+    "ProposalResolved: lesson override replaces unknown": "InvariantViolationError: Cannot replace lesson \"lesson-x\": not an active lesson.",
+    "ProposalResolved: plan empty content": "InvariantViolationError: Approved Living Plan content must be non-empty.",
+    "ProposalResolved: plan empty reason": "InvariantViolationError: Approved Living Plan reason must be non-empty.",
+    "ProposalResolved: payload mismatch": "InvariantViolationError: Mismatched proposal payload and artifact for \"prop-pin\".",
+    "MaskBatchApplied: wrong task": "InvariantViolationError: MaskBatchApplied task \"task-0\" does not match active task \"task-1\".",
+    "MaskBatchApplied: duplicate batch": "InvariantViolationError: Duplicate BatchId \"batch-1\".",
+    "MaskBatchApplied: no targets": "InvariantViolationError: MaskBatchApplied must contain at least one target.",
+    "MaskBatchApplied: foreign turn": "InvariantViolationError: MaskBatchApplied target turn \"turn-u0\" does not belong to active task \"task-1\".",
+    "MaskBatchApplied: unknown turn": "InvariantViolationError: MaskBatchApplied target turn \"t-missing\" does not belong to active task \"task-1\".",
+    "MaskBatchApplied: user_turn on tool turn": "InvariantViolationError: MaskBatchApplied user_turn target \"turn-t1\" is not a user_turn (found \"tool_exchange\").",
+    "MaskBatchApplied: user_turn with toolCallId": "InvariantViolationError: MaskBatchApplied user_turn target \"turn-u1\" must not specify toolCallId.",
+    "MaskBatchApplied: user_turn empty placeholder": "InvariantViolationError: MaskBatchApplied user_turn target \"turn-u1\" placeholder must be non-empty.",
+    "MaskBatchApplied: tool_result missing call id": "InvariantViolationError: MaskBatchApplied target toolCall \"undefined\" not found in turn \"turn-t1\".",
+    "MaskBatchApplied: tool_result blank call id": "InvariantViolationError: MaskBatchApplied target toolCall \" \" not found in turn \"turn-t1\".",
+    "MaskBatchApplied: tool_result on user turn": "InvariantViolationError: MaskBatchApplied target toolCall \"call-1\" not found in turn \"turn-u1\".",
+    "MaskBatchApplied: tool_result unknown call": "InvariantViolationError: MaskBatchApplied target toolCall \"call-2\" not found in turn \"turn-t1\".",
+    "MaskBatchApplied: invalid targetKind": "InvariantViolationError: MaskBatchApplied target \"turn-t1\" has invalid targetKind \"bogus\".",
+    "CompactionRecorded: wrong task": "InvariantViolationError: CompactionRecorded task \"task-0\" does not match active task \"task-1\".",
+    "CompactionRecorded: duplicate id": "InvariantViolationError: Duplicate CompactionId \"comp-1\".",
+    "CompactionRecorded: empty summary": "InvariantViolationError: Compaction summaryText must be non-empty.",
+    "CompactionRecorded: no turns": "InvariantViolationError: CompactionRecorded must replace at least one turnId.",
+    "CompactionRecorded: foreign turn": "InvariantViolationError: CompactionRecorded turn \"turn-u0\" does not belong to active task \"task-1\".",
+    "CompactionRecorded: already compacted": "InvariantViolationError: CompactionRecorded turn \"turn-u1\" has already been compacted.",
+    "CompactionRecorded: duplicate in event": "InvariantViolationError: CompactionRecorded turn \"turn-t1\" has already been compacted.",
+    "SpanRestored: wrong task": "InvariantViolationError: SpanRestored task \"task-0\" does not match active task \"task-1\".",
+    "SpanRestored: empty content": "InvariantViolationError: Restored span content must be non-empty.",
+    "TaskClosed: invalid actor": "InvariantViolationError: Invalid actor \"bogus\" (expected \"human\" or \"model_autonomous\").",
+    "TaskClosed: autonomous in human": "InvariantViolationError: Autonomous task closing is disabled in controllerMode \"human\" (requires \"reversible\" or \"autonomous\").",
+    "TaskClosed: not active": "InvariantViolationError: Cannot close task \"task-0\": active task is \"task-1\".",
+    "TaskClosed: unknown task": "InvariantViolationError: Unknown task \"task-2\".",
+    "TaskClosed: duplicate stub": "InvariantViolationError: Duplicate StubId \"stub-0\".",
+    "TaskClosed: empty stubLine": "InvariantViolationError: Task stubLine must be non-empty.",
+    "Consolidation: no sources": "InvariantViolationError: ConsolidationCommitted requires at least one sourcePinId.",
+    "Consolidation: no merged": "InvariantViolationError: ConsolidationCommitted requires at least one mergedPin.",
+    "Consolidation: unknown source": "InvariantViolationError: Cannot consolidate unknown pin \"pin-missing\".",
+    "Consolidation: in-place source": "InvariantViolationError: Cannot consolidate pin \"pin-inplace\" (status=active, placement=in-place).",
+    "Consolidation: inactive source": "InvariantViolationError: Cannot consolidate pin \"pin-human\" (status=unpinned, placement=consolidated).",
+    "Consolidation: duplicate merged id": "InvariantViolationError: Duplicate PinId \"pin-model\".",
+    "Consolidation: empty merged content": "InvariantViolationError: Consolidated pin content must be non-empty.",
+    "Consolidation: empty mergedFrom": "InvariantViolationError: Consolidated pin \"pin-merged\" must reference at least one source pin in mergedFrom.",
+    "Consolidation: non-source mergedFrom": "InvariantViolationError: Merged pin \"pin-merged\" references non-source pin \"pin-model\".",
+    "Consolidation: rollup without range stub": "InvariantViolationError: ConsolidationCommitted with rolledUpStubIds must provide a rangeStub.",
+    "Consolidation: range stub duplicate": "InvariantViolationError: Duplicate StubId \"stub-0\".",
+    "Consolidation: range stub empty line": "InvariantViolationError: Range stub summaryLine must be non-empty.",
+    "Consolidation: unknown rolled stub": "InvariantViolationError: Cannot roll up stub \"stub-missing\": missing or already rolled up.",
+    "Consolidation: already rolled stub": "InvariantViolationError: Cannot roll up stub \"stub-0\": missing or already rolled up.",
+    "Consolidation: missing archive ref": "InvariantViolationError: Range stub \"stub-r\" is missing required ArchiveRef \"cairn://sess-c/task-0\" from rolled-up stubs.",
+    "Handoff: duplicate stub": "InvariantViolationError: Duplicate StubId \"stub-0\".",
+    "Handoff: empty summary": "InvariantViolationError: Handoff stub summaryLine must be non-empty.",
+    "Handoff: duplicate proposal": "InvariantViolationError: Duplicate ProposalId \"prop-pin\".",
+    "Handoff: invalid proposal payload": "InvariantViolationError: Proposal plan reason must be non-empty.",
+    "BudgetUpdated: invalid": "InvariantViolationError: BudgetConfig.zone4NudgeThreshold must be a non-negative finite number, got -2.",
+    "PolicyUpdated: empty": "InvariantViolationError: PolicyUpdated must specify approvalMode, coldCacheMode, controllerMode, or a combination.",
+    "PolicyUpdated: invalid controllerMode": "InvariantViolationError: Invalid controllerMode \"bogus\" (expected \"human\", \"reversible\", or \"autonomous\").",
+    "PinSuperseded: corrupt in-place pin": "InvariantViolationError: PinSuperseded(\"pin-new\"): in-place pin must belong to the active task \"task-1\" (got \"task-0\")."
+  },
+  "snapshotVerdicts": {
+    "valid": "true/true/false",
+    "not an object": "false/false/false",
+    "array": "false/false/false",
+    "snapshotVersion": "false/false/false",
+    "schemaVersion": "false/false/false",
+    "sessionId empty": "false/false/false",
+    "seq zero": "false/false/false",
+    "seq fractional": "false/false/false",
+    "anchorEventId": "false/false/false",
+    "createdAt infinite": "false/false/false",
+    "createdAt string": "false/false/false",
+    "state missing": "false/false/false",
+    "state array": "false/false/false",
+    "opened false": "false/false/false",
+    "state sessionId": "false/false/false",
+    "state lastSeq": "false/false/false",
+    "state lastEventId": "false/false/false",
+    "approvalMode": "false/false/false",
+    "coldCacheMode": "false/false/false",
+    "controllerMode invalid": "false/false/false",
+    "controllerMode legacy omitted": "true/true/false",
+    "planHistory not array": "false/false/false",
+    "plan revision": "false/false/false",
+    "plan content": "false/false/false",
+    "plan content type": "false/false/false",
+    "plan reason": "false/false/false",
+    "plan sourceTaskId": "false/false/false",
+    "plan epistemicStatus": "false/false/false",
+    "plan updatedAt": "false/false/false",
+    "plan updatedSeq": "false/false/false",
+    "plan not object": "false/false/false",
+    "taskOrder": "false/false/false",
+    "maskBatches not array": "false/false/false",
+    "mask not object": "false/false/false",
+    "mask batchId": "false/false/false",
+    "mask taskId": "false/false/false",
+    "mask targets empty": "false/false/false",
+    "mask targets not array": "false/false/false",
+    "mask createdAt": "false/false/false",
+    "mask createdSeq": "false/false/false",
+    "mask target not object": "false/false/false",
+    "mask target turnId": "false/false/false",
+    "mask target archiveRef": "false/false/false",
+    "mask target placeholder": "false/false/false",
+    "mask target originalTokens": "false/false/false",
+    "mask target reclaimedTokens": "false/false/false",
+    "mask tool target without call": "false/false/false",
+    "mask tool target explicit kind": "true/true/false",
+    "mask user target with call": "false/false/false",
+    "mask target bogus kind": "false/false/false",
+    "compactions not array": "false/false/false",
+    "compaction not object": "false/false/false",
+    "compaction id": "false/false/false",
+    "compaction taskId": "false/false/false",
+    "compaction replaced empty": "false/false/false",
+    "compaction replaced invalid": "false/false/false",
+    "compaction summary": "false/false/false",
+    "compaction epistemic": "false/false/false",
+    "compaction provenance": "false/false/false",
+    "compaction createdAt": "false/false/false",
+    "compaction createdSeq": "false/false/false",
+    "restoredSpans not array": "false/false/false",
+    "restored not object": "false/false/false",
+    "restored restoreId": "false/false/false",
+    "restored taskId": "false/false/false",
+    "restored archiveRef": "false/false/false",
+    "restored sourceTaskId": "false/false/false",
+    "restored turnIds": "false/false/false",
+    "restored content": "false/false/false",
+    "restored createdAt": "false/false/false",
+    "restored createdSeq": "false/false/false",
+    "tasks not array": "false/false/false",
+    "tasks entry not tuple": "false/false/false",
+    "tasks entry length": "false/false/false",
+    "tasks entry key": "false/false/false",
+    "tasks entry value": "false/false/false",
+    "tasks duplicate key": "false/false/false",
+    "task id mismatch": "false/false/false",
+    "task status": "false/false/false",
+    "task startedAt": "false/false/false",
+    "task startedSeq": "false/false/false",
+    "task turnIds": "false/false/false",
+    "turn taskId": "false/false/false",
+    "turn seq": "false/false/false",
+    "turn group not object": "false/false/false",
+    "turn group id mismatch": "false/false/false",
+    "turn group timestamp": "false/false/false",
+    "turn user content not array": "false/false/false",
+    "turn user content block kind": "false/false/false",
+    "turn user content block text": "false/false/false",
+    "turn user content empty": "false/false/false",
+    "turn unknown kind": "false/false/false",
+    "turn assistant content": "false/false/false",
+    "turn tool preamble invalid": "false/false/false",
+    "turn tool preamble omitted": "true/true/false",
+    "turn toolUses not array": "false/false/false",
+    "turn toolResults not array": "false/false/false",
+    "turn tool use name": "false/false/false",
+    "turn tool use kind": "false/false/false",
+    "turn tool result content": "false/false/false",
+    "turn tool result call id": "false/false/false",
+    "turn tool uses empty": "false/false/false",
+    "pin id mismatch": "false/false/false",
+    "pin kind": "false/false/false",
+    "pin status": "false/false/false",
+    "pin placement": "false/false/false",
+    "pin content": "false/false/false",
+    "pin epistemic": "false/false/false",
+    "pin authority": "false/false/false",
+    "pin provenance": "false/false/false",
+    "pin provenance task": "false/false/false",
+    "pin createdTaskId": "false/false/false",
+    "pin createdAt": "false/false/false",
+    "pin createdSeq": "false/false/false",
+    "lesson id mismatch": "false/false/false",
+    "lesson content": "false/false/false",
+    "lesson tokenCount negative": "false/false/false",
+    "lesson tokenCount type": "false/false/false",
+    "lesson status": "false/false/false",
+    "lesson epistemic": "false/false/false",
+    "lesson authority": "false/false/false",
+    "lesson sourceTaskId": "false/false/false",
+    "lesson createdAt": "false/false/false",
+    "lesson createdSeq": "false/false/false",
+    "stub id mismatch": "false/false/false",
+    "stub outcome": "false/false/false",
+    "stub summary": "false/false/false",
+    "stub archiveRefs": "false/false/false",
+    "stub status": "false/false/false",
+    "stub authority": "false/false/false",
+    "stub createdAt": "false/false/false",
+    "stub createdSeq": "false/false/false",
+    "proposal id mismatch": "false/false/false",
+    "proposal kind": "false/false/false",
+    "proposal status": "false/false/false",
+    "proposal epistemic": "false/false/false",
+    "proposal payload": "false/false/false",
+    "proposal payload kind mismatch": "false/false/false",
+    "proposal pin payload pinKind": "false/false/false",
+    "proposal pin payload content": "false/false/false",
+    "proposal lesson payload content": "false/false/false",
+    "proposal lesson payload replaces": "false/false/false",
+    "proposal lesson payload replaces omitted": "true/true/false",
+    "proposal plan payload content": "false/false/false",
+    "proposal plan payload reason": "false/false/false",
+    "proposal provenance": "false/false/false",
+    "proposal provenance task": "false/false/false",
+    "proposal createdTaskId": "false/false/false",
+    "proposal createdAt": "false/false/false",
+    "proposal createdSeq": "false/false/false",
+    "activeTaskId empty": "false/false/false",
+    "activeTaskId unknown": "false/false/false",
+    "activeTaskId closed task": "false/false/false",
+    "activeTaskId null": "true/true/false",
+    "livingPlan invalid": "false/false/false",
+    "livingPlan null": "true/true/false",
+    "lastRequestAt": "false/false/false",
+    "lastRequestAt null": "true/true/false",
+    "lastPrefixFingerprint": "false/false/false",
+    "lastPrefixFingerprint null": "true/true/false",
+    "lastModelId": "false/false/false",
+    "lastModelId null": "true/true/false",
+    "budget invalid": "false/false/false",
+    "budget missing": "false/false/false"
+  },
+  "snapshotErrors": {
+    "createStateSnapshot: unopened": "InvariantViolationError: Cannot create a state snapshot from an unopened session.",
+    "createStateSnapshot: non-finite createdAt": "InvariantViolationError: Snapshot createdAt must be a finite timestamp (got NaN).",
+    "createStateSnapshot: no lastEventId": "InvariantViolationError: Cannot create a state snapshot from an unopened session.",
+    "restoreStateFromSnapshot: invalid": "InvariantViolationError: Invalid or incompatible SessionStateSnapshot."
+  }
+}
