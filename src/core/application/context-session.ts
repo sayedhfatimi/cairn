@@ -259,6 +259,44 @@ export interface IngestHandoffResult {
   readonly proposalIds: readonly ProposalId[];
 }
 
+/**
+ * `sourceTaskId` (the caller's, else `defaultTaskId`) plus the caller's `sourceTurnId`:
+ * the provenance lesson and plan proposals record.
+ */
+function buildSourceProvenance(
+  defaultTaskId: TaskId,
+  provenance: Partial<PinProvenance> | undefined,
+): PinProvenance {
+  return {
+    sourceTaskId: provenance?.sourceTaskId ?? defaultTaskId,
+    ...(provenance?.sourceTurnId !== undefined
+      ? { sourceTurnId: provenance.sourceTurnId }
+      : {}),
+  };
+}
+
+/**
+ * Pin provenance: `buildSourceProvenance` plus the caller's `toolCallId` and
+ * `excerptRange`. `supersedePin` passes `omitExcerptRange` because it has never recorded
+ * the range (tracked separately as a bug; kept here so the refactor changes nothing).
+ */
+function buildPinProvenance(
+  defaultTaskId: TaskId,
+  provenance: Partial<PinProvenance> | undefined,
+  options: { readonly omitExcerptRange?: boolean } = {},
+): PinProvenance {
+  return {
+    ...buildSourceProvenance(defaultTaskId, provenance),
+    ...(provenance?.toolCallId !== undefined
+      ? { toolCallId: provenance.toolCallId }
+      : {}),
+    ...(options.omitExcerptRange !== true &&
+    provenance?.excerptRange !== undefined
+      ? { excerptRange: provenance.excerptRange }
+      : {}),
+  };
+}
+
 export class ContextSession<TWireRequest = unknown> {
   private currentState: CanonicalSessionState;
   private readonly sessionId: SessionId;
@@ -890,7 +928,6 @@ export class ContextSession<TWireRequest = unknown> {
     return this.enqueue(async () => {
       const pinId = asPinId(this.idGenerator.next("pin"));
       const createdTaskId = this.currentSourceTaskId();
-      const sourceTaskId = params.provenance?.sourceTaskId ?? createdTaskId;
       const placement =
         this.currentState.activeTaskId !== null ? "in-place" : "consolidated";
 
@@ -901,18 +938,7 @@ export class ContextSession<TWireRequest = unknown> {
         kind: params.kind,
         content: params.content,
         placement,
-        provenance: {
-          sourceTaskId,
-          ...(params.provenance?.sourceTurnId !== undefined
-            ? { sourceTurnId: params.provenance.sourceTurnId }
-            : {}),
-          ...(params.provenance?.toolCallId !== undefined
-            ? { toolCallId: params.provenance.toolCallId }
-            : {}),
-          ...(params.provenance?.excerptRange !== undefined
-            ? { excerptRange: params.provenance.excerptRange }
-            : {}),
-        },
+        provenance: buildPinProvenance(createdTaskId, params.provenance),
         createdTaskId,
         ...(params.actor !== undefined ? { actor: params.actor } : {}),
       };
@@ -930,7 +956,6 @@ export class ContextSession<TWireRequest = unknown> {
   ): Promise<ProposalId> {
     const proposalId = asProposalId(this.idGenerator.next("prop"));
     const createdTaskId = this.currentSourceTaskId();
-    const sourceTaskId = params.provenance?.sourceTaskId ?? createdTaskId;
 
     const event: CanonicalEvent = {
       ...this.nextEventBase(),
@@ -941,18 +966,7 @@ export class ContextSession<TWireRequest = unknown> {
         pinKind: params.kind,
         content: params.content,
       },
-      provenance: {
-        sourceTaskId,
-        ...(params.provenance?.sourceTurnId !== undefined
-          ? { sourceTurnId: params.provenance.sourceTurnId }
-          : {}),
-        ...(params.provenance?.toolCallId !== undefined
-          ? { toolCallId: params.provenance.toolCallId }
-          : {}),
-        ...(params.provenance?.excerptRange !== undefined
-          ? { excerptRange: params.provenance.excerptRange }
-          : {}),
-      },
+      provenance: buildPinProvenance(createdTaskId, params.provenance),
       createdTaskId,
     };
     await this.commitEventsUnlocked([event]);
@@ -984,7 +998,6 @@ export class ContextSession<TWireRequest = unknown> {
     return this.enqueue(async () => {
       const proposalId = asProposalId(this.idGenerator.next("prop"));
       const createdTaskId = this.currentSourceTaskId();
-      const sourceTaskId = options?.provenance?.sourceTaskId ?? createdTaskId;
 
       const event: CanonicalEvent = {
         ...this.nextEventBase(),
@@ -997,12 +1010,7 @@ export class ContextSession<TWireRequest = unknown> {
             ? { replacesLessonIds: options.replacesLessonIds }
             : {}),
         },
-        provenance: {
-          sourceTaskId,
-          ...(options?.provenance?.sourceTurnId !== undefined
-            ? { sourceTurnId: options.provenance.sourceTurnId }
-            : {}),
-        },
+        provenance: buildSourceProvenance(createdTaskId, options?.provenance),
         createdTaskId,
       };
       await this.commitEventsUnlocked([event]);
@@ -1018,7 +1026,6 @@ export class ContextSession<TWireRequest = unknown> {
     return this.enqueue(async () => {
       const proposalId = asProposalId(this.idGenerator.next("prop"));
       const createdTaskId = this.currentSourceTaskId();
-      const sourceTaskId = provenance?.sourceTaskId ?? createdTaskId;
 
       const event: CanonicalEvent = {
         ...this.nextEventBase(),
@@ -1029,12 +1036,7 @@ export class ContextSession<TWireRequest = unknown> {
           content,
           reason,
         },
-        provenance: {
-          sourceTaskId,
-          ...(provenance?.sourceTurnId !== undefined
-            ? { sourceTurnId: provenance.sourceTurnId }
-            : {}),
-        },
+        provenance: buildSourceProvenance(createdTaskId, provenance),
         createdTaskId,
       };
       await this.commitEventsUnlocked([event]);
@@ -1160,8 +1162,6 @@ export class ContextSession<TWireRequest = unknown> {
     return this.enqueue(async () => {
       const newPinId = asPinId(this.idGenerator.next("pin"));
       const createdTaskId = this.currentSourceTaskId();
-      const sourceTaskId =
-        replacement.provenance?.sourceTaskId ?? createdTaskId;
 
       const event: CanonicalEvent = {
         ...this.nextEventBase(),
@@ -1170,15 +1170,9 @@ export class ContextSession<TWireRequest = unknown> {
         newPinId,
         newPinKind: replacement.kind,
         newContent: replacement.content,
-        provenance: {
-          sourceTaskId,
-          ...(replacement.provenance?.sourceTurnId !== undefined
-            ? { sourceTurnId: replacement.provenance.sourceTurnId }
-            : {}),
-          ...(replacement.provenance?.toolCallId !== undefined
-            ? { toolCallId: replacement.provenance.toolCallId }
-            : {}),
-        },
+        provenance: buildPinProvenance(createdTaskId, replacement.provenance, {
+          omitExcerptRange: true,
+        }),
         createdTaskId,
         ...(replacement.reason !== undefined
           ? { reason: replacement.reason }
