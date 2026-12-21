@@ -76,6 +76,7 @@ import {
   type ToolCallId,
   type TurnId,
 } from "../domain/ids.js";
+import { PROVISIONAL_MARKER } from "../domain/model-text.js";
 import {
   createStateSnapshot,
   isValidStateSnapshot,
@@ -751,7 +752,7 @@ export class ContextSession<TWireRequest = unknown> {
                 kind: "provisional_proposal",
                 proposalId: prop.proposalId,
                 proposalKind: prop.kind,
-                marker: "[PROVISIONAL — UNAPPROVED]",
+                marker: PROVISIONAL_MARKER,
                 content,
               }),
             );

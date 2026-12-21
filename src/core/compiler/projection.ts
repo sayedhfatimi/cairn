@@ -15,6 +15,7 @@ import type {
   ToolCallId,
   TurnId,
 } from "../domain/ids.js";
+import type { PROVISIONAL_MARKER } from "../domain/model-text.js";
 import type {
   AtomicTurnGroup,
   CAIRN_SCHEMA_VERSION,
@@ -82,7 +83,7 @@ export interface ProvisionalProposalWorkingEntry {
   readonly kind: "provisional_proposal";
   readonly proposalId: ProposalId;
   readonly proposalKind: ProposalKind;
-  readonly marker: "[PROVISIONAL — UNAPPROVED]";
+  readonly marker: typeof PROVISIONAL_MARKER;
   readonly content: string;
 }
 

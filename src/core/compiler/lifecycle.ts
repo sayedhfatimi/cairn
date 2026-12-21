@@ -22,6 +22,7 @@ import {
   type TaskId,
   type TurnId,
 } from "../domain/ids.js";
+import { FILTERED_ARCHIVE_LABEL } from "../domain/model-text.js";
 import type { CanonicalSessionState } from "../domain/state.js";
 import {
   type AtomicTurnGroup,
@@ -303,7 +304,7 @@ function filterArchiveSectionsByQuery(
     return `[No lines matched query "${query}" in ${archiveRef} (${sections.length} section(s), ${totalChars} chars total). Try broader terms separated by "|" or pass includeToolOutputs: false.]`;
   }
 
-  return `[Filtered ${archiveRef} by query="${query}" — ${matchedBlocks.length}/${sections.length} matching section(s)]\n${matchedBlocks.join("\n---\n")}`;
+  return `${FILTERED_ARCHIVE_LABEL} ${archiveRef} by query="${query}" — ${matchedBlocks.length}/${sections.length} matching section(s)]\n${matchedBlocks.join("\n---\n")}`;
 }
 
 function applyMaxCharsCap(

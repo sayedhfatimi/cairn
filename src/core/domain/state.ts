@@ -41,6 +41,7 @@ import {
   assertNonEmptyString,
   validateAtomicTurnGroup,
 } from "./invariants.js";
+import { CAIRN_TOOL_NAMES } from "./model-text.js";
 import {
   type ApprovalMode,
   type AtomicTurnGroup,
@@ -247,7 +248,7 @@ function foldPinSuperseded(
     (oldPin.authority ?? "human") !== "model_autonomous"
   ) {
     throw new InvariantViolationError(
-      `Autonomous actor cannot supersede human-authored pin "${event.oldPinId}". Use cairn_propose_pin to suggest an update.`,
+      `Autonomous actor cannot supersede human-authored pin "${event.oldPinId}". Use ${CAIRN_TOOL_NAMES.proposePin} to suggest an update.`,
     );
   }
   if (state.pins.has(event.newPinId)) {

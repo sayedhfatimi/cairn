@@ -85,6 +85,12 @@ export type Stage1MaskPlan =
       readonly candidates: readonly MaskTarget[];
     };
 
+/**
+ * Recognises the four restore-output formats documented next to their label constants in
+ * `domain/model-text.ts` (`RESTORE_TOOL_RESULT_LABEL` + `RESTORE_TOOL_RESULT_READ_ONLY_TAG`
+ * or `LEGACY_RESTORE_ID_TAG`, `RESTORED_ARCHIVE_LABEL`, `FILTERED_ARCHIVE_LABEL`), anchored
+ * to the start of a line or a quoted string. Change a label and this regex together.
+ */
 const RESTORED_OUTPUT_RE =
   /(?:^|[\r\n"'])(?:Restored cairn:\/\/[^\s"'\\,})\]]+ \((?:restoreId=|read-only\))|\[(?:Filtered|Restored Archive) cairn:\/\/[^\s"'\\,})\]]+)/;
 
@@ -98,6 +104,7 @@ export function isRestoredArchiveOutput(content: string): boolean {
   return RESTORED_OUTPUT_RE.test(head);
 }
 
+/** True for `CAIRN_TOOL_NAMES.restore`, also when namespaced (`mcp/cairn_restore`) or upper-case. */
 export function isCairnRestoreToolName(name: string): boolean {
   return /(?:^|[._:/-])cairn_restore$/i.test(name);
 }

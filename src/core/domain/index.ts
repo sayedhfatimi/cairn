@@ -6,6 +6,7 @@ export * from "./events.js";
 export * from "./harness-cursor.js";
 export * from "./ids.js";
 export * from "./invariants.js";
+export * from "./model-text.js";
 export * from "./snapshot.js";
 export * from "./state.js";
 export * from "./types.js";

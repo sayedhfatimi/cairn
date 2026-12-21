@@ -22,6 +22,11 @@ import {
   assertNoOrphanedToolBlocks,
   validateAtomicTurnGroup,
 } from "../domain/invariants.js";
+import {
+  CAIRN_TOOL_NAMES,
+  PROVISIONAL_MARKER,
+  RESTORED_ARCHIVE_LABEL,
+} from "../domain/model-text.js";
 import type { CanonicalSessionState } from "../domain/state.js";
 import {
   type AtomicTurnGroup,
@@ -130,7 +135,7 @@ export function formatWorkingEntryForCounting(
     case "compaction_summary":
       return `[Mid-Task Summary (derived, unpinned) ${entry.compactionId}]: ${entry.summaryText}`;
     case "restored_span":
-      return `[Restored Archive ${entry.archiveRef}]: ${entry.content}`;
+      return `${RESTORED_ARCHIVE_LABEL} ${entry.archiveRef}]: ${entry.content}`;
     case "in_place_pin": {
       const authorityTag =
         entry.authority === "model_autonomous" ? ", MODEL" : "";
@@ -376,7 +381,7 @@ function buildZone4(
               kind: "provisional_proposal",
               proposalId: proposal.proposalId,
               proposalKind: proposal.kind,
-              marker: "[PROVISIONAL — UNAPPROVED]",
+              marker: PROVISIONAL_MARKER,
               content: formatProposalContent(proposal.payload),
             },
           });
@@ -632,8 +637,8 @@ export function compileProjection(
       .map((p) => p.pinId);
     const actionHint =
       state.controllerMode === "autonomous"
-        ? "save durable cross-phase facts or contracts with cairn_pin (or update/remove rolling status pins with cairn_supersede_pin / cairn_unpin instead of stacking duplicates) and call cairn_close_task with a concise stub to prune working history losslessly"
-        : "call cairn_close_task with a concise stub to prune working history losslessly";
+        ? `save durable cross-phase facts or contracts with ${CAIRN_TOOL_NAMES.pin} (or update/remove rolling status pins with ${CAIRN_TOOL_NAMES.supersedePin} / ${CAIRN_TOOL_NAMES.unpin} instead of stacking duplicates) and call ${CAIRN_TOOL_NAMES.closeTask} with a concise stub to prune working history losslessly`
+        : `call ${CAIRN_TOOL_NAMES.closeTask} with a concise stub to prune working history losslessly`;
     const advisory: Zone4PressureAdvisory = {
       kind: "Zone4PressureAdvisory",
       taskId: state.activeTaskId,
@@ -642,7 +647,7 @@ export function compileProjection(
       compactionThreshold: state.budget.compactionThreshold,
       controllerMode: state.controllerMode,
       ...(activeModelPinIds.length > 0 ? { activeModelPinIds } : {}),
-      message: `Context window management (${state.controllerMode} mode): Zone 4 working context has reached the ${zone4NudgeThreshold}-token threshold (compaction threshold: ${state.budget.compactionThreshold}). At the end of a self-contained phase or before starting a new phase, ${actionHint} (archived turns remain searchable via cairn_restore).`,
+      message: `Context window management (${state.controllerMode} mode): Zone 4 working context has reached the ${zone4NudgeThreshold}-token threshold (compaction threshold: ${state.budget.compactionThreshold}). At the end of a self-contained phase or before starting a new phase, ${actionHint} (archived turns remain searchable via ${CAIRN_TOOL_NAMES.restore}).`,
     };
     advisories.push(advisory);
   }
