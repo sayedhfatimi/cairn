@@ -2,6 +2,24 @@
 
 All notable changes to `@sayedhfatimi/cairn` are documented in this file.
 
+## 0.9.1 (2026-12-21)
+
+Refactor pass 1, internals (domain, compiler/application, adapters). No public API change: the runtime and type-level export lists of all 10 entry points are identical to 0.9.0, and model-visible text, wire bytes, persisted formats, error messages and id order are unchanged (pinned by golden and characterisation tests generated from 0.9.0).
+
+### Core (`@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core`)
+
+- `fold()` dispatches one handler per event type; `lastSeq` / `lastEventId` are set once per event. An event whose `type` is outside the known union now throws `TypeError('Unknown event type "…"')` instead of an engine-specific `TypeError` (invalid input only; same error class).
+- `ContextSession` split into focused modules (session types, resume-state loading, compiler-side governance planners, token-priming enumerations shared with compilation, a single event-envelope helper); `context-session.ts` is down from ~1,800 to ~1,240 lines.
+- Compiler: one active-task working view (compacted turns, Stage-1 masks, compaction anchor, in-place pins), `lifecycle.ts` split into archive / consolidation modules, `fingerprint.ts` split into SHA-256 / canonical JSON, shared selectors.
+- `createParsedProviderResponse` now lives in the application layer and is exported through the application barrel; `ports/` holds contracts only. Same `./core` export.
+
+### Adapters
+
+- Wire adapters share internal helpers (`src/adapters/shared/`, not exported) for Zone 1–3 text, usage telemetry, tool arguments, role coalescing and a Zone 4 visitor with a compile-time exhaustiveness check.
+- Summarizers split into `llm-summarizer` / `consolidation-draft` / `http` modules behind the same entry point; the four fetch factories share one builder. The memory fakes are split into one file each behind the same entry point.
+- JSONL store lock and read paths split into named helpers with identical semantics; SQLite store reads go through `runSerialized`.
+- Private member names in the emitted `.d.ts` of `JsonlSessionStore`, `SqliteSessionStore` and `GeminiGenerateContentAdapter` changed (only a subclass declaring a member of the same name would notice).
+
 ## 0.9.0 (2026-12-21)
 
 ### Core (`@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core`)
