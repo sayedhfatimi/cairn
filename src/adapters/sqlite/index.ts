@@ -3,12 +3,12 @@ import {
   type CanonicalEvent,
   ConcurrencyConflictError,
   InvariantViolationError,
-  isValidStateSnapshot,
   type LoadEventsOptions,
   type SessionId,
   type SessionStateSnapshot,
   type SessionStore,
 } from "../../core/index.js";
+import { isJsonObject, parseSnapshotJson } from "../shared/store.js";
 
 export const SQLITE_ADAPTER_ID = "sqlite" as const;
 
@@ -182,16 +182,13 @@ export class SqliteSessionStore implements SessionStore {
             `Corrupt SQLite event JSON for session "${sessionId}" at seq ${row.seq}.`,
           );
         }
-        if (
-          typeof parsed !== "object" ||
-          parsed === null ||
-          Array.isArray(parsed)
-        ) {
+        if (!isJsonObject(parsed)) {
           throw new InvariantViolationError(
             `Expected JSON object for session "${sessionId}" at seq ${row.seq}.`,
           );
         }
-        events.push(parsed as CanonicalEvent);
+        // Stored lines are trusted as canonical events (shape is not re-validated here).
+        events.push(parsed as unknown as CanonicalEvent);
       }
       return events;
     });
@@ -210,12 +207,7 @@ export class SqliteSessionStore implements SessionStore {
       if (typeof raw !== "string") {
         return null;
       }
-      try {
-        const parsed: unknown = JSON.parse(raw);
-        return isValidStateSnapshot(parsed, sessionId) ? parsed : null;
-      } catch {
-        return null;
-      }
+      return parseSnapshotJson(raw, sessionId);
     });
   }
 

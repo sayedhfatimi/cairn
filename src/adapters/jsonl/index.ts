@@ -17,12 +17,12 @@ import {
   type CanonicalEvent,
   ConcurrencyConflictError,
   InvariantViolationError,
-  isValidStateSnapshot,
   type LoadEventsOptions,
   type SessionId,
   type SessionStateSnapshot,
   type SessionStore,
 } from "../../core/index.js";
+import { isJsonObject, parseSnapshotJson } from "../shared/store.js";
 
 export const JSONL_ADAPTER_ID = "jsonl" as const;
 
@@ -275,12 +275,9 @@ export class JsonlSessionStore implements SessionStore {
     }
 
     if (
-      typeof header !== "object" ||
-      header === null ||
-      Array.isArray(header) ||
-      (header as { cairnFormatVersion?: unknown }).cairnFormatVersion !==
-        JSONL_FORMAT_VERSION ||
-      (header as { sessionId?: unknown }).sessionId !== sessionId
+      !isJsonObject(header) ||
+      header.cairnFormatVersion !== JSONL_FORMAT_VERSION ||
+      header.sessionId !== sessionId
     ) {
       throw new InvariantViolationError(
         `Invalid JSONL header in "${filePath}": expected cairnFormatVersion=${JSONL_FORMAT_VERSION} and sessionId="${sessionId}".`,
@@ -304,11 +301,7 @@ export class JsonlSessionStore implements SessionStore {
           `Corrupt JSONL event on line ${i + 1} of "${filePath}".`,
         );
       }
-      if (
-        typeof parsed !== "object" ||
-        parsed === null ||
-        Array.isArray(parsed)
-      ) {
+      if (!isJsonObject(parsed)) {
         if (this.recoverTruncatedTail && isLastLine) {
           hadTruncatedTail = true;
           break;
@@ -317,7 +310,8 @@ export class JsonlSessionStore implements SessionStore {
           `Expected JSON object on line ${i + 1} of "${filePath}".`,
         );
       }
-      events.push(parsed as CanonicalEvent);
+      // Stored lines are trusted as canonical events (shape is not re-validated here).
+      events.push(parsed as unknown as CanonicalEvent);
     }
 
     return {
@@ -355,13 +349,8 @@ export class JsonlSessionStore implements SessionStore {
       throw err;
     }
 
-    try {
-      const parsed: unknown = JSON.parse(raw);
-      return isValidStateSnapshot(parsed, sessionId) ? parsed : null;
-    } catch {
-      // Corrupt or truncated snapshot never blocks canonical event replay.
-      return null;
-    }
+    // Corrupt or truncated snapshot never blocks canonical event replay.
+    return parseSnapshotJson(raw, sessionId);
   }
 
   async saveSnapshot(snapshot: SessionStateSnapshot): Promise<void> {
