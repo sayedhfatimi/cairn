@@ -4,6 +4,7 @@ import {
   planHandoffIngest,
 } from "../../src/core/compiler/handoff.js";
 import { DEFAULT_BUDGET_CONFIG } from "../../src/core/domain/budget.js";
+import { InvariantViolationError } from "../../src/core/domain/errors.js";
 import {
   asEventId,
   asLessonId,
@@ -16,10 +17,7 @@ import {
   makeArchiveRef,
 } from "../../src/core/domain/ids.js";
 import { fold, foldAll } from "../../src/core/domain/state.js";
-import {
-  CAIRN_SCHEMA_VERSION,
-  InvariantViolationError,
-} from "../../src/core/domain/types.js";
+import { CAIRN_SCHEMA_VERSION } from "../../src/core/domain/types.js";
 import { createSequentialIdGenerator } from "../../src/core/ports/runtime.js";
 
 const CHILD_SESSION = asSessionId("child-sess");

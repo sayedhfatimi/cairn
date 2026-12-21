@@ -8,6 +8,7 @@ import {
   resolveArchiveContent,
 } from "../../src/core/compiler/lifecycle.js";
 import { DEFAULT_BUDGET_CONFIG } from "../../src/core/domain/budget.js";
+import { InvariantViolationError } from "../../src/core/domain/errors.js";
 import {
   asEventId,
   asPinId,
@@ -23,7 +24,6 @@ import { fold, foldAll } from "../../src/core/domain/state.js";
 import {
   CAIRN_SCHEMA_VERSION,
   type HarnessHeader,
-  InvariantViolationError,
 } from "../../src/core/domain/types.js";
 import type { ProviderCapabilities } from "../../src/core/ports/provider-adapter.js";
 import { createSequentialIdGenerator } from "../../src/core/ports/runtime.js";

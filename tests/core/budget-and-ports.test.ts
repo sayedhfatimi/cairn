@@ -4,6 +4,10 @@ import {
   validateBudgetConfig,
 } from "../../src/core/domain/budget.js";
 import {
+  InvariantViolationError,
+  LessonCapExceededError,
+} from "../../src/core/domain/errors.js";
+import {
   asEventId,
   asLessonId,
   asPinId,
@@ -12,11 +16,7 @@ import {
   asTaskId,
 } from "../../src/core/domain/ids.js";
 import { fold, foldAll } from "../../src/core/domain/state.js";
-import {
-  CAIRN_SCHEMA_VERSION,
-  InvariantViolationError,
-  LessonCapExceededError,
-} from "../../src/core/domain/types.js";
+import { CAIRN_SCHEMA_VERSION } from "../../src/core/domain/types.js";
 import {
   createDefaultIdGenerator,
   createSequentialIdGenerator,

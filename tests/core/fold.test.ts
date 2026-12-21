@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_BUDGET_CONFIG } from "../../src/core/domain/budget.js";
+import {
+  EventSequenceError,
+  InvariantViolationError,
+  LessonCapExceededError,
+} from "../../src/core/domain/errors.js";
 import type { CanonicalEvent } from "../../src/core/domain/events.js";
 import {
   asBatchId,
@@ -24,12 +29,7 @@ import {
   fold,
   foldAll,
 } from "../../src/core/domain/state.js";
-import {
-  CAIRN_SCHEMA_VERSION,
-  EventSequenceError,
-  InvariantViolationError,
-  LessonCapExceededError,
-} from "../../src/core/domain/types.js";
+import { CAIRN_SCHEMA_VERSION } from "../../src/core/domain/types.js";
 
 const SESSION = asSessionId("sess-1");
 const TASK_1 = asTaskId("task-1");

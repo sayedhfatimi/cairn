@@ -10,16 +10,16 @@ import {
 import { ContextSession } from "../../src/core/application/context-session.js";
 import { DEFAULT_BUDGET_CONFIG } from "../../src/core/domain/budget.js";
 import {
+  ConcurrencyConflictError,
+  LessonCapExceededError,
+} from "../../src/core/domain/errors.js";
+import {
   asSessionId,
   asToolCallId,
   asTurnId,
   makeArchiveRef,
 } from "../../src/core/domain/ids.js";
-import {
-  ConcurrencyConflictError,
-  type HarnessHeader,
-  LessonCapExceededError,
-} from "../../src/core/domain/types.js";
+import type { HarnessHeader } from "../../src/core/domain/types.js";
 import { createSequentialIdGenerator } from "../../src/core/ports/runtime.js";
 
 const HEADER: HarnessHeader = {

@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import type { Lesson } from "../../src/core/domain/entities.js";
 import {
+  InvariantViolationError,
+  LessonCapExceededError,
+} from "../../src/core/domain/errors.js";
+import {
   asLessonId,
   asSessionId,
   asTaskId,
@@ -14,11 +18,7 @@ import {
   assertNoOrphanedToolBlocks,
   validateAtomicTurnGroup,
 } from "../../src/core/domain/invariants.js";
-import {
-  type AtomicTurnGroup,
-  InvariantViolationError,
-  LessonCapExceededError,
-} from "../../src/core/domain/types.js";
+import type { AtomicTurnGroup } from "../../src/core/domain/types.js";
 
 describe("domain branded IDs & ArchiveRef", () => {
   test("rejects empty or whitespace-only branded IDs", () => {

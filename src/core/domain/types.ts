@@ -1,13 +1,5 @@
 import type { ToolCallId, TurnId } from "./ids.js";
 
-export {
-  CairnError,
-  ConcurrencyConflictError,
-  EventSequenceError,
-  InvariantViolationError,
-  LessonCapExceededError,
-} from "./errors.js";
-
 export const CAIRN_SCHEMA_VERSION = 1 as const;
 
 export type EpistemicStatus = "source_evidence" | "derived" | "authoritative";
