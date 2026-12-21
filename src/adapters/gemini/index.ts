@@ -7,6 +7,7 @@ import {
   type RequestProjection,
   renderZone2Text,
   type TextBlock,
+  type ToolExchangeGroup,
   type ToolUseBlock,
   type UsageTelemetry,
 } from "../../core/index.js";
@@ -18,6 +19,7 @@ import {
   finalizeParsedResponse,
   formatZone1HeaderText,
   formatZone3Section,
+  mapToolDefinitions,
   type RoleRun,
   SESSION_RESUMED_PLACEHOLDER,
   toToolInputObject,
@@ -25,6 +27,12 @@ import {
 } from "../shared/wire.js";
 
 export const GEMINI_ADAPTER_ID = "gemini" as const;
+
+/** Fallback thoughtSignature that tells Gemini 3.x to skip signature validation. */
+const GEMINI_SKIP_THOUGHT_SIGNATURE = "skip_thought_signature_validator";
+
+/** functionResponse name used when a tool result has no matching tool use in its group. */
+const GEMINI_UNKNOWN_TOOL_NAME = "unknown_tool";
 
 /** Default `capabilities.maxContextWindow` when `maxContextWindow` is not set. */
 const DEFAULT_MAX_CONTEXT_WINDOW = 1_000_000;
@@ -109,6 +117,11 @@ export interface GeminiGenerateContentResponse {
   } | null;
 }
 
+/** A thoughtSignature value when it is a non-empty string, otherwise `undefined`. */
+function readThoughtSignature(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
 /**
  * Pure inbound parser mapping a Gemini GenerateContent JSON reply into cairn canonical turns
  * + telemetry, preserving Gemini 3.x `thoughtSignature` inside `ToolUseBlock.providerMetadata`.
@@ -142,14 +155,14 @@ export function parseGeminiResponse(
         part.functionCall.id.trim().length > 0
           ? part.functionCall.id
           : `${options.turnId}-call-${i + 1}`;
+      const signature = readThoughtSignature(part.thoughtSignature);
       toolUses.push({
         kind: "tool_use",
         toolCallId: asToolCallId(callId),
         name: part.functionCall.name,
         input: part.functionCall.args ?? {},
-        ...(typeof part.thoughtSignature === "string" &&
-        part.thoughtSignature.length > 0
-          ? { providerMetadata: { thoughtSignature: part.thoughtSignature } }
+        ...(signature !== undefined
+          ? { providerMetadata: { thoughtSignature: signature } }
           : {}),
       });
     }
@@ -193,12 +206,102 @@ type GeminiRole = GeminiContent["role"];
 /** A user/model content turn under construction, before it is frozen into the request. */
 type MutableGeminiContent = RoleRun<GeminiRole, GeminiPart>;
 
-function pushOrCoalesceContent(
-  contents: MutableGeminiContent[],
-  role: GeminiRole,
-  parts: readonly GeminiPart[],
+/** Text parts, one per block (Gemini keeps empty text parts as-is). */
+function textParts(content: readonly TextBlock[]): GeminiPart[] {
+  return content.map((b) => ({ text: b.text }));
+}
+
+/** Zones 1–3 as systemInstruction text parts. */
+function buildSystemParts(projection: RequestProjection): GeminiTextPart[] {
+  const systemParts: GeminiTextPart[] = [];
+  systemParts.push({ text: formatZone1HeaderText(projection.zone1Header) });
+
+  if (projection.zone2LivingPlan !== null) {
+    systemParts.push({
+      text: renderZone2Text(projection.zone2LivingPlan),
+    });
+  }
+
+  if (projection.zone3Survivors !== null) {
+    systemParts.push({
+      text: formatZone3Section(projection.zone3Survivors),
+    });
+  }
+  return systemParts;
+}
+
+/** functionResponse parts in a user turn need a preceding model turn with functionCalls. */
+function validateUserContent(
+  i: number,
+  content: GeminiContent,
+  prev: GeminiContent | undefined,
+  errors: string[],
 ): void {
-  coalesceByRole(contents, role, parts);
+  const respIds: string[] = [];
+  for (const part of content.parts) {
+    if ("functionResponse" in part) {
+      respIds.push(part.functionResponse.id);
+    }
+  }
+  if (respIds.length === 0) return;
+  let prevHasCalls = false;
+  if (prev !== undefined && prev.role === "model") {
+    prevHasCalls = prev.parts.some((p) => "functionCall" in p);
+  }
+  if (!prevHasCalls) {
+    for (const id of respIds) {
+      errors.push(
+        `Content ${i}: orphaned functionResponse "${id}" has no preceding model functionCall.`,
+      );
+    }
+  }
+}
+
+/** functionCalls in a model turn must be answered, by id and name, in the next user turn. */
+function validateModelContent(
+  i: number,
+  content: GeminiContent,
+  next: GeminiContent | undefined,
+  errors: string[],
+): void {
+  const calls = new Map<string, string>();
+  for (const part of content.parts) {
+    if ("functionCall" in part) {
+      calls.set(part.functionCall.id, part.functionCall.name);
+    }
+  }
+  if (calls.size === 0) return;
+  if (next === undefined || next.role !== "user") {
+    errors.push(
+      `Content ${i}: model functionCall has no immediately following user turn.`,
+    );
+    return;
+  }
+  const responses = new Map<string, string>();
+  for (const part of next.parts) {
+    if ("functionResponse" in part) {
+      responses.set(part.functionResponse.id, part.functionResponse.name);
+    }
+  }
+  for (const [id, name] of calls) {
+    const respName = responses.get(id);
+    if (respName === undefined) {
+      errors.push(
+        `Content ${i}: orphaned functionCall "${id}" missing from content ${i + 1}.`,
+      );
+    } else if (respName !== name) {
+      errors.push(
+        `Content ${i + 1}: functionResponse "${id}" name "${respName}" does not match functionCall name "${name}".`,
+      );
+    }
+  }
+  for (const id of responses.keys()) {
+    if (!calls.has(id)) {
+      errors.push(
+        `Content ${i + 1}: orphaned functionResponse "${id}" missing from content ${i}.`,
+      );
+    }
+  }
 }
 
 export class GeminiGenerateContentAdapter
@@ -216,7 +319,7 @@ export class GeminiGenerateContentAdapter
     this.modelId = options.modelId;
     this.maxOutputTokens = options.maxOutputTokens;
     this.defaultThoughtSignature =
-      options.defaultThoughtSignature ?? "skip_thought_signature_validator";
+      options.defaultThoughtSignature ?? GEMINI_SKIP_THOUGHT_SIGNATURE;
     this.capabilities = {
       maxContextWindow: options.maxContextWindow ?? DEFAULT_MAX_CONTEXT_WINDOW,
       cacheTTLMs: options.cacheTTLMs ?? DEFAULT_CACHE_TTL_MS,
@@ -230,131 +333,101 @@ export class GeminiGenerateContentAdapter
   }
 
   serialize(projection: RequestProjection): GeminiGenerateContentRequest {
-    const systemParts: GeminiTextPart[] = [];
-    systemParts.push({ text: formatZone1HeaderText(projection.zone1Header) });
-
-    if (projection.zone2LivingPlan !== null) {
-      systemParts.push({
-        text: renderZone2Text(projection.zone2LivingPlan),
-      });
-    }
-
-    if (projection.zone3Survivors !== null) {
-      systemParts.push({
-        text: formatZone3Section(projection.zone3Survivors),
-      });
-    }
-
     const contents: MutableGeminiContent[] = [];
 
     visitZone4(projection.zone4WorkingMaterial, {
       userTurn: (group) => {
-        pushOrCoalesceContent(
-          contents,
-          "user",
-          group.content.map((b) => ({ text: b.text })),
-        );
+        coalesceByRole(contents, "user", textParts(group.content));
       },
       assistantTurn: (group) => {
-        pushOrCoalesceContent(
-          contents,
-          "model",
-          group.content.map((b) => ({ text: b.text })),
-        );
+        coalesceByRole(contents, "model", textParts(group.content));
       },
       toolExchange: (group) => {
-        const nameById = new Map<string, string>();
-        const modelParts: GeminiPart[] = [];
-        if (group.assistantPreamble !== undefined) {
-          for (const b of group.assistantPreamble) {
-            modelParts.push({ text: b.text });
-          }
-        }
-        const hasAnyRealSig = group.toolUses.some(
-          (u) =>
-            typeof u.providerMetadata?.thoughtSignature === "string" &&
-            u.providerMetadata.thoughtSignature.length > 0,
-        );
-        for (let idx = 0; idx < group.toolUses.length; idx += 1) {
-          const use = group.toolUses[idx];
-          if (use === undefined) continue;
-          nameById.set(use.toolCallId, use.name);
-          const metaSig =
-            typeof use.providerMetadata?.thoughtSignature === "string" &&
-            use.providerMetadata.thoughtSignature.length > 0
-              ? use.providerMetadata.thoughtSignature
-              : undefined;
-          // Gemini 3.x only expects a thoughtSignature on the first parallel functionCall
-          // when real signatures are present; apply the fallback only if none have a real signature.
-          const thoughtSignature =
-            metaSig ??
-            (!hasAnyRealSig &&
-            idx === 0 &&
-            this.defaultThoughtSignature !== false
-              ? this.defaultThoughtSignature
-              : undefined);
-          modelParts.push({
-            functionCall: {
-              id: use.toolCallId,
-              name: use.name,
-              args: toToolInputObject(use.input, { undefinedAsEmpty: false }),
-            },
-            ...(thoughtSignature !== undefined ? { thoughtSignature } : {}),
-          });
-        }
-        pushOrCoalesceContent(contents, "model", modelParts);
-
-        const responseParts: GeminiPart[] = group.toolResults.map((r) => ({
-          functionResponse: {
-            id: r.toolCallId,
-            name: nameById.get(r.toolCallId) ?? "unknown_tool",
-            response: {
-              output: r.content,
-              ...(r.isError === true ? { isError: true } : {}),
-            },
-          },
-        }));
-        pushOrCoalesceContent(contents, "user", responseParts);
+        const { modelParts, responseParts } = this.toolExchangeParts(group);
+        coalesceByRole(contents, "model", modelParts);
+        coalesceByRole(contents, "user", responseParts);
       },
       pendingInput: (content) => {
-        pushOrCoalesceContent(
-          contents,
-          "user",
-          content.map((b) => ({ text: b.text })),
-        );
+        coalesceByRole(contents, "user", textParts(content));
       },
       renderedEntry: (text) => {
-        pushOrCoalesceContent(contents, "user", [{ text }]);
+        coalesceByRole(contents, "user", [{ text }]);
       },
     });
+
     // Gemini GenerateContent API requires contents[0].role === "user" when contents is non-empty
     ensureLeadingRole(contents, "user", { text: SESSION_RESUMED_PLACEHOLDER });
 
+    const functionDeclarations = mapToolDefinitions(
+      projection.zone1Header,
+      (t) => ({
+        name: t.name,
+        description: t.description,
+        parameters: t.inputSchema,
+      }),
+    );
     const tools =
-      projection.zone1Header.toolDefinitions !== undefined &&
-      projection.zone1Header.toolDefinitions.length > 0
-        ? [
-            {
-              functionDeclarations: projection.zone1Header.toolDefinitions.map(
-                (t) => ({
-                  name: t.name,
-                  description: t.description,
-                  parameters: t.inputSchema,
-                }),
-              ),
-            },
-          ]
+      functionDeclarations !== undefined
+        ? [{ functionDeclarations }]
         : undefined;
 
     return {
       model: this.modelId,
-      systemInstruction: { parts: systemParts },
+      systemInstruction: { parts: buildSystemParts(projection) },
       ...(tools !== undefined ? { tools } : {}),
       contents: contents.map((c) => ({ role: c.role, parts: c.items })),
       ...(this.maxOutputTokens !== undefined
         ? { generationConfig: { maxOutputTokens: this.maxOutputTokens } }
         : {}),
     };
+  }
+
+  /**
+   * A tool exchange as model functionCall parts plus user functionResponse parts. Gemini 3.x
+   * only expects a thoughtSignature on the first parallel functionCall when real signatures
+   * are present, so the fallback applies only when none has a real signature.
+   */
+  private toolExchangeParts(group: ToolExchangeGroup): {
+    readonly modelParts: GeminiPart[];
+    readonly responseParts: GeminiPart[];
+  } {
+    const nameById = new Map<string, string>();
+    const modelParts: GeminiPart[] = textParts(group.assistantPreamble ?? []);
+    const hasAnyRealSig = group.toolUses.some(
+      (u) =>
+        readThoughtSignature(u.providerMetadata?.thoughtSignature) !==
+        undefined,
+    );
+    for (let idx = 0; idx < group.toolUses.length; idx += 1) {
+      const use = group.toolUses[idx];
+      if (use === undefined) continue;
+      nameById.set(use.toolCallId, use.name);
+      const thoughtSignature =
+        readThoughtSignature(use.providerMetadata?.thoughtSignature) ??
+        (!hasAnyRealSig && idx === 0 && this.defaultThoughtSignature !== false
+          ? this.defaultThoughtSignature
+          : undefined);
+      modelParts.push({
+        functionCall: {
+          id: use.toolCallId,
+          name: use.name,
+          args: toToolInputObject(use.input, { undefinedAsEmpty: false }),
+        },
+        ...(thoughtSignature !== undefined ? { thoughtSignature } : {}),
+      });
+    }
+
+    const responseParts: GeminiPart[] = group.toolResults.map((r) => ({
+      functionResponse: {
+        id: r.toolCallId,
+        name: nameById.get(r.toolCallId) ?? GEMINI_UNKNOWN_TOOL_NAME,
+        response: {
+          output: r.content,
+          ...(r.isError === true ? { isError: true } : {}),
+        },
+      },
+    }));
+    return { modelParts, responseParts };
   }
 
   validateWireRequest(
@@ -369,72 +442,16 @@ export class GeminiGenerateContentAdapter
     for (let i = 0; i < contents.length; i += 1) {
       const content = contents[i];
       if (content === undefined) continue;
-      const prev = i > 0 ? contents[i - 1] : undefined;
       if (content.role === "user") {
-        const respIds: string[] = [];
-        for (const part of content.parts) {
-          if ("functionResponse" in part) {
-            respIds.push(part.functionResponse.id);
-          }
-        }
-        if (respIds.length > 0) {
-          let prevHasCalls = false;
-          if (prev !== undefined && prev.role === "model") {
-            prevHasCalls = prev.parts.some((p) => "functionCall" in p);
-          }
-          if (!prevHasCalls) {
-            for (const id of respIds) {
-              errors.push(
-                `Content ${i}: orphaned functionResponse "${id}" has no preceding model functionCall.`,
-              );
-            }
-          }
-        }
+        validateUserContent(
+          i,
+          content,
+          i > 0 ? contents[i - 1] : undefined,
+          errors,
+        );
       }
       if (content.role === "model") {
-        const calls = new Map<string, string>();
-        for (const part of content.parts) {
-          if ("functionCall" in part) {
-            calls.set(part.functionCall.id, part.functionCall.name);
-          }
-        }
-        if (calls.size > 0) {
-          const next = contents[i + 1];
-          if (next === undefined || next.role !== "user") {
-            errors.push(
-              `Content ${i}: model functionCall has no immediately following user turn.`,
-            );
-          } else {
-            const responses = new Map<string, string>();
-            for (const part of next.parts) {
-              if ("functionResponse" in part) {
-                responses.set(
-                  part.functionResponse.id,
-                  part.functionResponse.name,
-                );
-              }
-            }
-            for (const [id, name] of calls) {
-              const respName = responses.get(id);
-              if (respName === undefined) {
-                errors.push(
-                  `Content ${i}: orphaned functionCall "${id}" missing from content ${i + 1}.`,
-                );
-              } else if (respName !== name) {
-                errors.push(
-                  `Content ${i + 1}: functionResponse "${id}" name "${respName}" does not match functionCall name "${name}".`,
-                );
-              }
-            }
-            for (const id of responses.keys()) {
-              if (!calls.has(id)) {
-                errors.push(
-                  `Content ${i + 1}: orphaned functionResponse "${id}" missing from content ${i}.`,
-                );
-              }
-            }
-          }
-        }
+        validateModelContent(i, content, contents[i + 1], errors);
       }
     }
 

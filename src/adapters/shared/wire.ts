@@ -10,6 +10,7 @@ import {
   type AssistantTurnGroup,
   createParsedProviderResponse,
   type HarnessHeader,
+  type HarnessToolDefinition,
   type ParsedProviderResponse,
   type ParseResponseOptions,
   renderLessonLine,
@@ -33,6 +34,20 @@ export function formatZone1HeaderText(header: HarnessHeader): string {
     headerParts.push(header.standingRules.join("\n"));
   }
   return headerParts.join("\n\n");
+}
+
+/**
+ * Maps the Zone 1 tool definitions to the vendor's tool shape, or `undefined` when there
+ * are none (the request then omits its `tools` key).
+ */
+export function mapToolDefinitions<TTool>(
+  header: HarnessHeader,
+  map: (tool: HarnessToolDefinition) => TTool,
+): TTool[] | undefined {
+  return header.toolDefinitions !== undefined &&
+    header.toolDefinitions.length > 0
+    ? header.toolDefinitions.map((t) => map(t))
+    : undefined;
 }
 
 /** Zone 3 text: the non-empty Active Pins / Lessons / Completed & Archived Tasks sections. */

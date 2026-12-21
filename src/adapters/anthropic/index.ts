@@ -18,6 +18,7 @@ import {
   finalizeParsedResponse,
   formatZone1HeaderText,
   formatZone3Section,
+  mapToolDefinitions,
   type RoleRun,
   SESSION_RESUMED_PLACEHOLDER,
   toToolInputObject,
@@ -211,6 +212,198 @@ function appendOrCoalesce(
   );
 }
 
+/** Visible text blocks, dropping empty ones (Anthropic rejects empty text blocks). */
+function nonEmptyTextBlocks(
+  content: readonly TextBlock[],
+): AnthropicContentBlock[] {
+  return content
+    .filter((b) => b.text.length > 0)
+    .map((b) => ({ type: "text", text: b.text }));
+}
+
+/**
+ * Zones 1–3 as system blocks. Cache breakpoints sit on Zone 1 (stable across plan
+ * updates/closeTask), on Zone 2 when the primary breakpoint is at or after it, and on Zone 3.
+ */
+function buildSystemBlocks(
+  projection: RequestProjection,
+): AnthropicSystemTextBlock[] {
+  const system: AnthropicSystemTextBlock[] = [];
+  const breakpointZone = projection.primaryCacheBreakpoint.afterZone;
+  system.push({
+    type: "text",
+    text: formatZone1HeaderText(projection.zone1Header),
+    cache_control: { type: "ephemeral" },
+  });
+
+  if (projection.zone2LivingPlan !== null) {
+    system.push({
+      type: "text",
+      text: renderZone2Text(projection.zone2LivingPlan),
+      ...(breakpointZone >= 2
+        ? { cache_control: { type: "ephemeral" as const } }
+        : {}),
+    });
+  }
+
+  if (projection.zone3Survivors !== null) {
+    system.push({
+      type: "text",
+      text: formatZone3Section(projection.zone3Survivors),
+      cache_control: { type: "ephemeral" },
+    });
+  }
+  return system;
+}
+
+/** Zone 4 as strictly alternating user/assistant messages, opening with a user turn. */
+function buildMessages(
+  entries: RequestProjection["zone4WorkingMaterial"],
+): AnthropicMessage[] {
+  const rawMessages: MutableAnthropicMessage[] = [];
+
+  visitZone4(entries, {
+    userTurn: (group) => {
+      appendOrCoalesce(rawMessages, "user", nonEmptyTextBlocks(group.content));
+    },
+    assistantTurn: (group) => {
+      appendOrCoalesce(
+        rawMessages,
+        "assistant",
+        nonEmptyTextBlocks(group.content),
+      );
+    },
+    toolExchange: (group) => {
+      const assistantBlocks: AnthropicContentBlock[] = [
+        ...nonEmptyTextBlocks(group.assistantPreamble ?? []),
+      ];
+      for (const use of group.toolUses) {
+        assistantBlocks.push({
+          type: "tool_use",
+          id: use.toolCallId,
+          name: use.name,
+          input: toToolInputObject(use.input, { undefinedAsEmpty: true }),
+        });
+      }
+      appendOrCoalesce(rawMessages, "assistant", assistantBlocks);
+
+      const resultBlocks: AnthropicContentBlock[] = group.toolResults.map(
+        (r) => ({
+          type: "tool_result",
+          tool_use_id: r.toolCallId,
+          content: r.content,
+          ...(r.isError === true ? { is_error: true } : {}),
+        }),
+      );
+      appendOrCoalesce(rawMessages, "user", resultBlocks);
+    },
+    pendingInput: (content) => {
+      appendOrCoalesce(rawMessages, "user", nonEmptyTextBlocks(content));
+    },
+    renderedEntry: (text) => {
+      appendOrCoalesce(rawMessages, "user", [{ type: "text", text }]);
+    },
+  });
+
+  // Anthropic Messages API requires messages[0].role === "user" when messages is non-empty
+  ensureLeadingRole(rawMessages, "user", {
+    type: "text",
+    text: SESSION_RESUMED_PLACEHOLDER,
+  });
+
+  return rawMessages.map((m) => ({ role: m.role, content: m.items }));
+}
+
+/** tool_result ordering/duplicates in a user message, and orphans with no preceding tool_use. */
+function validateUserMessage(
+  i: number,
+  msg: AnthropicMessage,
+  prev: AnthropicMessage | undefined,
+  errors: string[],
+): void {
+  let seenNonToolResult = false;
+  const userResultIds = new Set<string>();
+  for (const block of msg.content) {
+    if (block.type === "tool_result") {
+      if (seenNonToolResult) {
+        errors.push(
+          `Message ${i}: tool_result "${block.tool_use_id}" appears after non-tool_result content.`,
+        );
+      }
+      if (userResultIds.has(block.tool_use_id)) {
+        errors.push(
+          `Message ${i}: duplicate tool_result "${block.tool_use_id}".`,
+        );
+      }
+      userResultIds.add(block.tool_use_id);
+    } else {
+      seenNonToolResult = true;
+    }
+  }
+  if (userResultIds.size > 0) {
+    const prevToolUseIds = new Set<string>();
+    if (prev !== undefined && prev.role === "assistant") {
+      for (const b of prev.content) {
+        if (b.type === "tool_use") {
+          prevToolUseIds.add(b.id);
+        }
+      }
+    }
+    if (prevToolUseIds.size === 0) {
+      for (const id of userResultIds) {
+        errors.push(
+          `Message ${i}: orphaned tool_result "${id}" has no preceding assistant tool_use.`,
+        );
+      }
+    }
+  }
+}
+
+/** tool_use duplicates in an assistant message, and pairing with the next user message's results. */
+function validateAssistantMessage(
+  i: number,
+  msg: AnthropicMessage,
+  next: AnthropicMessage | undefined,
+  errors: string[],
+): void {
+  const toolUseIds = new Set<string>();
+  for (const block of msg.content) {
+    if (block.type === "tool_use") {
+      if (toolUseIds.has(block.id)) {
+        errors.push(`Message ${i}: duplicate tool_use "${block.id}".`);
+      }
+      toolUseIds.add(block.id);
+    }
+  }
+  if (toolUseIds.size === 0) return;
+  if (next === undefined || next.role !== "user") {
+    errors.push(
+      `Message ${i}: assistant tool_use has no immediately following user message.`,
+    );
+    return;
+  }
+  const resultIds = new Set<string>();
+  for (const b of next.content) {
+    if (b.type === "tool_result") {
+      resultIds.add(b.tool_use_id);
+    }
+  }
+  for (const id of toolUseIds) {
+    if (!resultIds.has(id)) {
+      errors.push(
+        `Message ${i}: orphaned tool_use "${id}" missing from message ${i + 1}.`,
+      );
+    }
+  }
+  for (const id of resultIds) {
+    if (!toolUseIds.has(id)) {
+      errors.push(
+        `Message ${i + 1}: orphaned tool_result "${id}" missing from message ${i}.`,
+      );
+    }
+  }
+}
+
 export class AnthropicMessagesAdapter
   implements
     ProviderAdapter<AnthropicMessagesRequest, AnthropicMessagesResponse>
@@ -249,119 +442,21 @@ export class AnthropicMessagesAdapter
   }
 
   serialize(projection: RequestProjection): AnthropicMessagesRequest {
-    const system: AnthropicSystemTextBlock[] = [];
-
-    const breakpointZone = projection.primaryCacheBreakpoint.afterZone;
-    // Place cache breakpoint on Zone 1 (stable across plan updates/closeTask) and on final non-empty prefix zone
-    system.push({
-      type: "text",
-      text: formatZone1HeaderText(projection.zone1Header),
-      cache_control: { type: "ephemeral" },
-    });
-
-    if (projection.zone2LivingPlan !== null) {
-      system.push({
-        type: "text",
-        text: renderZone2Text(projection.zone2LivingPlan),
-        ...(breakpointZone >= 2
-          ? { cache_control: { type: "ephemeral" as const } }
-          : {}),
-      });
-    }
-
-    if (projection.zone3Survivors !== null) {
-      system.push({
-        type: "text",
-        text: formatZone3Section(projection.zone3Survivors),
-        cache_control: { type: "ephemeral" },
-      });
-    }
-
-    const rawMessages: MutableAnthropicMessage[] = [];
-
-    visitZone4(projection.zone4WorkingMaterial, {
-      userTurn: (group) => {
-        appendOrCoalesce(
-          rawMessages,
-          "user",
-          group.content
-            .filter((b) => b.text.length > 0)
-            .map((b) => ({ type: "text", text: b.text })),
-        );
-      },
-      assistantTurn: (group) => {
-        appendOrCoalesce(
-          rawMessages,
-          "assistant",
-          group.content
-            .filter((b) => b.text.length > 0)
-            .map((b) => ({ type: "text", text: b.text })),
-        );
-      },
-      toolExchange: (group) => {
-        const assistantBlocks: AnthropicContentBlock[] = [];
-        if (group.assistantPreamble !== undefined) {
-          for (const b of group.assistantPreamble) {
-            if (b.text.length > 0) {
-              assistantBlocks.push({ type: "text", text: b.text });
-            }
-          }
-        }
-        for (const use of group.toolUses) {
-          assistantBlocks.push({
-            type: "tool_use",
-            id: use.toolCallId,
-            name: use.name,
-            input: toToolInputObject(use.input, { undefinedAsEmpty: true }),
-          });
-        }
-        appendOrCoalesce(rawMessages, "assistant", assistantBlocks);
-
-        const resultBlocks: AnthropicContentBlock[] = group.toolResults.map(
-          (r) => ({
-            type: "tool_result",
-            tool_use_id: r.toolCallId,
-            content: r.content,
-            ...(r.isError === true ? { is_error: true } : {}),
-          }),
-        );
-        appendOrCoalesce(rawMessages, "user", resultBlocks);
-      },
-      pendingInput: (content) => {
-        appendOrCoalesce(
-          rawMessages,
-          "user",
-          content
-            .filter((b) => b.text.length > 0)
-            .map((b) => ({ type: "text", text: b.text })),
-        );
-      },
-      renderedEntry: (text) => {
-        appendOrCoalesce(rawMessages, "user", [{ type: "text", text }]);
-      },
-    });
-    // Anthropic Messages API requires messages[0].role === "user" when messages is non-empty
-    ensureLeadingRole(rawMessages, "user", {
-      type: "text",
-      text: SESSION_RESUMED_PLACEHOLDER,
-    });
-
-    const tools: AnthropicToolDefinition[] | undefined =
-      projection.zone1Header.toolDefinitions !== undefined &&
-      projection.zone1Header.toolDefinitions.length > 0
-        ? projection.zone1Header.toolDefinitions.map((t) => ({
-            name: t.name,
-            description: t.description,
-            input_schema: t.inputSchema,
-          }))
-        : undefined;
+    const tools: AnthropicToolDefinition[] | undefined = mapToolDefinitions(
+      projection.zone1Header,
+      (t) => ({
+        name: t.name,
+        description: t.description,
+        input_schema: t.inputSchema,
+      }),
+    );
 
     return {
       model: this.modelId,
       max_tokens: this.maxTokens,
-      system,
+      system: buildSystemBlocks(projection),
       ...(tools !== undefined ? { tools } : {}),
-      messages: rawMessages.map((m) => ({ role: m.role, content: m.items })),
+      messages: buildMessages(projection.zone4WorkingMaterial),
     };
   }
 
@@ -383,83 +478,11 @@ export class AnthropicMessagesAdapter
       }
 
       if (msg.role === "user") {
-        let seenNonToolResult = false;
-        const userResultIds = new Set<string>();
-        for (const block of msg.content) {
-          if (block.type === "tool_result") {
-            if (seenNonToolResult) {
-              errors.push(
-                `Message ${i}: tool_result "${block.tool_use_id}" appears after non-tool_result content.`,
-              );
-            }
-            if (userResultIds.has(block.tool_use_id)) {
-              errors.push(
-                `Message ${i}: duplicate tool_result "${block.tool_use_id}".`,
-              );
-            }
-            userResultIds.add(block.tool_use_id);
-          } else {
-            seenNonToolResult = true;
-          }
-        }
-        if (userResultIds.size > 0) {
-          const prevToolUseIds = new Set<string>();
-          if (prev !== undefined && prev.role === "assistant") {
-            for (const b of prev.content) {
-              if (b.type === "tool_use") {
-                prevToolUseIds.add(b.id);
-              }
-            }
-          }
-          if (prevToolUseIds.size === 0) {
-            for (const id of userResultIds) {
-              errors.push(
-                `Message ${i}: orphaned tool_result "${id}" has no preceding assistant tool_use.`,
-              );
-            }
-          }
-        }
+        validateUserMessage(i, msg, prev, errors);
       }
 
       if (msg.role === "assistant") {
-        const toolUseIds = new Set<string>();
-        for (const block of msg.content) {
-          if (block.type === "tool_use") {
-            if (toolUseIds.has(block.id)) {
-              errors.push(`Message ${i}: duplicate tool_use "${block.id}".`);
-            }
-            toolUseIds.add(block.id);
-          }
-        }
-        if (toolUseIds.size > 0) {
-          const next = msgs[i + 1];
-          if (next === undefined || next.role !== "user") {
-            errors.push(
-              `Message ${i}: assistant tool_use has no immediately following user message.`,
-            );
-          } else {
-            const resultIds = new Set<string>();
-            for (const b of next.content) {
-              if (b.type === "tool_result") {
-                resultIds.add(b.tool_use_id);
-              }
-            }
-            for (const id of toolUseIds) {
-              if (!resultIds.has(id)) {
-                errors.push(
-                  `Message ${i}: orphaned tool_use "${id}" missing from message ${i + 1}.`,
-                );
-              }
-            }
-            for (const id of resultIds) {
-              if (!toolUseIds.has(id)) {
-                errors.push(
-                  `Message ${i + 1}: orphaned tool_result "${id}" missing from message ${i}.`,
-                );
-              }
-            }
-          }
-        }
+        validateAssistantMessage(i, msg, msgs[i + 1], errors);
       }
     }
 

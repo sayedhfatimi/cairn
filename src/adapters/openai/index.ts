@@ -17,6 +17,7 @@ import {
   finalizeParsedResponse,
   formatZone1HeaderText,
   formatZone3Section,
+  mapToolDefinitions,
   parseToolArgumentsJson,
   visitZone4,
 } from "../shared/wire.js";
@@ -200,6 +201,15 @@ export interface OpenAIAdapterOptions {
   readonly countTokens?: (text: string) => number | Promise<number>;
 }
 
+/** A developer message carrying one Zone 2 or Zone 3 text block. */
+function developerMessage(text: string): OpenAIDeveloperMessageItem {
+  return {
+    type: "message",
+    role: "developer",
+    content: [{ type: "input_text", text }],
+  };
+}
+
 export class OpenAIResponsesAdapter
   implements ProviderAdapter<OpenAIResponsesRequest, OpenAIResponsesResponse>
 {
@@ -231,29 +241,13 @@ export class OpenAIResponsesAdapter
 
     // Zones 2 & 3 emit as deterministic leading developer messages to maximize OpenAI automatic prefix caching
     if (projection.zone2LivingPlan !== null) {
-      input.push({
-        type: "message",
-        role: "developer",
-        content: [
-          {
-            type: "input_text",
-            text: renderZone2Text(projection.zone2LivingPlan),
-          },
-        ],
-      });
+      input.push(developerMessage(renderZone2Text(projection.zone2LivingPlan)));
     }
 
     if (projection.zone3Survivors !== null) {
-      input.push({
-        type: "message",
-        role: "developer",
-        content: [
-          {
-            type: "input_text",
-            text: formatZone3Section(projection.zone3Survivors),
-          },
-        ],
-      });
+      input.push(
+        developerMessage(formatZone3Section(projection.zone3Survivors)),
+      );
     }
 
     // Zone 4 working material items
@@ -326,16 +320,15 @@ export class OpenAIResponsesAdapter
         });
       },
     });
-    const tools: OpenAIFunctionTool[] | undefined =
-      projection.zone1Header.toolDefinitions !== undefined &&
-      projection.zone1Header.toolDefinitions.length > 0
-        ? projection.zone1Header.toolDefinitions.map((t) => ({
-            type: "function",
-            name: t.name,
-            description: t.description,
-            parameters: t.inputSchema,
-          }))
-        : undefined;
+    const tools: OpenAIFunctionTool[] | undefined = mapToolDefinitions(
+      projection.zone1Header,
+      (t) => ({
+        type: "function",
+        name: t.name,
+        description: t.description,
+        parameters: t.inputSchema,
+      }),
+    );
 
     return {
       model: this.modelId,
