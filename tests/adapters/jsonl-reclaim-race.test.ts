@@ -135,7 +135,25 @@ describe("JsonlSessionStore .lock.reclaim races (tracker B1)", () => {
       lockRetryDelayMs: 1,
       lockStaleMs: 60_000,
     });
-    const peer = peerTakesGuardBefore(["readFile"], guardPath);
+    // Arms on the token-check read: the first read of the guard once it holds our token
+    // (earlier reads see the abandoned, empty guard).
+    const peer = { fired: 0 };
+    hook = async (op, path, phase) => {
+      if (
+        phase !== "before" ||
+        op !== "readFile" ||
+        path !== guardPath ||
+        peer.fired > 0
+      ) {
+        return;
+      }
+      const content = await real.readFile(guardPath, "utf8").catch(() => "");
+      if (content.includes("token")) {
+        peer.fired += 1;
+        await real.rm(guardPath, { force: true });
+        await real.writeFile(guardPath, PEER_GUARD, "utf8");
+      }
+    };
     await expect(
       store.appendEvents(asSessionId("s"), 0, [fakeEvent(1)]),
     ).rejects.toThrow(`Timed out acquiring JSONL advisory lock "${lockPath}".`);
@@ -185,6 +203,42 @@ describe("JsonlSessionStore .lock.reclaim races (tracker B1)", () => {
     };
     await store.appendEvents(asSessionId("s"), 0, [fakeEvent(1)]);
     expect(state.phase).toBe("restored");
+    expect((await real.readdir(dir)).sort()).toEqual(["s.jsonl"]);
+  });
+
+  test("our guard, captured during our own cleanup and put back after it, is removed once the lock is acquired", async () => {
+    const { dir, guardPath } = await wedgedDir();
+    const store = new JsonlSessionStore({
+      directory: dir,
+      lockMaxRetries: 5,
+      lockRetryDelayMs: 1,
+      lockStaleMs: 60_000,
+    });
+    // Reads of the guard while it holds our token: the 1st is the token check (left
+    // alone); before the 2nd (our cleanup check) a peer renames it away by mistake, and
+    // links it back right after, when we have already moved on.
+    const capturedPath = `${guardPath}.tmp.999.peer`;
+    const state = { ownReads: 0, restored: false };
+    hook = async (op, path, phase) => {
+      if (op !== "readFile" || path !== guardPath) {
+        return;
+      }
+      if (phase === "before") {
+        const content = await real.readFile(guardPath, "utf8").catch(() => "");
+        if (content.includes("token")) {
+          state.ownReads += 1;
+          if (state.ownReads === 2) {
+            await real.rename(guardPath, capturedPath);
+          }
+        }
+      } else if (state.ownReads === 2 && !state.restored) {
+        state.restored = true;
+        await real.link(capturedPath, guardPath);
+        await real.unlink(capturedPath);
+      }
+    };
+    await store.appendEvents(asSessionId("s"), 0, [fakeEvent(1)]);
+    expect(state.restored).toBe(true);
     expect((await real.readdir(dir)).sort()).toEqual(["s.jsonl"]);
   });
 

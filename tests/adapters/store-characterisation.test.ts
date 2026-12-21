@@ -254,6 +254,21 @@ describe("JsonlSessionStore characterisation", () => {
       },
     );
     try {
+      // No retry after the failure: the guard must already have been cleaned up by the
+      // failing attempt itself, not aged out or retaken later.
+      const once = new JsonlSessionStore({
+        directory: dir,
+        lockMaxRetries: 0,
+        lockRetryDelayMs: 1,
+        lockStaleMs: 1_000,
+      });
+      await expect(
+        once.appendEvents(asSessionId("s"), 0, [fakeEvent(1)]),
+      ).rejects.toThrow(
+        `Timed out acquiring JSONL advisory lock "${lockPath}".`,
+      );
+      expect(failures).toBe(1);
+      expect((await readdir(dir)).sort()).toEqual(["s.jsonl.lock"]);
       await store.appendEvents(asSessionId("s"), 0, [fakeEvent(1)]);
     } finally {
       closeSpy.mockRestore();

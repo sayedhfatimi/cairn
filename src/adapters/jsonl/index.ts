@@ -149,10 +149,62 @@ async function tryCreateLockFile(
 type ReclaimOutcome = "retry-now" | "wait";
 
 /**
+ * Longest pause, after taking the `.reclaim` guard and before re-checking the lock, that
+ * lets a peer's in-flight mistaken capture of the guard land first (capped at a quarter
+ * of `lockStaleMs`, so the pause never ages the guard into looking abandoned).
+ */
+const RECLAIM_SETTLE_MS = 50;
+
+/** One `acquireFileLock` call's view of the `.reclaim` guard, shared by its attempts. */
+interface ReclaimContext {
+  readonly reclaimLockPath: string;
+  readonly token: string;
+  readonly lockStaleMs: number;
+  readonly settleMs: number;
+  /** Set when this call took the guard and could not confirm it removed it. */
+  mayHaveLeftGuard: boolean;
+}
+
+/** Who the guard at `path` belongs to: "unknown" when it exists but cannot be read. */
+async function reclaimGuardOwner(
+  path: string,
+  token: string,
+): Promise<"ours" | "other" | "gone" | "unknown"> {
+  try {
+    return (await readFile(path, "utf8")).includes(token) ? "ours" : "other";
+  } catch (err) {
+    return errnoCode(err) === "ENOENT" ? "gone" : "unknown";
+  }
+}
+
+/**
+ * Removes the guard only if it is this holder's: it carries `token`, or (when the token
+ * may not have been written) it is still the inode this holder created. Never throws.
+ */
+async function removeOwnReclaimGuard(
+  path: string,
+  token: string,
+  ino?: number,
+): Promise<boolean> {
+  try {
+    if (
+      (await reclaimGuardOwner(path, token)) === "ours" ||
+      (ino !== undefined && (await stat(path)).ino === ino)
+    ) {
+      await unlink(path);
+      return true;
+    }
+  } catch {
+    // Gone already, or unreadable: left to age out.
+  }
+  return false;
+}
+
+/**
  * Takes the `.reclaim` guard exclusively and writes this holder's token into it. Returns
  * "taken" when the guard is ours, "busy" when another holder's guard exists (EEXIST).
- * Any failure after creating the guard (write or close) removes it again and rethrows,
- * so a failed attempt never leaves the guard behind.
+ * Any failure after creating the guard (write or close) removes it again, if it is still
+ * ours, and rethrows, so a failed attempt never leaves the guard behind.
  */
 async function tryTakeReclaimGuard(
   reclaimLockPath: string,
@@ -167,8 +219,10 @@ async function tryTakeReclaimGuard(
     }
     throw err;
   }
+  let ino: number | undefined;
   try {
     try {
+      ino = (await handle.stat()).ino;
       await handle.writeFile(
         JSON.stringify({ pid: process.pid, token, createdAt: Date.now() }),
         "utf8",
@@ -177,20 +231,10 @@ async function tryTakeReclaimGuard(
       await handle.close();
     }
   } catch (err) {
-    // Just created by us; a peer only takes a guard over once it is lockStaleMs old.
-    await unlink(reclaimLockPath).catch(() => undefined);
+    await removeOwnReclaimGuard(reclaimLockPath, token, ino);
     throw err;
   }
   return "taken";
-}
-
-/** True when the file at `path` still carries `token`; false if it is gone or changed. */
-async function fileCarriesToken(path: string, token: string): Promise<boolean> {
-  try {
-    return (await readFile(path, "utf8")).includes(token);
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -226,13 +270,14 @@ async function removeAbandonedReclaimGuard(
   try {
     captured = await stat(capturedPath);
   } catch {
-    // Unreadable capture: treat it as abandoned below.
+    // Age unknown: treated as fresh below, never as abandoned.
   }
-  if (captured !== undefined && Date.now() - captured.mtimeMs < lockStaleMs) {
+  if (captured === undefined || Date.now() - captured.mtimeMs < lockStaleMs) {
     // A peer's fresh guard: restore it. If the link fails (another guard took the path,
     // or the filesystem has no hard links) the peer's token checks fail and it backs off.
-    // While the guard is away a third process can take the path: with three or more
-    // contenders that is a residual window in which two reclaimers can overlap.
+    // While the guard is away a third process can take the path; the settle pause in
+    // `reclaimStaleLock` narrows, but cannot close, that window for three or more
+    // contenders.
     await link(capturedPath, reclaimLockPath).catch(() => undefined);
     await unlink(capturedPath).catch(() => undefined);
     return "fresh";
@@ -244,24 +289,28 @@ async function removeAbandonedReclaimGuard(
 /**
  * Removes a stale lock file under the `.reclaim` guard, so two processes never race to
  * unlink each other's freshly acquired lock: takes the guard exclusively (removing an
- * abandoned guard at least `lockStaleMs` old first), re-checks the lock's age, confirms
- * the guard still carries this attempt's token, unlinks the lock if still stale, then
- * drops the guard only if it is still ours. Never throws.
+ * abandoned guard at least `lockStaleMs` old first), pauses `settleMs`, re-checks the
+ * lock's age, confirms the guard still carries this call's token, unlinks the lock if
+ * still stale, then drops the guard only if it is still ours. Never throws.
  *
- * Like the `.lock` itself, the guard is a lease: a holder stalled for `lockStaleMs` or
- * more between the token check and the unlink can lose it to a peer and then remove the
- * peer's freshly acquired lock. A small `lockStaleMs` makes that stall shorter.
+ * Without kernel locks this is a lease heuristic, not a proof. The `settleMs` pause lets
+ * a peer's in-flight mistaken capture of our fresh guard land before our token check
+ * (we then back off instead of overlapping a third process that took the empty path).
+ * And like the `.lock` itself, a holder stalled for `lockStaleMs` or more between the
+ * token check and the unlink can lose the guard and then remove a peer's fresh lock.
  */
 async function reclaimStaleLock(
   lockPath: string,
-  reclaimLockPath: string,
-  lockStaleMs: number,
-  token: string,
+  ctx: ReclaimContext,
 ): Promise<ReclaimOutcome> {
+  const { reclaimLockPath, token, lockStaleMs } = ctx;
   let guardTaken = false;
   try {
     let guard = await tryTakeReclaimGuard(reclaimLockPath, token);
-    if (guard === "busy" && (await fileCarriesToken(reclaimLockPath, token))) {
+    if (
+      guard === "busy" &&
+      (await reclaimGuardOwner(reclaimLockPath, token)) === "ours"
+    ) {
       // Our own guard from an earlier attempt of this call, put back by a peer's
       // mistaken capture after we gave it up: adopt it rather than wait for it to age.
       guard = "taken";
@@ -279,13 +328,14 @@ async function reclaimStaleLock(
       }
     }
     guardTaken = true;
+    await delay(ctx.settleMs);
     const recheck = await stat(lockPath);
     if (Date.now() - recheck.mtimeMs < lockStaleMs) {
       return "retry-now";
     }
     // Our guard is gone or replaced (a peer captured it by mistake, or took it over after
     // a stall of lockStaleMs): back off without touching the lock.
-    if (!(await fileCarriesToken(reclaimLockPath, token))) {
+    if ((await reclaimGuardOwner(reclaimLockPath, token)) !== "ours") {
       return "wait";
     }
     await unlink(lockPath);
@@ -294,8 +344,9 @@ async function reclaimStaleLock(
     // Lock already changed or the guard could not be taken; retry cleanly.
     return "retry-now";
   } finally {
-    if (guardTaken && (await fileCarriesToken(reclaimLockPath, token))) {
-      await unlink(reclaimLockPath).catch(() => undefined);
+    if (guardTaken && !(await removeOwnReclaimGuard(reclaimLockPath, token))) {
+      // Gone, replaced or unreadable now; a mistaken capture may still put it back.
+      ctx.mayHaveLeftGuard = true;
     }
   }
 }
@@ -432,23 +483,34 @@ export class JsonlSessionStore implements SessionStore {
     lockPath: string,
     lockToken: string,
   ): Promise<void> {
-    const reclaimLockPath = `${lockPath}${RECLAIM_LOCK_SUFFIX}`;
     const staleEnabled =
       Number.isFinite(this.lockStaleMs) && this.lockStaleMs > 0;
+    const reclaim: ReclaimContext = {
+      reclaimLockPath: `${lockPath}${RECLAIM_LOCK_SUFFIX}`,
+      token: lockToken,
+      lockStaleMs: this.lockStaleMs,
+      settleMs: Math.min(RECLAIM_SETTLE_MS, this.lockStaleMs / 4),
+      mayHaveLeftGuard: false,
+    };
 
-    for (let attempt = 0; attempt <= this.lockMaxRetries; attempt += 1) {
-      if (await tryCreateLockFile(lockPath, lockToken)) {
-        return;
+    try {
+      for (let attempt = 0; attempt <= this.lockMaxRetries; attempt += 1) {
+        if (await tryCreateLockFile(lockPath, lockToken)) {
+          return;
+        }
+        if (
+          staleEnabled &&
+          (await this.reclaimIfStale(lockPath, reclaim)) === "retry-now"
+        ) {
+          continue;
+        }
+        if (attempt < this.lockMaxRetries) {
+          await delay(this.lockRetryDelayMs);
+        }
       }
-      if (
-        staleEnabled &&
-        (await this.reclaimIfStale(lockPath, reclaimLockPath, lockToken)) ===
-          "retry-now"
-      ) {
-        continue;
-      }
-      if (attempt < this.lockMaxRetries) {
-        await delay(this.lockRetryDelayMs);
+    } finally {
+      if (reclaim.mayHaveLeftGuard) {
+        await removeOwnReclaimGuard(reclaim.reclaimLockPath, lockToken);
       }
     }
 
@@ -464,8 +526,7 @@ export class JsonlSessionStore implements SessionStore {
    */
   private async reclaimIfStale(
     lockPath: string,
-    reclaimLockPath: string,
-    lockToken: string,
+    reclaim: ReclaimContext,
   ): Promise<ReclaimOutcome> {
     let lockStat: Stats;
     try {
@@ -475,12 +536,7 @@ export class JsonlSessionStore implements SessionStore {
       return "retry-now";
     }
     if (Date.now() - lockStat.mtimeMs >= this.lockStaleMs) {
-      return reclaimStaleLock(
-        lockPath,
-        reclaimLockPath,
-        this.lockStaleMs,
-        lockToken,
-      );
+      return reclaimStaleLock(lockPath, reclaim);
     }
     return "wait";
   }
