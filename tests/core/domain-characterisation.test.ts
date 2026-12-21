@@ -9,6 +9,8 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DEFAULT_BUDGET_CONFIG } from "../../src/core/domain/budget.js";
+import type { CanonicalEvent } from "../../src/core/domain/events.js";
 import {
   type ArchiveRef,
   asPinId,
@@ -24,11 +26,15 @@ import {
   createStateSnapshot,
   restoreStateFromSnapshot,
 } from "../../src/core/domain/snapshot.js";
+import { createInitialState, fold } from "../../src/core/domain/state.js";
 import {
+  apply,
   buildBaseState,
   buildFullState,
   describeError,
   foldErrorCases,
+  next,
+  SESSION,
   snapshotCases,
   snapshotErrorCases,
   snapshotVerdict,
@@ -163,5 +169,40 @@ describe("id segment parsing messages (ids.ts)", () => {
       turnId: asTurnId("u"),
       toolCallId: asToolCallId("c"),
     });
+  });
+});
+
+describe("fold edge cases outside the fixture", () => {
+  test("folded state keeps createInitialState key order", () => {
+    const keys = Object.keys(createInitialState());
+    expect(Object.keys(buildBaseState())).toEqual(keys);
+    expect(Object.keys(buildFullState())).toEqual(keys);
+  });
+
+  test("SessionOpened without initialPlan and with explicit controllerMode", () => {
+    const state = apply(createInitialState(), {
+      type: "SessionOpened",
+      sessionId: SESSION,
+      approvalMode: "provisional",
+      coldCacheMode: "confirm",
+      controllerMode: "reversible",
+      budget: DEFAULT_BUDGET_CONFIG,
+    });
+    expect(state.livingPlan).toBeNull();
+    expect(state.planHistory).toEqual([]);
+    expect(state.controllerMode).toBe("reversible");
+    expect(state.approvalMode).toBe("provisional");
+    expect(state.coldCacheMode).toBe("confirm");
+    expect(state.lastSeq).toBe(1);
+    expect(state.lastEventId as string).toBe("ev-1");
+  });
+
+  test("an event type outside the union fails loudly with a TypeError", () => {
+    const full = buildFullState();
+    const unknown = {
+      ...next(full, { type: "PolicyUpdated", controllerMode: "human" }),
+      type: "BogusEvent",
+    } as unknown as CanonicalEvent;
+    expect(() => fold(full, unknown)).toThrow(TypeError);
   });
 });
