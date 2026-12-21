@@ -1,6 +1,5 @@
 import {
   asToolCallId,
-  createParsedProviderResponse,
   type ParsedProviderResponse,
   type ParseResponseOptions,
   type ProviderAdapter,
@@ -13,7 +12,9 @@ import {
   type UsageTelemetry,
 } from "../../core/index.js";
 import {
+  buildUsageTelemetry,
   estimateTokensByChars,
+  finalizeParsedResponse,
   formatZone1HeaderText,
   formatZone3Section,
 } from "../shared/wire.js";
@@ -149,31 +150,21 @@ export function parseGeminiResponse(
     }
   }
 
-  const cachedTokens = response.usageMetadata?.cachedContentTokenCount;
   const usage: UsageTelemetry | null =
     response.usageMetadata != null
-      ? {
-          inputTokens: response.usageMetadata.promptTokenCount ?? 0,
-          outputTokens: response.usageMetadata.candidatesTokenCount ?? 0,
-          ...(typeof cachedTokens === "number" && Number.isFinite(cachedTokens)
-            ? { cacheReadTokens: cachedTokens }
-            : {}),
-          ...(typeof response.modelVersion === "string" &&
-          response.modelVersion.length > 0
-            ? { modelId: response.modelVersion }
-            : {}),
-        }
+      ? buildUsageTelemetry({
+          inputTokens: response.usageMetadata.promptTokenCount,
+          outputTokens: response.usageMetadata.candidatesTokenCount,
+          cacheReadTokens: response.usageMetadata.cachedContentTokenCount,
+          modelId: response.modelVersion,
+        })
       : null;
 
-  return createParsedProviderResponse({
-    turnId: options.turnId,
-    timestamp: options.timestamp ?? Date.now(),
+  return finalizeParsedResponse(options, {
     textBlocks,
     toolUses,
     usage,
-    ...(typeof candidate?.finishReason === "string"
-      ? { stopReason: candidate.finishReason }
-      : {}),
+    stopReason: candidate?.finishReason,
   });
 }
 

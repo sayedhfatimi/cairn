@@ -1,6 +1,5 @@
 import {
   asToolCallId,
-  createParsedProviderResponse,
   type ParsedProviderResponse,
   type ParseResponseOptions,
   type ProviderAdapter,
@@ -13,7 +12,9 @@ import {
   type UsageTelemetry,
 } from "../../core/index.js";
 import {
+  buildUsageTelemetry,
   estimateTokensByChars,
+  finalizeParsedResponse,
   formatZone1HeaderText,
   formatZone3Section,
 } from "../shared/wire.js";
@@ -128,32 +129,20 @@ export function parseAnthropicResponse(
 
   const usage: UsageTelemetry | null =
     response.usage != null
-      ? {
-          inputTokens: response.usage.input_tokens ?? 0,
-          outputTokens: response.usage.output_tokens ?? 0,
-          ...(typeof response.usage.cache_read_input_tokens === "number" &&
-          Number.isFinite(response.usage.cache_read_input_tokens)
-            ? { cacheReadTokens: response.usage.cache_read_input_tokens }
-            : {}),
-          ...(typeof response.usage.cache_creation_input_tokens === "number" &&
-          Number.isFinite(response.usage.cache_creation_input_tokens)
-            ? { cacheWriteTokens: response.usage.cache_creation_input_tokens }
-            : {}),
-          ...(typeof response.model === "string" && response.model.length > 0
-            ? { modelId: response.model }
-            : {}),
-        }
+      ? buildUsageTelemetry({
+          inputTokens: response.usage.input_tokens,
+          outputTokens: response.usage.output_tokens,
+          cacheReadTokens: response.usage.cache_read_input_tokens,
+          cacheWriteTokens: response.usage.cache_creation_input_tokens,
+          modelId: response.model,
+        })
       : null;
 
-  return createParsedProviderResponse({
-    turnId: options.turnId,
-    timestamp: options.timestamp ?? Date.now(),
+  return finalizeParsedResponse(options, {
     textBlocks,
     toolUses,
     usage,
-    ...(typeof response.stop_reason === "string"
-      ? { stopReason: response.stop_reason }
-      : {}),
+    stopReason: response.stop_reason,
   });
 }
 

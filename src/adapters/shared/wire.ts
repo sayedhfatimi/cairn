@@ -7,10 +7,16 @@
  * Zones 1–3 are the KV-cache prefix, so any change here is a cache bust.
  */
 import {
+  createParsedProviderResponse,
   type HarnessHeader,
+  type ParsedProviderResponse,
+  type ParseResponseOptions,
   renderLessonLine,
   renderPinLine,
   renderStubLine,
+  type TextBlock,
+  type ToolUseBlock,
+  type UsageTelemetry,
   type Zone3Survivors,
 } from "../../core/index.js";
 
@@ -50,4 +56,64 @@ export function formatZone3Section(survivors: Zone3Survivors): string {
  */
 export function estimateTokensByChars(text: string): number {
   return Math.ceil(text.length / 4);
+}
+
+/** Raw vendor usage counters, read straight off the reply (any may be missing or junk). */
+export interface RawUsageCounters {
+  readonly inputTokens: number | undefined;
+  readonly outputTokens: number | undefined;
+  readonly cacheReadTokens?: number | null | undefined;
+  readonly cacheWriteTokens?: number | null | undefined;
+  readonly modelId?: string | null | undefined;
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+/**
+ * Canonical usage telemetry from a vendor reply's counters: missing input/output counts
+ * become 0; cache counts are kept only when finite; the model id only when non-empty.
+ * Key order: inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, modelId.
+ */
+export function buildUsageTelemetry(raw: RawUsageCounters): UsageTelemetry {
+  return {
+    inputTokens: raw.inputTokens ?? 0,
+    outputTokens: raw.outputTokens ?? 0,
+    ...(isFiniteNumber(raw.cacheReadTokens)
+      ? { cacheReadTokens: raw.cacheReadTokens }
+      : {}),
+    ...(isFiniteNumber(raw.cacheWriteTokens)
+      ? { cacheWriteTokens: raw.cacheWriteTokens }
+      : {}),
+    ...(typeof raw.modelId === "string" && raw.modelId.length > 0
+      ? { modelId: raw.modelId }
+      : {}),
+  };
+}
+
+/**
+ * Builds the canonical parsed response shared by every inbound parser: the turn id and
+ * timestamp (`Date.now()` when not supplied) from `options`, and `stopReason` only when the
+ * vendor reported a string.
+ */
+export function finalizeParsedResponse(
+  options: ParseResponseOptions,
+  parts: {
+    readonly textBlocks: readonly TextBlock[];
+    readonly toolUses: readonly ToolUseBlock[];
+    readonly usage: UsageTelemetry | null;
+    readonly stopReason: unknown;
+  },
+): ParsedProviderResponse {
+  return createParsedProviderResponse({
+    turnId: options.turnId,
+    timestamp: options.timestamp ?? Date.now(),
+    textBlocks: parts.textBlocks,
+    toolUses: parts.toolUses,
+    usage: parts.usage,
+    ...(typeof parts.stopReason === "string"
+      ? { stopReason: parts.stopReason }
+      : {}),
+  });
 }

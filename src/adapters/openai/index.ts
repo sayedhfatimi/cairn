@@ -1,7 +1,6 @@
 import {
   asToolCallId,
   canonicalStringify,
-  createParsedProviderResponse,
   type ParsedProviderResponse,
   type ParseResponseOptions,
   type ProviderAdapter,
@@ -14,7 +13,9 @@ import {
   type UsageTelemetry,
 } from "../../core/index.js";
 import {
+  buildUsageTelemetry,
   estimateTokensByChars,
+  finalizeParsedResponse,
   formatZone1HeaderText,
   formatZone3Section,
 } from "../shared/wire.js";
@@ -183,30 +184,21 @@ export function parseOpenAIResponsesResponse(
     textBlocks.push({ kind: "text", text: response.output_text });
   }
 
-  const cachedTokens = response.usage?.input_tokens_details?.cached_tokens;
   const usage: UsageTelemetry | null =
     response.usage != null
-      ? {
-          inputTokens: response.usage.input_tokens ?? 0,
-          outputTokens: response.usage.output_tokens ?? 0,
-          ...(typeof cachedTokens === "number" && Number.isFinite(cachedTokens)
-            ? { cacheReadTokens: cachedTokens }
-            : {}),
-          ...(typeof response.model === "string" && response.model.length > 0
-            ? { modelId: response.model }
-            : {}),
-        }
+      ? buildUsageTelemetry({
+          inputTokens: response.usage.input_tokens,
+          outputTokens: response.usage.output_tokens,
+          cacheReadTokens: response.usage.input_tokens_details?.cached_tokens,
+          modelId: response.model,
+        })
       : null;
 
-  return createParsedProviderResponse({
-    turnId: options.turnId,
-    timestamp: options.timestamp ?? Date.now(),
+  return finalizeParsedResponse(options, {
     textBlocks,
     toolUses,
     usage,
-    ...(typeof response.status === "string"
-      ? { stopReason: response.status }
-      : {}),
+    stopReason: response.status,
   });
 }
 
