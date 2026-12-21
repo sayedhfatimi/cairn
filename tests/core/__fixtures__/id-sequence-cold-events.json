@@ -1,0 +1,130 @@
+[
+  {
+    "eventId": "ev-10000",
+    "seq": 36,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "RequestPreparedTelemetry",
+    "requestId": "req-10001",
+    "modelId": "mock-model-v1",
+    "prefixFingerprint": "74ba3fb2d88c30d87a5f8083685b5db01dfb85f67c9e96c5e0750f3f2744e337"
+  },
+  {
+    "eventId": "ev-10002",
+    "seq": 37,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "TurnRecorded",
+    "taskId": "task-1",
+    "turnGroup": {
+      "kind": "tool_exchange",
+      "turnId": "x-5",
+      "assistantPreamble": [
+        {
+          "kind": "text",
+          "text": "Reading 5"
+        }
+      ],
+      "toolUses": [
+        {
+          "kind": "tool_use",
+          "toolCallId": "tc-5",
+          "name": "read_file",
+          "input": {
+            "path": "f5.ts"
+          }
+        }
+      ],
+      "toolResults": [
+        {
+          "kind": "tool_result",
+          "toolCallId": "tc-5",
+          "content": "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE"
+        }
+      ],
+      "timestamp": 0
+    }
+  },
+  {
+    "eventId": "ev-10003",
+    "seq": 38,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "TurnRecorded",
+    "taskId": "task-1",
+    "turnGroup": {
+      "kind": "tool_exchange",
+      "turnId": "x-6",
+      "assistantPreamble": [
+        {
+          "kind": "text",
+          "text": "Reading 6"
+        }
+      ],
+      "toolUses": [
+        {
+          "kind": "tool_use",
+          "toolCallId": "tc-6",
+          "name": "read_file",
+          "input": {
+            "path": "f6.ts"
+          }
+        }
+      ],
+      "toolResults": [
+        {
+          "kind": "tool_result",
+          "toolCallId": "tc-6",
+          "content": "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF"
+        }
+      ],
+      "timestamp": 0
+    }
+  },
+  {
+    "eventId": "ev-10004",
+    "seq": 39,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "TurnRecorded",
+    "taskId": "task-1",
+    "turnGroup": {
+      "kind": "user_turn",
+      "turnId": "u-5",
+      "content": [
+        {
+          "kind": "text",
+          "text": "continue cold"
+        }
+      ],
+      "timestamp": 0
+    }
+  },
+  {
+    "eventId": "ev-10005",
+    "seq": 40,
+    "timestamp": 1000,
+    "schemaVersion": 1,
+    "type": "MaskBatchApplied",
+    "batchId": "batch-10006",
+    "taskId": "task-1",
+    "targets": [
+      {
+        "turnId": "x-5",
+        "toolCallId": "tc-5",
+        "archiveRef": "cairn://id-seq/task-1/x-5/tc-5",
+        "placeholder": "[Masked tool output (200 tok) — restore via cairn://id-seq/task-1/x-5/tc-5]",
+        "originalTokens": 200,
+        "reclaimedTokens": 181
+      },
+      {
+        "turnId": "x-6",
+        "toolCallId": "tc-6",
+        "archiveRef": "cairn://id-seq/task-1/x-6/tc-6",
+        "placeholder": "[Masked tool output (200 tok) — restore via cairn://id-seq/task-1/x-6/tc-6]",
+        "originalTokens": 200,
+        "reclaimedTokens": 181
+      }
+    ]
+  }
+]

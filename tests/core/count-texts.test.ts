@@ -12,7 +12,7 @@ import {
   planStage1MaskBatch,
 } from "../../src/core/index.js";
 import { createSequentialIdGenerator } from "../../src/core/ports/runtime.js";
-import { runIdSequenceScript } from "./id-sequence.test.js";
+import { runIdSequenceScript } from "./__fixtures__/id-sequence-script.js";
 
 /**
  * Drift guard for the token-priming enumerations (CMP-03): at every point of the fixed
