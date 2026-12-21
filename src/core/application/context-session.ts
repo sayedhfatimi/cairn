@@ -11,7 +11,7 @@ import {
   type HandoffFilter,
   planHandoffIngest,
 } from "../compiler/handoff.js";
-import { inspectSession, type SessionSnapshot } from "../compiler/inspect.js";
+import { inspectSession, type SessionInspection } from "../compiler/inspect.js";
 import {
   buildConsolidationDiff,
   planCloseTask,
@@ -494,7 +494,7 @@ export class ContextSession<TWireRequest = unknown> {
     return this.currentState;
   }
 
-  inspect(): SessionSnapshot {
+  inspect(): SessionInspection {
     return inspectSession(this.currentState);
   }
 

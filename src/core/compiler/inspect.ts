@@ -24,7 +24,8 @@ export interface CumulativeUsageSummary {
   readonly recordedTurnCount: number;
 }
 
-export interface SessionSnapshot {
+/** Read-only HUD view of a session (`ContextSession.inspect()` / `inspectSession()`). */
+export interface SessionInspection {
   readonly opened: boolean;
   readonly sessionId: SessionId | null;
   readonly approvalMode: ApprovalMode;
@@ -51,7 +52,15 @@ export interface SessionSnapshot {
   readonly cumulativeUsage: CumulativeUsageSummary;
 }
 
-export function inspectSession(state: CanonicalSessionState): SessionSnapshot {
+/**
+ * @deprecated Use `SessionInspection` (renamed so it is not confused with the
+ * `SessionStateSnapshot` checkpoint type).
+ */
+export type SessionSnapshot = SessionInspection;
+
+export function inspectSession(
+  state: CanonicalSessionState,
+): SessionInspection {
   const activeTask =
     state.activeTaskId !== null
       ? (state.tasks.get(state.activeTaskId) ?? null)
