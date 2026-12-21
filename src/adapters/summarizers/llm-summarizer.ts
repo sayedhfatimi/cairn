@@ -14,6 +14,32 @@ import {
   stripOuterCodeFences,
 } from "./consolidation-draft.js";
 
+/** Default output-token budgets and per-turn input cap (`SummarizerBudgetOptions`). */
+const DEFAULT_MAX_COMPACT_OUTPUT_TOKENS = 512;
+const DEFAULT_MAX_DISTILL_OUTPUT_TOKENS = 256;
+const DEFAULT_MAX_CONSOLIDATE_OUTPUT_TOKENS = 1024;
+const DEFAULT_MAX_TURN_CHARS = 4_000;
+
+/** Floor for a caller-supplied compaction target (`CompactSpanInput.targetMaxTokens`). */
+const MIN_COMPACT_TARGET_TOKENS = 64;
+
+/** Cap on each tool call's JSON input when a tool exchange is formatted for summarising. */
+const MAX_TOOL_INPUT_CHARS = 400;
+
+const COMPACT_SYSTEM_PROMPT =
+  "You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.";
+
+const DISTILL_SYSTEM_PROMPT =
+  "You distill engineering context into a single authoritative Pin for long-lived session memory. Preserve exact identifiers, signatures, error codes, numeric thresholds, and invariants. Reply with only the concise Pin text (no preamble or markdown fences).";
+
+const CONSOLIDATE_SYSTEM_PROMPT = [
+  "You consolidate overlapping Active Pins and older Task Stubs into a compact, lossless JSON merge draft.",
+  "Preserve every concrete contract, signature, invariant, and file path from merged items.",
+  "Return ONLY valid JSON matching this schema:",
+  '{"mergedPins":[{"content":"...","mergedFrom":["pin-id-1","pin-id-2"]}],"rangeStub":{"summaryLine":"...","rolledUpStubIds":["stub-id-1","stub-id-2"]},"rationale":"..."}',
+  "Rules: only use exact PinIds and StubIds from the input; each mergedPins entry must combine at least 2 distinct PinIds; never reuse the same PinId in two groups; omit rangeStub if fewer than 2 stubs should be rolled up.",
+].join("\n");
+
 export interface LlmCompletionRequest {
   readonly systemPrompt: string;
   readonly userPrompt: string;
@@ -59,7 +85,7 @@ function formatTurnForSummary(turn: AtomicTurnGroup, maxChars: number): string {
   }
   for (const use of turn.toolUses) {
     lines.push(
-      `tool_use ${use.name}(${truncateText(JSON.stringify(use.input) ?? "{}", 400)})`,
+      `tool_use ${use.name}(${truncateText(JSON.stringify(use.input) ?? "{}", MAX_TOOL_INPUT_CHARS)})`,
     );
   }
   for (const res of turn.toolResults) {
@@ -83,11 +109,14 @@ export class LlmSummarizer implements SummarizationPort {
 
   constructor(options: LlmSummarizerOptions) {
     this.complete = options.complete;
-    this.maxCompactOutputTokens = options.maxCompactOutputTokens ?? 512;
-    this.maxDistillOutputTokens = options.maxDistillOutputTokens ?? 256;
+    this.maxCompactOutputTokens =
+      options.maxCompactOutputTokens ?? DEFAULT_MAX_COMPACT_OUTPUT_TOKENS;
+    this.maxDistillOutputTokens =
+      options.maxDistillOutputTokens ?? DEFAULT_MAX_DISTILL_OUTPUT_TOKENS;
     this.maxConsolidateOutputTokens =
-      options.maxConsolidateOutputTokens ?? 1024;
-    this.maxTurnChars = options.maxTurnChars ?? 4_000;
+      options.maxConsolidateOutputTokens ??
+      DEFAULT_MAX_CONSOLIDATE_OUTPUT_TOKENS;
+    this.maxTurnChars = options.maxTurnChars ?? DEFAULT_MAX_TURN_CHARS;
   }
 
   async compactSpan(input: CompactSpanInput): Promise<CompactSpanResult> {
@@ -97,14 +126,13 @@ export class LlmSummarizer implements SummarizationPort {
     const targetTokens =
       input.targetMaxTokens !== undefined
         ? Math.max(
-            64,
+            MIN_COMPACT_TARGET_TOKENS,
             Math.min(input.targetMaxTokens, this.maxCompactOutputTokens),
           )
         : this.maxCompactOutputTokens;
 
     const raw = await this.complete({
-      systemPrompt:
-        "You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.",
+      systemPrompt: COMPACT_SYSTEM_PROMPT,
       userPrompt: [
         `Summarize the following ${input.turns.length} turns (${input.turnIds.join(", ")}) in <= ${targetTokens} tokens:`,
         "",
@@ -124,8 +152,7 @@ export class LlmSummarizer implements SummarizationPort {
 
   async distillPin(input: DistillPinInput): Promise<DistillPinResult> {
     const raw = await this.complete({
-      systemPrompt:
-        "You distill engineering context into a single authoritative Pin for long-lived session memory. Preserve exact identifiers, signatures, error codes, numeric thresholds, and invariants. Reply with only the concise Pin text (no preamble or markdown fences).",
+      systemPrompt: DISTILL_SYSTEM_PROMPT,
       userPrompt: [
         ...(input.guidance !== undefined && input.guidance.trim().length > 0
           ? [`Guidance: ${input.guidance.trim()}`, ""]
@@ -160,13 +187,7 @@ export class LlmSummarizer implements SummarizationPort {
     );
 
     const raw = await this.complete({
-      systemPrompt: [
-        "You consolidate overlapping Active Pins and older Task Stubs into a compact, lossless JSON merge draft.",
-        "Preserve every concrete contract, signature, invariant, and file path from merged items.",
-        "Return ONLY valid JSON matching this schema:",
-        '{"mergedPins":[{"content":"...","mergedFrom":["pin-id-1","pin-id-2"]}],"rangeStub":{"summaryLine":"...","rolledUpStubIds":["stub-id-1","stub-id-2"]},"rationale":"..."}',
-        "Rules: only use exact PinIds and StubIds from the input; each mergedPins entry must combine at least 2 distinct PinIds; never reuse the same PinId in two groups; omit rangeStub if fewer than 2 stubs should be rolled up.",
-      ].join("\n"),
+      systemPrompt: CONSOLIDATE_SYSTEM_PROMPT,
       userPrompt: [
         "Active Pins:",
         ...(pinLines.length > 0 ? pinLines : ["(none)"]),

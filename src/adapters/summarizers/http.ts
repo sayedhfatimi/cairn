@@ -1,3 +1,6 @@
+/** Characters of a non-JSON error body quoted in an HTTP failure message. */
+const ERROR_BODY_SNIPPET_CHARS = 200;
+
 export type FetchLike = (
   input: string,
   init?: {
@@ -117,7 +120,7 @@ export async function fetchJsonSafely(
         body !== null
           ? extractErrorMessage(body, res.status)
           : rawText !== undefined && rawText.trim().length > 0
-            ? `HTTP ${res.status}: ${rawText.trim().slice(0, 200)}`
+            ? `HTTP ${res.status}: ${rawText.trim().slice(0, ERROR_BODY_SNIPPET_CHARS)}`
             : `HTTP ${res.status}`;
       throw new Error(`${providerLabel} summarizer failed: ${detail}`);
     }

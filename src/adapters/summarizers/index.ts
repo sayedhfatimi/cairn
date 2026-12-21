@@ -35,6 +35,12 @@ export {
   type SummarizerBudgetOptions,
 } from "./llm-summarizer.js";
 
+/** Default API base URLs (`baseUrl`) and Anthropic API version (`anthropicVersion`). */
+const ANTHROPIC_DEFAULT_BASE_URL = "https://api.anthropic.com";
+const ANTHROPIC_DEFAULT_VERSION = "2023-06-01";
+const OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1";
+const GEMINI_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com";
+
 export interface BaseFetchSummarizerOptions extends SummarizerBudgetOptions {
   readonly modelId: string;
   readonly baseUrl?: string;
@@ -72,9 +78,10 @@ export function createAnthropicSummarizer(
 ): LlmSummarizer {
   const fetchFn = getDefaultFetch(options.fetch);
   const baseUrl = stripTrailingSlash(
-    options.baseUrl ?? "https://api.anthropic.com",
+    options.baseUrl ?? ANTHROPIC_DEFAULT_BASE_URL,
   );
-  const anthropicVersion = options.anthropicVersion ?? "2023-06-01";
+  const anthropicVersion =
+    options.anthropicVersion ?? ANTHROPIC_DEFAULT_VERSION;
 
   return new LlmSummarizer({
     ...options,
@@ -117,7 +124,7 @@ export function createOpenAIResponsesSummarizer(
 ): LlmSummarizer {
   const fetchFn = getDefaultFetch(options.fetch);
   const baseUrl = stripTrailingSlash(
-    options.baseUrl ?? "https://api.openai.com/v1",
+    options.baseUrl ?? OPENAI_DEFAULT_BASE_URL,
   );
 
   return new LlmSummarizer({
@@ -170,7 +177,7 @@ export function createOpenAIChatSummarizer(
 ): LlmSummarizer {
   const fetchFn = getDefaultFetch(options.fetch);
   const baseUrl = stripTrailingSlash(
-    options.baseUrl ?? "https://api.openai.com/v1",
+    options.baseUrl ?? OPENAI_DEFAULT_BASE_URL,
   );
 
   return new LlmSummarizer({
@@ -219,7 +226,7 @@ export function createGeminiSummarizer(
 ): LlmSummarizer {
   const fetchFn = getDefaultFetch(options.fetch);
   const baseUrl = stripTrailingSlash(
-    options.baseUrl ?? "https://generativelanguage.googleapis.com",
+    options.baseUrl ?? GEMINI_DEFAULT_BASE_URL,
   );
 
   return new LlmSummarizer({

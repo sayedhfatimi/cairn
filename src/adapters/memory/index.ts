@@ -39,6 +39,13 @@ const DEFAULT_MAX_CONTEXT_WINDOW = 100_000;
 /** Default `capabilities.cacheTTLMs` when `cacheTTLMs` is not set. */
 const DEFAULT_CACHE_TTL_MS = 5 * 60 * 1_000;
 
+/** MockProviderAdapter defaults for `id` and `modelId`. */
+const DEFAULT_MOCK_PROVIDER_ID = "mock-provider";
+const DEFAULT_MOCK_MODEL_ID = "mock-model-v1";
+
+/** DeterministicSummarizer.distillPin cap: longer text is cut to 157 chars plus "...". */
+const DETERMINISTIC_DISTILL_MAX_CHARS = 160;
+
 export class InMemorySessionStore implements SessionStore {
   private readonly streams = new Map<SessionId, CanonicalEvent[]>();
   private readonly snapshots = new Map<SessionId, SessionStateSnapshot>();
@@ -126,8 +133,8 @@ export class MockProviderAdapter implements ProviderAdapter<MockWireRequest> {
   countCalls = 0;
 
   constructor(options: MockProviderOptions = {}) {
-    this.id = options.id ?? "mock-provider";
-    this.modelId = options.modelId ?? "mock-model-v1";
+    this.id = options.id ?? DEFAULT_MOCK_PROVIDER_ID;
+    this.modelId = options.modelId ?? DEFAULT_MOCK_MODEL_ID;
     this.capabilities = {
       maxContextWindow: options.maxContextWindow ?? DEFAULT_MAX_CONTEXT_WINDOW,
       cacheTTLMs: options.cacheTTLMs ?? DEFAULT_CACHE_TTL_MS,
@@ -231,7 +238,10 @@ export class DeterministicSummarizer implements SummarizationPort {
     }
     const trimmed = input.sourceText.trim();
     return {
-      content: trimmed.length > 160 ? `${trimmed.slice(0, 157)}...` : trimmed,
+      content:
+        trimmed.length > DETERMINISTIC_DISTILL_MAX_CHARS
+          ? `${trimmed.slice(0, DETERMINISTIC_DISTILL_MAX_CHARS - 3)}...`
+          : trimmed,
     };
   }
 
