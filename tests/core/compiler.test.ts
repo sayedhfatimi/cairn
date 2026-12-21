@@ -1,9 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { canonicalStringify } from "../../src/core/compiler/canonical-json.js";
 import { compileProjection } from "../../src/core/compiler/compile.js";
-import {
-  canonicalStringify,
-  sha256Hex,
-} from "../../src/core/compiler/fingerprint.js";
+import { sha256Hex } from "../../src/core/compiler/sha256.js";
 import { DEFAULT_BUDGET_CONFIG } from "../../src/core/domain/budget.js";
 import type { CanonicalEvent } from "../../src/core/domain/events.js";
 import {

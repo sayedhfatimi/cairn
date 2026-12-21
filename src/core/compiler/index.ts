@@ -1,4 +1,5 @@
 export * from "./archive.js";
+export * from "./canonical-json.js";
 export * from "./compaction.js";
 export * from "./compile.js";
 export * from "./consolidation.js";
@@ -8,3 +9,4 @@ export * from "./inspect.js";
 export * from "./lifecycle.js";
 export * from "./masking.js";
 export * from "./render.js";
+export * from "./sha256.js";

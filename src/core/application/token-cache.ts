@@ -1,4 +1,4 @@
-import { sha256Hex } from "../compiler/fingerprint.js";
+import { sha256Hex } from "../compiler/sha256.js";
 import { InvariantViolationError } from "../domain/errors.js";
 
 export type TokenCounterFn = (text: string) => number | Promise<number>;
