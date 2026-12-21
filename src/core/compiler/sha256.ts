@@ -1,3 +1,5 @@
+import { isHighSurrogate, isLowSurrogate } from "./utf16.js";
+
 // SHA-256 over the UTF-8 bytes of a string (pure, runtime-agnostic).
 
 const SHA256_K = new Uint32Array([
@@ -18,9 +20,9 @@ function encodeUtf8(input: string): Uint8Array {
   const bytes: number[] = [];
   for (let i = 0; i < input.length; i += 1) {
     let codePoint = input.charCodeAt(i);
-    if (codePoint >= 0xd800 && codePoint <= 0xdbff && i + 1 < input.length) {
+    if (isHighSurrogate(codePoint) && i + 1 < input.length) {
       const next = input.charCodeAt(i + 1);
-      if (next >= 0xdc00 && next <= 0xdfff) {
+      if (isLowSurrogate(next)) {
         codePoint = 0x10000 + ((codePoint - 0xd800) << 10) + (next - 0xdc00);
         i += 1;
       }

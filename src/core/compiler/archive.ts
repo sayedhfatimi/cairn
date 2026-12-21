@@ -14,6 +14,7 @@ import type { IdGenerator } from "../ports/runtime.js";
 import { nextEventBase } from "./event-base.js";
 import { isCairnRestoreToolName, isRestoredArchiveOutput } from "./masking.js";
 import { renderTurnGroupText } from "./render.js";
+import { splitsSurrogatePair } from "./utf16.js";
 
 export interface RestoreOptions {
   /**
@@ -98,19 +99,11 @@ function formatTurnGroupForRestore(
 function safeUtf16Slice(text: string, start: number, end: number): string {
   let s = Math.max(0, Math.min(text.length, start));
   let e = Math.max(s, Math.min(text.length, end));
-  if (s > 0 && s < text.length) {
-    const prev = text.charCodeAt(s - 1);
-    const curr = text.charCodeAt(s);
-    if (prev >= 0xd800 && prev <= 0xdbff && curr >= 0xdc00 && curr <= 0xdfff) {
-      s += 1;
-    }
+  if (s > 0 && s < text.length && splitsSurrogatePair(text, s)) {
+    s += 1;
   }
-  if (e > s && e < text.length) {
-    const last = text.charCodeAt(e - 1);
-    const next = text.charCodeAt(e);
-    if (last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-      e -= 1;
-    }
+  if (e > s && e < text.length && splitsSurrogatePair(text, e)) {
+    e -= 1;
   }
   return text.slice(s, e);
 }
