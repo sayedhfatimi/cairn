@@ -106,7 +106,7 @@ Refactor pass 1, public surface: additive exports for host harness plugins, name
 ### Core (`@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core`)
 
 - **Economics-aware Stage-1 observation masking (`src/core/compiler/masking.ts`, `src/core/ports/provider-adapter.ts`, `src/core/application/context-session.ts`):**
-  - Added optional `cacheWriteToReadRatio?: number` on `ProviderCapabilities` and `Stage1CacheEconomics` on `PlanStage1MaskOptions` / `CompactWorkingMaterialOptions`.
+  - Added optional `cacheWriteToReadRatio?: number` on `ProviderCapabilities` and `Stage1CacheEconomics` on `PlanStage1MaskInput` / `CompactWorkingMaterialOptions`.
   - `planStage1MaskBatch()` now computes post-mask `rewrittenSuffixTokens` (across multi-turn batches and unmasked sibling tool results in the earliest modified turn) and skips voluntary mid-task masking (`reason: "cache_write_unamortized"`) whenever `totalReclaimableTokens * expectedRemainingTurns <= rewrittenSuffixTokens * (cacheWriteToReadRatio - 1)` — eliminating net USD regressions on high cache-write-to-read models such as Anthropic Claude 5.x (25:1).
   - `prepareRequest()` automatically propagates `provider.capabilities.cacheWriteToReadRatio` into Stage-1 (`forceForOverflow: true` on hard `working_material_overflow`), avoids false escalation to Stage-2 LLM compaction when voluntary Stage-1 skips solely for `cache_write_unamortized`, and skips Stage-2 whenever forced Stage-1 resolves hard overflow.
   - Added codemode-safe restored-archive protection (`isRestoredArchiveOutput()`, broadened `isCairnRestoreToolName()`, `exemptToolNames`, `allowMaskingRestoreOutputs`) and shared counting helpers (`formatMaskPlaceholder()`, `formatEffectiveTurnForCounting()`).
