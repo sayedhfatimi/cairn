@@ -1280,6 +1280,11 @@ function foldSpanRestored(
       `SpanRestored task "${event.taskId}" does not match active task "${String(state.activeTaskId)}".`,
     );
   }
+  if (state.restoredSpans.some((r) => r.restoreId === event.restoreId)) {
+    throw new InvariantViolationError(
+      `Duplicate RestoreId "${event.restoreId}".`,
+    );
+  }
   assertNonEmptyString(event.content, "Restored span content");
   return {
     ...state,
