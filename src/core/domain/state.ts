@@ -288,7 +288,7 @@ function applyLessonAddition(
     epistemicStatus: "authoritative",
     sourceTaskId: params.sourceTaskId,
     ...(params.provenance !== undefined
-      ? { provenance: params.provenance }
+      ? { provenance: deepClone(params.provenance) }
       : {}),
     createdAt: params.timestamp,
     createdSeq: params.seq,
