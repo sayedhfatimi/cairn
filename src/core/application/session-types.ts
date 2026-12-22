@@ -38,6 +38,8 @@ import type { SessionStore } from "../ports/session-store.js";
 import type { SummarizationPort } from "../ports/summarization.js";
 import type { TokenCache } from "./token-cache.js";
 
+export type { ApproveProposalEdits } from "../compiler/governance.js";
+
 // Public option and result types of `ContextSession` (re-exported by context-session.ts).
 
 /** Ports and runtime dependencies shared by `ContextSession.open()` and `ContextSession.resume()`. */
@@ -136,13 +138,6 @@ export interface ProposeDistilledPinParams {
 export interface ProposeLessonOptions {
   readonly replacesLessonIds?: readonly LessonId[];
   readonly provenance?: Partial<PinProvenance>;
-}
-
-export interface ApproveProposalEdits {
-  readonly editedContent?: string;
-  readonly editedReason?: string;
-  readonly editedPinKind?: PinKind;
-  readonly replacesLessonIds?: readonly LessonId[];
 }
 
 export interface UnpinOptions {

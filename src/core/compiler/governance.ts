@@ -25,8 +25,12 @@ import {
 // governance operations (proposal approval, pin consolidation). The session keeps the
 // awaits (token counting, summarizer, governance port) and the commits.
 
-/** Edits a caller may apply when approving a proposal (`ApproveProposalEdits`). */
-export interface ProposalApprovalEdits {
+/**
+ * Edits a caller may apply when approving a proposal. Public type: the application layer
+ * re-exports it (`ContextSession.approveProposal`); it is declared here so the planning
+ * steps below use the same declaration rather than a copy.
+ */
+export interface ApproveProposalEdits {
   readonly editedContent?: string;
   readonly editedReason?: string;
   readonly editedPinKind?: PinKind;
@@ -53,7 +57,7 @@ export function requirePendingProposal(
 /** The lesson text an approval commits (whose tokens the session counts first). */
 export function approvedLessonContent(
   payload: LessonProposalPayload,
-  edits: ProposalApprovalEdits | undefined,
+  edits: ApproveProposalEdits | undefined,
 ): string {
   return edits?.editedContent ?? payload.content;
 }
@@ -61,7 +65,7 @@ export function approvedLessonContent(
 export interface PlanApprovedArtifactInput {
   readonly state: CanonicalSessionState;
   readonly proposal: Proposal;
-  readonly edits: ProposalApprovalEdits | undefined;
+  readonly edits: ApproveProposalEdits | undefined;
   readonly idGenerator: IdGenerator;
   /** Token count of `approvedLessonContent(...)`; required for a lesson proposal. */
   readonly lessonTokenCount?: number;
