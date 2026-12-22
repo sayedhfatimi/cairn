@@ -18,6 +18,7 @@ import {
   asSessionId,
   asToolCallId,
   asTurnId,
+  type LessonId,
   makeArchiveRef,
   type TurnId,
 } from "../../src/core/domain/ids.js";
@@ -661,5 +662,92 @@ describe("ContextSession driving interface", () => {
     expect(resumed.state.lessons.get(lessonId)).toEqual(
       session.state.lessons.get(lessonId),
     );
+  });
+
+  test("lesson events are built from copies: a caller mutating its arguments while the store is still writing leaves live state equal to replay", async () => {
+    // Fold happens before the store serialises; this store lets the caller act in between.
+    class PausingStore extends InMemorySessionStore {
+      beforeNextAppend: (() => void) | undefined;
+      override async appendEvents(
+        ...args: Parameters<InMemorySessionStore["appendEvents"]>
+      ): Promise<void> {
+        const hook = this.beforeNextAppend;
+        this.beforeNextAppend = undefined;
+        hook?.();
+        await new Promise((wake) => setTimeout(wake, 20));
+        return super.appendEvents(...args);
+      }
+    }
+    const store = new PausingStore();
+    const provider = new MockProviderAdapter();
+    const summarizer = new DeterministicSummarizer();
+    const clock = new ManualClock(1_000);
+    const sessionId = asSessionId("sess-lesson-in-flight");
+    const session = await ContextSession.open({
+      sessionId,
+      store,
+      provider,
+      summarizer,
+      clock,
+      idGenerator: createSequentialIdGenerator(),
+    });
+    const l1 = await session.addLesson("Lesson one");
+    const l2 = await session.addLesson("Lesson two");
+
+    // addLesson: provenance and replacesLessonIds.
+    const provenance: { sourceTurnId?: TurnId } = {
+      sourceTurnId: asTurnId("u1"),
+    };
+    const replaces: LessonId[] = [l1];
+    store.beforeNextAppend = () => {
+      provenance.sourceTurnId = asTurnId("u2");
+      replaces[0] = l2;
+    };
+    const l3 = await session.addLesson("Lesson three", {
+      provenance,
+      replacesLessonIds: replaces,
+    });
+
+    // proposeLesson: the payload's replacesLessonIds.
+    const proposed: LessonId[] = [l2];
+    store.beforeNextAppend = () => {
+      proposed[0] = l3;
+    };
+    const propA = await session.proposeLesson("Lesson four", {
+      replacesLessonIds: proposed,
+    });
+    await session.approveProposal(propA);
+
+    // approveProposal: the edits' replacesLessonIds.
+    const propB = await session.proposeLesson("Lesson five");
+    const edited: LessonId[] = [l3];
+    store.beforeNextAppend = () => {
+      edited[0] = l1;
+    };
+    await session.approveProposal(propB, { replacesLessonIds: edited });
+
+    expect(session.state.lessons.get(l3)?.provenance).toEqual({
+      sourceTurnId: asTurnId("u1"),
+    });
+    expect(
+      [...session.state.lessons.values()].map((l) => [l.lessonId, l.status]),
+    ).toEqual([
+      [l1, "replaced"],
+      [l2, "replaced"],
+      [l3, "replaced"],
+      [expect.any(String), "active"],
+      [expect.any(String), "active"],
+    ]);
+    const resumed = await ContextSession.resume({
+      sessionId,
+      store,
+      provider,
+      summarizer,
+      clock,
+      idGenerator: createSequentialIdGenerator(100),
+    });
+    expect([...resumed.state.lessons.values()]).toEqual([
+      ...session.state.lessons.values(),
+    ]);
   });
 });
