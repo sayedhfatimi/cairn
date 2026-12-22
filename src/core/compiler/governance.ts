@@ -25,11 +25,9 @@ import {
 // governance operations (proposal approval, pin consolidation). The session keeps the
 // awaits (token counting, summarizer, governance port) and the commits.
 
-/**
- * Edits a caller may apply when approving a proposal. Public type: the application layer
- * re-exports it (`ContextSession.approveProposal`); it is declared here so the planning
- * steps below use the same declaration rather than a copy.
- */
+// Public type, re-exported by application/session-types.ts. Declared here so the planning
+// steps below share the public declaration instead of keeping a copy that could drift.
+/** Edits a caller may apply when approving a proposal with `ContextSession.approveProposal`. */
 export interface ApproveProposalEdits {
   readonly editedContent?: string;
   readonly editedReason?: string;
