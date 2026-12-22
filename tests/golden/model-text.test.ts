@@ -758,7 +758,22 @@ let completenessSelected = false;
 
 afterAll(() => {
   if (!completenessSelected || UPDATE_GOLDENS) return;
-  expect([...visited].sort()).toEqual(Object.keys(expectedAll ?? {}).sort());
+  const committed = Object.keys(expectedAll ?? {});
+  const neverAsserted = committed.filter((key) => !visited.has(key)).sort();
+  const notInFixture = [...visited].filter((key) => !committed.includes(key));
+  const problems = [
+    ...(neverAsserted.length > 0
+      ? [`model-text.json keys never asserted: ${neverAsserted.join(", ")}`]
+      : []),
+    ...(notInFixture.length > 0
+      ? [
+          `asserted keys missing from model-text.json: ${notInFixture.sort().join(", ")}`,
+        ]
+      : []),
+  ];
+  if (problems.length > 0) {
+    throw new Error(`golden fixture completeness: ${problems.join("; ")}`);
+  }
 });
 
 describe("golden: fixture completeness", () => {
