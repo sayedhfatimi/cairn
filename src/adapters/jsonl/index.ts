@@ -366,6 +366,39 @@ async function releaseLockFile(
   }
 }
 
+/** Reads a session file's text; `undefined` when the file does not exist. */
+async function readSessionText(filePath: string): Promise<string | undefined> {
+  try {
+    return await readFile(filePath, "utf8");
+  } catch (err) {
+    if (errnoCode(err) === "ENOENT") {
+      return undefined;
+    }
+    throw err;
+  }
+}
+
+/**
+ * True when the text's last line is unterminated (no trailing newline) and does not parse
+ * as JSON: what an unlocked reader sees while an append is mid-write, and also what a
+ * crash mid-write leaves behind.
+ */
+function endsWithPartialLine(text: string): boolean {
+  if (text.endsWith("\n")) {
+    return false;
+  }
+  const lastLine = text.slice(text.lastIndexOf("\n") + 1).trim();
+  if (lastLine.length === 0) {
+    return false;
+  }
+  try {
+    JSON.parse(lastLine);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 /** A session file as read from disk. */
 interface JsonlSessionFile {
   readonly hasHeader: boolean;
@@ -577,22 +610,20 @@ export class JsonlSessionStore implements SessionStore {
 
   private async readSessionFile(
     sessionId: SessionId,
+    read?: { readonly text: string | undefined },
   ): Promise<JsonlSessionFile> {
+    // Decodes `read.text` when the caller has already read the file (`undefined` text:
+    // the file does not exist); otherwise reads it first.
     const filePath = this.sessionFilePath(sessionId);
-    let raw: string;
-    try {
-      raw = await readFile(filePath, "utf8");
-    } catch (err) {
-      const code = errnoCode(err);
-      if (code === "ENOENT") {
-        return {
-          hasHeader: false,
-          events: [],
-          hadTruncatedTail: false,
-          endsWithNewline: true,
-        };
-      }
-      throw err;
+    const raw =
+      read !== undefined ? read.text : await readSessionText(filePath);
+    if (raw === undefined) {
+      return {
+        hasHeader: false,
+        events: [],
+        hadTruncatedTail: false,
+        endsWithNewline: true,
+      };
     }
 
     const endsWithNewline = raw.length === 0 || raw.endsWith("\n");
@@ -668,7 +699,31 @@ export class JsonlSessionStore implements SessionStore {
     sessionId: SessionId,
     options?: LoadEventsOptions,
   ): Promise<readonly CanonicalEvent[]> {
-    const { events } = await this.readSessionFile(sessionId);
+    // Reads without the lock. If the last line is unterminated and unparseable, an append
+    // may be mid-write (in this or another process), so the file is read again under the
+    // advisory lock, which the appender holds until its line is complete; that read is then
+    // judged as any other (a partial tail still there is crash debris: strict throws,
+    // recovery drops it). If the lock cannot be taken, the first read is judged instead,
+    // never a lock error.
+    const filePath = this.sessionFilePath(sessionId);
+    let read: { readonly text: string | undefined } = {
+      text: await readSessionText(filePath),
+    };
+    if (read.text !== undefined && endsWithPartialLine(read.text)) {
+      let locked = false;
+      try {
+        read = await this.withFileLock(filePath, async () => {
+          locked = true;
+          return { text: await readSessionText(filePath) };
+        });
+      } catch (err) {
+        if (locked) {
+          throw err;
+        }
+        // Lock not taken (timeout or a lock-file error): keep the first read.
+      }
+    }
+    const { events } = await this.readSessionFile(sessionId, read);
     const afterSeq = options?.afterSeq;
     if (afterSeq !== undefined) {
       return events.filter((e) => e.seq > afterSeq);
