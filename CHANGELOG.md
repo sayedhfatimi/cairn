@@ -2,6 +2,20 @@
 
 All notable changes to `@sayedhfatimi/cairn` are documented in this file.
 
+## 0.9.3 (2026-12-22)
+
+### Core (`@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core`)
+
+- **Fix: `supersedePin` keeps a caller-supplied `provenance.excerptRange`** on the `PinSuperseded` event and the new pin, as `pin()` and `proposePin` already did. Persisted events gain `excerptRange` only when a caller supplies one.
+
+### Docs
+
+- Corrected the type name in the 0.6.0 notes: `PlanStage1MaskOptions` → `PlanStage1MaskInput`.
+
+### Tests
+
+- The golden model-text completeness check no longer depends on test order, and a failure names the missing keys.
+
 ## 0.9.2 (2026-12-22)
 
 ### Adapters (`@sayedhfatimi/cairn/adapters/jsonl`)
