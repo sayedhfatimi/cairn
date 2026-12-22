@@ -6,8 +6,10 @@ import { join } from "node:path";
 /**
  * Deterministic interleavings for the JSONL `.lock.reclaim` guard (tracker B1): a peer
  * process is simulated by a one-shot hook that rewrites the guard file just before the
- * store's next filesystem call on it. `node:fs/promises` is replaced by a passthrough
- * whose hook is inactive unless a test arms it, so other test files are unaffected.
+ * store's next filesystem call on it. The same hook simulates an append finishing between
+ * an unlocked `loadEvents` read and its locked re-read (tracker B14). `node:fs/promises`
+ * is replaced by a passthrough whose hook is inactive unless a test arms it, so other
+ * test files are unaffected.
  */
 const real = { ...realFs };
 
@@ -40,7 +42,9 @@ mock.module("node:fs/promises", () => ({
 }));
 
 const { JsonlSessionStore } = await import("../../src/adapters/jsonl/index.js");
-const { asSessionId } = await import("../../src/core/index.js");
+const { asSessionId, InvariantViolationError } = await import(
+  "../../src/core/index.js"
+);
 
 const tempDirs: string[] = [];
 const OLD = new Date(Date.now() - 3_600_000);
@@ -257,5 +261,142 @@ describe("JsonlSessionStore .lock.reclaim races (tracker B1)", () => {
       "s.jsonl",
       "s.jsonl.lock.reclaim.tmp.123.abcdefgh",
     ]);
+  });
+});
+
+describe("JsonlSessionStore loadEvents against an in-flight append (tracker B14)", () => {
+  const HEADER = JSON.stringify({ cairnFormatVersion: 1, sessionId: "s" });
+  const E1 = JSON.stringify(fakeEvent(1));
+  const E2 = JSON.stringify(fakeEvent(2));
+  const PEER_LOCK = JSON.stringify({
+    pid: 1,
+    token: "writer-token",
+    createdAt: 1,
+  });
+
+  /** A session file whose last line is the first half of event 2, unterminated. */
+  async function midAppendDir(): Promise<{
+    dir: string;
+    file: string;
+    lockPath: string;
+  }> {
+    const dir = await real.mkdtemp(join(tmpdir(), "cairn-partial-tail-"));
+    tempDirs.push(dir);
+    const file = join(dir, "s.jsonl");
+    await real.writeFile(file, `${HEADER}\n${E1}\n${E2.slice(0, 20)}`, "utf8");
+    return { dir, file, lockPath: `${file}.lock` };
+  }
+
+  test("a partial last line seen without the lock is re-read under it once the writer finishes", async () => {
+    const { dir, file, lockPath } = await midAppendDir();
+    // After the store's first (unlocked) read, the writer completes the line and unlocks.
+    const writer = { fired: 0 };
+    hook = async (op, path, phase) => {
+      if (
+        phase === "after" &&
+        writer.fired === 0 &&
+        op === "readFile" &&
+        path === file
+      ) {
+        writer.fired += 1;
+        await real.appendFile(file, `${E2.slice(20)}\n`, "utf8");
+        await real.unlink(lockPath);
+      }
+    };
+    for (const recoverTruncatedTail of [false, true]) {
+      writer.fired = 0;
+      await real.writeFile(
+        file,
+        `${HEADER}\n${E1}\n${E2.slice(0, 20)}`,
+        "utf8",
+      );
+      // The writer holds the lock while its append is in flight.
+      await real.writeFile(lockPath, PEER_LOCK, "utf8");
+      const store = new JsonlSessionStore({
+        directory: dir,
+        recoverTruncatedTail,
+        lockMaxRetries: 200,
+        lockRetryDelayMs: 1,
+      });
+      expect(await store.loadEvents(asSessionId("s"))).toEqual([
+        fakeEvent(1),
+        fakeEvent(2),
+      ]);
+      expect(writer.fired).toBe(1);
+      expect(await real.readdir(dir)).toEqual(["s.jsonl"]);
+    }
+  });
+
+  test("a partial last line still there under the lock follows today's rules", async () => {
+    const { dir, file } = await midAppendDir();
+    const strict = new JsonlSessionStore({ directory: dir });
+    const recovering = new JsonlSessionStore({
+      directory: dir,
+      recoverTruncatedTail: true,
+    });
+    await expect(strict.loadEvents(asSessionId("s"))).rejects.toThrow(
+      `Corrupt JSONL event on line 3 of "${file}".`,
+    );
+    expect(await recovering.loadEvents(asSessionId("s"))).toEqual([
+      fakeEvent(1),
+    ]);
+    expect(await real.readdir(dir)).toEqual(["s.jsonl"]);
+  });
+
+  test("when the lock cannot be taken, the first read is judged by today's rules, never a lock timeout", async () => {
+    const { dir, file, lockPath } = await midAppendDir();
+    // A fresh lock that is never released (e.g. a crashed writer, not yet stale).
+    await real.writeFile(lockPath, PEER_LOCK, "utf8");
+    const options = {
+      directory: dir,
+      lockMaxRetries: 2,
+      lockRetryDelayMs: 1,
+      lockStaleMs: 60_000,
+    };
+    const strict = new JsonlSessionStore(options);
+    const recovering = new JsonlSessionStore({
+      ...options,
+      recoverTruncatedTail: true,
+    });
+    await expect(strict.loadEvents(asSessionId("s"))).rejects.toThrow(
+      new InvariantViolationError(
+        `Corrupt JSONL event on line 3 of "${file}".`,
+      ),
+    );
+    expect(await recovering.loadEvents(asSessionId("s"))).toEqual([
+      fakeEvent(1),
+    ]);
+    expect(await real.readFile(lockPath, "utf8")).toBe(PEER_LOCK);
+    expect((await real.readdir(dir)).sort()).toEqual([
+      "s.jsonl",
+      "s.jsonl.lock",
+    ]);
+  });
+
+  test("a complete or newline-terminated last line is read without the lock", async () => {
+    const dir = await real.mkdtemp(join(tmpdir(), "cairn-partial-tail-"));
+    tempDirs.push(dir);
+    const file = join(dir, "s.jsonl");
+    const lockPath = `${file}.lock`;
+    await real.writeFile(lockPath, PEER_LOCK, "utf8");
+    // Any lock attempt would wait out the held lock (about 60 s) and fail the test timeout.
+    const store = new JsonlSessionStore({
+      directory: dir,
+      lockMaxRetries: 60_000,
+      lockRetryDelayMs: 1,
+      lockStaleMs: 600_000,
+    });
+    for (const text of [
+      `${HEADER}\n${E1}\n${E2}\n`,
+      `${HEADER}\n${E1}\n${E2}`,
+      `${HEADER}\n${E1}\n${E2}\n   `,
+    ]) {
+      await real.writeFile(file, text, "utf8");
+      expect(await store.loadEvents(asSessionId("s"))).toEqual([
+        fakeEvent(1),
+        fakeEvent(2),
+      ]);
+    }
+    expect(await real.readFile(lockPath, "utf8")).toBe(PEER_LOCK);
   });
 });
