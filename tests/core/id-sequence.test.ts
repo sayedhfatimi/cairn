@@ -12,8 +12,11 @@ import { runIdSequenceScript } from "./__fixtures__/id-sequence-script.js";
  * This runs a fixed command script through every `ContextSession` path that generates ids
  * and pins (a) every generated id per event, inline, and (b) the whole event log, byte for
  * byte, against a fixture written by the base code (`54a93c4`, cairn 0.9.0).
+ * One deliberate change since: cairn 0.9.3 made `supersedePin` keep the caller's
+ * `provenance.excerptRange`, so the script's `PinSuperseded` event now carries it.
  *
- * Set `CAIRN_UPDATE_ID_SEQUENCE=1` to rewrite the fixture (only ever against the base).
+ * Set `CAIRN_UPDATE_ID_SEQUENCE=1` to rewrite the fixture (only for a deliberate behaviour
+ * change; then run `biome format --write` on it so only the changed lines differ).
  */
 const FIXTURE = join(
   import.meta.dir,

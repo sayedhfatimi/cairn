@@ -13,12 +13,14 @@ import {
   ConcurrencyConflictError,
   LessonCapExceededError,
 } from "../../src/core/domain/errors.js";
+import type { PinSupersededEvent } from "../../src/core/domain/events.js";
 import {
   asSessionId,
   asToolCallId,
   asTurnId,
   makeArchiveRef,
 } from "../../src/core/domain/ids.js";
+import { restoreStateFromSnapshot } from "../../src/core/domain/snapshot.js";
 import type { HarnessHeader } from "../../src/core/domain/types.js";
 import { createSequentialIdGenerator } from "../../src/core/ports/runtime.js";
 
@@ -520,5 +522,103 @@ describe("ContextSession driving interface", () => {
     expect(session.inspect().maskBatchCount).toBe(1);
     expect(session.inspect().compactionCount).toBe(0);
     expect(summarizer.calls.length).toBe(0);
+  });
+
+  test("supersedePin keeps a caller-supplied excerptRange through the event, replay and a snapshot reload", async () => {
+    const store = new InMemorySessionStore();
+    const provider = new MockProviderAdapter();
+    const summarizer = new DeterministicSummarizer();
+    const clock = new ManualClock(1_000);
+    const sessionId = asSessionId("sess-supersede-range");
+    const excerptRange = { start: 3, end: 9 };
+
+    const session = await ContextSession.open({
+      sessionId,
+      store,
+      provider,
+      summarizer,
+      clock,
+      idGenerator: createSequentialIdGenerator(),
+    });
+    const oldPinId = await session.pin({
+      kind: "verbatim",
+      content: "tick_size is 0.01",
+    });
+    const newPinId = await session.supersedePin(oldPinId, {
+      kind: "verbatim",
+      content: "tick_size is 0.05",
+      provenance: {
+        sourceTurnId: asTurnId("u-range"),
+        toolCallId: asToolCallId("tc-range"),
+        excerptRange,
+      },
+      reason: "tick size changed",
+    });
+
+    // Persisted event carries the range.
+    const events = await store.loadEvents(sessionId);
+    const superseded = events.find(
+      (e): e is PinSupersededEvent => e.type === "PinSuperseded",
+    );
+    expect(superseded?.provenance.excerptRange).toEqual(excerptRange);
+
+    // Live state: the new pin carries it.
+    const sourceTaskId = session.state.activeTaskId;
+    if (sourceTaskId === null) throw new Error("expected an active task");
+    expect(session.state.pins.get(newPinId)?.provenance).toEqual({
+      sourceTaskId,
+      sourceTurnId: asTurnId("u-range"),
+      toolCallId: asToolCallId("tc-range"),
+      excerptRange,
+    });
+
+    // Replay only (no snapshot saved yet).
+    expect(await store.loadSnapshot(sessionId)).toBeNull();
+    const replayed = await ContextSession.resume({
+      sessionId,
+      store,
+      provider,
+      summarizer,
+      clock,
+      idGenerator: createSequentialIdGenerator(100),
+    });
+    expect(replayed.state.pins.get(newPinId)?.provenance.excerptRange).toEqual(
+      excerptRange,
+    );
+
+    // Snapshot reload: restore from a JSON round-trip of the saved snapshot, and resume
+    // through the store (which now loads that snapshot with no tail events to fold).
+    const snapshot = await session.saveSnapshot();
+    if (snapshot === null) throw new Error("snapshot unsupported");
+    const restored = restoreStateFromSnapshot(
+      JSON.parse(JSON.stringify(snapshot)),
+    );
+    expect(restored.pins.get(newPinId)?.provenance.excerptRange).toEqual(
+      excerptRange,
+    );
+    const fromSnapshot = await ContextSession.resume({
+      sessionId,
+      store,
+      provider,
+      summarizer,
+      clock,
+      idGenerator: createSequentialIdGenerator(200),
+    });
+    expect(fromSnapshot.state.lastSeq).toBe(snapshot.seq);
+    expect(
+      fromSnapshot.state.pins.get(newPinId)?.provenance.excerptRange,
+    ).toEqual(excerptRange);
+
+    // Without a caller range the event stays as before: no excerptRange key at all.
+    const thirdPinId = await session.supersedePin(newPinId, {
+      kind: "verbatim",
+      content: "tick_size is 0.10",
+    });
+    const latest = (await store.loadEvents(sessionId)).find(
+      (e): e is PinSupersededEvent =>
+        e.type === "PinSuperseded" && e.newPinId === thirdPinId,
+    );
+    expect(latest).toBeDefined();
+    expect(Object.hasOwn(latest?.provenance ?? {}, "excerptRange")).toBe(false);
   });
 });
