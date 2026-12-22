@@ -2,6 +2,16 @@
 
 All notable changes to `@sayedhfatimi/cairn` are documented in this file.
 
+## 0.9.2 (2026-12-22)
+
+### Adapters (`@sayedhfatimi/cairn/adapters/jsonl`)
+
+- **Fix: a leftover `.lock.reclaim` guard no longer wedges the JSONL store.** A process that crashed between creating the stale-lock reclaim guard and removing it (or whose guard `close()` failed) left `<file>.lock.reclaim` behind for good; every later append and snapshot then timed out with "Timed out acquiring JSONL advisory lock" until the file was deleted by hand.
+  - A guard older than `lockStaleMs` is now treated as abandoned: it is captured under a private temp name, its age is judged on the captured file (a fresh guard captured by mistake is linked back), and the stale-lock reclaim proceeds.
+  - A fresh guard (another process is reclaiming) is waited for with `lockRetryDelayMs` instead of a zero-delay spin; the guard carries the holder's token, and a guard that still carries our token is adopted or cleaned up.
+  - On the stale-lock path only, the guard holder pauses `min(50 ms, lockStaleMs / 4)` before re-checking the lock, so a peer's in-flight mistaken capture lands first. This is a lease heuristic, as the lock itself is: a holder stalled for `lockStaleMs` or longer can still lose its lock, which only OS file locks would close.
+  - `lockStaleMs <= 0` still disables stale reclaim; the free-lock and contended-lock paths are unchanged. No new option or export; a crash can leave a short-lived `<guard>.tmp.<pid>.<rand>` file, which blocks nothing.
+
 ## 0.9.1 (2026-12-21)
 
 Refactor pass 1, internals (domain, compiler/application, adapters). No public API change: the runtime and type-level export lists of all 10 entry points are identical to 0.9.0, and model-visible text, wire bytes, persisted formats, error messages and id order are unchanged (pinned by golden and characterisation tests generated from 0.9.0).
