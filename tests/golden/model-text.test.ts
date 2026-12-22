@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import {
   DeterministicSummarizer,
   InMemorySessionStore,
@@ -748,10 +748,21 @@ describe("golden: exact comparison helper", () => {
   });
 });
 
+/**
+ * Fixture completeness: every committed key must have been asserted. `bun test --randomize`
+ * may run the named test below before the others, so the check itself runs in this
+ * file-level `afterAll`, once every test in the file has finished. The named test only
+ * switches it on, so a `-t` filter that leaves it out skips the check, as before.
+ */
+let completenessSelected = false;
+
+afterAll(() => {
+  if (!completenessSelected || UPDATE_GOLDENS) return;
+  expect([...visited].sort()).toEqual(Object.keys(expectedAll ?? {}).sort());
+});
+
 describe("golden: fixture completeness", () => {
-  // Runs last (bun runs a file's tests in order): every committed key must have been asserted.
   test("every model-text.json key is asserted by this file", () => {
-    if (UPDATE_GOLDENS) return;
-    expect([...visited].sort()).toEqual(Object.keys(expectedAll ?? {}).sort());
+    completenessSelected = true;
   });
 });
