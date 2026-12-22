@@ -707,4 +707,47 @@ describe("CanonicalSessionState fold() & event sequence invariants", () => {
     const replayed = foldAll(events);
     expect(replayed).toEqual(state);
   });
+
+  test("rejects a SpanRestored whose restoreId was already restored", () => {
+    const restored = foldAll([
+      openEvent(),
+      {
+        eventId: asEventId("ev-2"),
+        seq: 2,
+        timestamp: 2_000,
+        schemaVersion: 1,
+        type: "TaskStarted",
+        taskId: TASK_1,
+      },
+      {
+        eventId: asEventId("ev-3"),
+        seq: 3,
+        timestamp: 3_000,
+        schemaVersion: 1,
+        type: "SpanRestored",
+        restoreId: asRestoreId("rest-1"),
+        taskId: TASK_1,
+        archiveRef: makeArchiveRef(SESSION, TASK_2),
+        sourceTaskId: TASK_2,
+        turnIds: [],
+        content: "First restore",
+      },
+    ]);
+
+    expect(() =>
+      fold(restored, {
+        eventId: asEventId("ev-4"),
+        seq: 4,
+        timestamp: 4_000,
+        schemaVersion: 1,
+        type: "SpanRestored",
+        restoreId: asRestoreId("rest-1"),
+        taskId: TASK_1,
+        archiveRef: makeArchiveRef(SESSION, TASK_2),
+        sourceTaskId: TASK_2,
+        turnIds: [],
+        content: "Second restore",
+      }),
+    ).toThrow(new InvariantViolationError('Duplicate RestoreId "rest-1".'));
+  });
 });
