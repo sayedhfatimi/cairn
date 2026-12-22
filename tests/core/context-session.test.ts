@@ -749,5 +749,8 @@ describe("ContextSession driving interface", () => {
     expect([...resumed.state.lessons.values()]).toEqual([
       ...session.state.lessons.values(),
     ]);
+    expect([...resumed.state.proposals.values()]).toEqual([
+      ...session.state.proposals.values(),
+    ]);
   });
 });
