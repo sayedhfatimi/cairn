@@ -114,7 +114,9 @@ export function planApprovedArtifact(
       ...(edits?.editedContent !== undefined
         ? { editedContent: edits.editedContent }
         : {}),
-      ...(replacesLessonIds !== undefined ? { replacesLessonIds } : {}),
+      ...(replacesLessonIds !== undefined
+        ? { replacesLessonIds: [...replacesLessonIds] }
+        : {}),
     };
   }
   return {

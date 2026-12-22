@@ -45,6 +45,7 @@ import {
   SESSION_SOURCE_TASK_ID,
 } from "../compiler/source-task.js";
 import { type BudgetConfig, DEFAULT_BUDGET_CONFIG } from "../domain/budget.js";
+import { deepClone } from "../domain/clone.js";
 import type { HandoffBundle, PinProvenance } from "../domain/entities.js";
 import { InvariantViolationError } from "../domain/errors.js";
 import type { BaseCanonicalEvent, CanonicalEvent } from "../domain/events.js";
@@ -844,7 +845,7 @@ export class ContextSession<TWireRequest = unknown> {
           kind: "lesson",
           content,
           ...(options?.replacesLessonIds !== undefined
-            ? { replacesLessonIds: options.replacesLessonIds }
+            ? { replacesLessonIds: [...options.replacesLessonIds] }
             : {}),
         },
         provenance: buildSourceProvenance(createdTaskId, options?.provenance),
@@ -1024,10 +1025,10 @@ export class ContextSession<TWireRequest = unknown> {
         tokenCount,
         sourceTaskId: this.currentSourceTaskId(),
         ...(options?.provenance !== undefined
-          ? { provenance: options.provenance }
+          ? { provenance: deepClone(options.provenance) }
           : {}),
         ...(options?.replacesLessonIds !== undefined
-          ? { replacesLessonIds: options.replacesLessonIds }
+          ? { replacesLessonIds: [...options.replacesLessonIds] }
           : {}),
       };
       await this.commitEventsUnlocked([event]);
