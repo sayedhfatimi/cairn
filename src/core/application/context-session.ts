@@ -194,21 +194,18 @@ function buildSourceProvenance(
 
 /**
  * Pin provenance: `buildSourceProvenance` plus the caller's `toolCallId` and
- * `excerptRange`. `supersedePin` passes `omitExcerptRange` because it has never recorded
- * the range (tracked separately as a bug; kept here so the refactor changes nothing).
+ * `excerptRange`.
  */
 function buildPinProvenance(
   defaultTaskId: TaskId,
   provenance: PinProvenanceInput | undefined,
-  options: { readonly omitExcerptRange?: boolean } = {},
 ): PinProvenance {
   return {
     ...buildSourceProvenance(defaultTaskId, provenance),
     ...(provenance?.toolCallId !== undefined
       ? { toolCallId: provenance.toolCallId }
       : {}),
-    ...(options.omitExcerptRange !== true &&
-    provenance?.excerptRange !== undefined
+    ...(provenance?.excerptRange !== undefined
       ? { excerptRange: provenance.excerptRange }
       : {}),
   };
@@ -969,9 +966,7 @@ export class ContextSession<TWireRequest = unknown> {
         newPinId,
         newPinKind: replacement.kind,
         newContent: replacement.content,
-        provenance: buildPinProvenance(createdTaskId, replacement.provenance, {
-          omitExcerptRange: true,
-        }),
+        provenance: buildPinProvenance(createdTaskId, replacement.provenance),
         createdTaskId,
         ...(replacement.reason !== undefined
           ? { reason: replacement.reason }

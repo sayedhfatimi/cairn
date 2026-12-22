@@ -442,7 +442,11 @@
     "provenance": {
       "sourceTaskId": "task-1",
       "sourceTurnId": "a-1",
-      "toolCallId": "tc-2"
+      "toolCallId": "tc-2",
+      "excerptRange": {
+        "start": 1,
+        "end": 2
+      }
     },
     "createdTaskId": "task-1",
     "reason": "status moved",
