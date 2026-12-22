@@ -289,22 +289,31 @@ describe("JsonlSessionStore loadEvents against an in-flight append (tracker B14)
 
   test("a partial last line seen without the lock is re-read under it once the writer finishes", async () => {
     const { dir, file, lockPath } = await midAppendDir();
-    // After the store's first (unlocked) read, the writer completes the line and unlocks.
-    const writer = { fired: 0 };
+    // After the store's first (unlocked) read, the writer completes the line but keeps its
+    // lock for a while longer; the store's second read must wait for it and hold the lock.
+    const reads: { lockAtRead: string | undefined }[] = [];
+    let release: Promise<void> = Promise.resolve();
     hook = async (op, path, phase) => {
-      if (
-        phase === "after" &&
-        writer.fired === 0 &&
-        op === "readFile" &&
-        path === file
-      ) {
-        writer.fired += 1;
+      if (op !== "readFile" || path !== file) {
+        return;
+      }
+      if (phase === "before") {
+        reads.push({
+          lockAtRead: await real
+            .readFile(lockPath, "utf8")
+            .catch(() => undefined),
+        });
+      } else if (reads.length === 1) {
         await real.appendFile(file, `${E2.slice(20)}\n`, "utf8");
-        await real.unlink(lockPath);
+        release = new Promise((done) => {
+          setTimeout(() => {
+            void real.unlink(lockPath).then(done);
+          }, 30);
+        });
       }
     };
     for (const recoverTruncatedTail of [false, true]) {
-      writer.fired = 0;
+      reads.length = 0;
       await real.writeFile(
         file,
         `${HEADER}\n${E1}\n${E2.slice(0, 20)}`,
@@ -315,14 +324,24 @@ describe("JsonlSessionStore loadEvents against an in-flight append (tracker B14)
       const store = new JsonlSessionStore({
         directory: dir,
         recoverTruncatedTail,
-        lockMaxRetries: 200,
+        lockMaxRetries: 1_000,
         lockRetryDelayMs: 1,
       });
       expect(await store.loadEvents(asSessionId("s"))).toEqual([
         fakeEvent(1),
         fakeEvent(2),
       ]);
-      expect(writer.fired).toBe(1);
+      await release;
+      expect(reads).toHaveLength(2);
+      // First read: unlocked, while the writer held its lock.
+      expect(reads[0]?.lockAtRead).toBe(PEER_LOCK);
+      // Second read: under the store's own lock, taken after the writer released its own.
+      const owner = JSON.parse(reads[1]?.lockAtRead ?? "null") as {
+        pid?: number;
+        token?: string;
+      } | null;
+      expect(owner?.pid).toBe(process.pid);
+      expect(owner?.token).not.toBe("writer-token");
       expect(await real.readdir(dir)).toEqual(["s.jsonl"]);
     }
   });
