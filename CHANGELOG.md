@@ -2,6 +2,20 @@
 
 All notable changes to `@sayedhfatimi/cairn` are documented in this file.
 
+## 0.9.4 (2026-12-22)
+
+### Adapters (`@sayedhfatimi/cairn/adapters/jsonl`)
+
+- **Fix: `loadEvents` could throw `Corrupt JSONL event` when it read while another process was appending.** When the last line is half-written it now re-reads under the file lock and applies the strict and `recoverTruncatedTail` rules to that read, falling back to today's handling if the lock can't be taken.
+  - After a crash that left both a half-written line and a fresh lock, each read now waits for the lock timeout until the lock goes stale.
+  - A reader can briefly hold the lock, so a writer with `lockMaxRetries: 0` can time out against it.
+
+### Core (`@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core`)
+
+- **Fix: lesson events and state are built from copies of the caller's `provenance` and `replacesLessonIds`** (`addLesson`, `proposeLesson`, `approveProposal` edits). Before, changing them while a write was in flight could leave a log that `resume` refused to replay.
+- **Changed: a `SpanRestored` whose `restoreId` is already in the log is rejected**, as duplicate batch and compaction ids already were. A host that restarts `createSequentialIdGenerator` on resume could have written such a log, and a full replay of it now fails.
+- Internal: `ApproveProposalEdits` is declared once (no public change).
+
 ## 0.9.3 (2026-12-22)
 
 ### Core (`@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core`)
