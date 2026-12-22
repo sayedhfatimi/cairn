@@ -19,6 +19,7 @@ import {
   asToolCallId,
   asTurnId,
   makeArchiveRef,
+  type TurnId,
 } from "../../src/core/domain/ids.js";
 import { restoreStateFromSnapshot } from "../../src/core/domain/snapshot.js";
 import type { HarnessHeader } from "../../src/core/domain/types.js";
@@ -620,5 +621,45 @@ describe("ContextSession driving interface", () => {
     );
     expect(latest).toBeDefined();
     expect(Object.hasOwn(latest?.provenance ?? {}, "excerptRange")).toBe(false);
+  });
+
+  test("addLesson copies the caller's provenance: mutating it afterwards leaves state and replay unchanged", async () => {
+    const store = new InMemorySessionStore();
+    const provider = new MockProviderAdapter();
+    const summarizer = new DeterministicSummarizer();
+    const clock = new ManualClock(1_000);
+    const sessionId = asSessionId("sess-lesson-provenance");
+
+    const session = await ContextSession.open({
+      sessionId,
+      store,
+      provider,
+      summarizer,
+      clock,
+      idGenerator: createSequentialIdGenerator(),
+    });
+    const provenance: { sourceTurnId?: TurnId } = {
+      sourceTurnId: asTurnId("u1"),
+    };
+    const lessonId = await session.addLesson("Prefer bun over npm", {
+      provenance,
+    });
+
+    provenance.sourceTurnId = asTurnId("u-mutated");
+
+    expect(session.state.lessons.get(lessonId)?.provenance).toEqual({
+      sourceTurnId: asTurnId("u1"),
+    });
+    const resumed = await ContextSession.resume({
+      sessionId,
+      store,
+      provider,
+      summarizer,
+      clock,
+      idGenerator: createSequentialIdGenerator(100),
+    });
+    expect(resumed.state.lessons.get(lessonId)).toEqual(
+      session.state.lessons.get(lessonId),
+    );
   });
 });
