@@ -67,6 +67,40 @@ export interface BaseFetchSummarizerOptions extends SummarizerBudgetOptions {
 export interface AnthropicSummarizerOptions extends BaseFetchSummarizerOptions {
   readonly apiKey: string;
   readonly anthropicVersion?: string;
+  /**
+   * `output_config.effort` sent with every request. Defaults to `"low"` for models that
+   * accept the parameter (Claude Fable and Mythos, Opus 4.5 and later, Sonnet 4.6 and
+   * later, Haiku 5.5 and later) and to nothing for any other model id, which may reject
+   * it; `false` never sends it.
+   */
+  readonly effort?: "low" | "medium" | "high" | "xhigh" | "max" | false;
+}
+
+/** `"major.minor"` per Claude family from which a model accepts `output_config.effort`. */
+const EFFORT_SINCE: Readonly<Record<string, readonly [number, number]>> = {
+  fable: [0, 0],
+  mythos: [0, 0],
+  opus: [4, 5],
+  sonnet: [4, 6],
+  haiku: [5, 5],
+};
+
+/**
+ * Whether a model id names a Claude model that accepts `output_config.effort`. Reads
+ * `claude-<family>-<major>[-<minor>]` anywhere in the id (platform prefixes and date
+ * suffixes allowed); an id it cannot read gets `false`, so nothing is sent.
+ */
+function acceptsEffort(modelId: string): boolean {
+  const match =
+    /claude-(fable|mythos|opus|sonnet|haiku)-(\d{1,2})(?:-(\d{1,2}))?(?!\d)/i.exec(
+      modelId,
+    );
+  if (match === null) return false;
+  const since = EFFORT_SINCE[(match[1] ?? "").toLowerCase()];
+  if (since === undefined) return false;
+  const major = Number(match[2]);
+  const minor = Number(match[3] ?? 0);
+  return major > since[0] || (major === since[0] && minor >= since[1]);
 }
 
 export interface OpenAIResponsesSummarizerOptions
@@ -170,6 +204,13 @@ export function createAnthropicSummarizer(
 ): LlmSummarizer {
   const anthropicVersion =
     options.anthropicVersion ?? ANTHROPIC_DEFAULT_VERSION;
+  // Summaries need little reasoning: low effort keeps thinking from eating the budget.
+  const effort =
+    options.effort !== undefined
+      ? options.effort
+      : acceptsEffort(options.modelId)
+        ? "low"
+        : false;
   return createFetchSummarizer<AnthropicMessagesResponse>(options, {
     providerLabel: "Anthropic",
     defaultBaseUrl: ANTHROPIC_DEFAULT_BASE_URL,
@@ -184,6 +225,7 @@ export function createAnthropicSummarizer(
       body: {
         model: options.modelId,
         max_tokens: req.maxTokens,
+        ...(effort !== false ? { output_config: { effort } } : {}),
         system: req.systemPrompt,
         messages: [{ role: "user", content: req.userPrompt }],
       },

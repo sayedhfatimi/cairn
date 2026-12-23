@@ -14,10 +14,14 @@ import {
   stripOuterCodeFences,
 } from "./consolidation-draft.js";
 
-/** Default output-token budgets and per-turn input cap (`SummarizerBudgetOptions`). */
-const DEFAULT_MAX_COMPACT_OUTPUT_TOKENS = 512;
-const DEFAULT_MAX_DISTILL_OUTPUT_TOKENS = 256;
-const DEFAULT_MAX_CONSOLIDATE_OUTPUT_TOKENS = 1024;
+/**
+ * Default output-token budgets and per-turn input cap (`SummarizerBudgetOptions`). The
+ * output budgets leave room for models that think before they answer: a reply cut off at
+ * the budget is rejected (R3-03), so a budget the thinking alone can use up fails the call.
+ */
+const DEFAULT_MAX_COMPACT_OUTPUT_TOKENS = 2_048;
+const DEFAULT_MAX_DISTILL_OUTPUT_TOKENS = 1_024;
+const DEFAULT_MAX_CONSOLIDATE_OUTPUT_TOKENS = 4_096;
 const DEFAULT_MAX_TURN_CHARS = 4_000;
 
 /** Floor for a caller-supplied compaction target (`CompactSpanInput.targetMaxTokens`). */
