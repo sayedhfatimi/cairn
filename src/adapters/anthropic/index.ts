@@ -21,6 +21,7 @@ import {
   mapToolDefinitions,
   type RoleRun,
   SESSION_RESUMED_PLACEHOLDER,
+  sumTokenCounts,
   toToolInputObject,
   visitZone4,
 } from "../shared/wire.js";
@@ -136,7 +137,13 @@ export function parseAnthropicResponse(
   const usage: UsageTelemetry | null =
     response.usage != null
       ? buildUsageTelemetry({
-          inputTokens: response.usage.input_tokens,
+          // Anthropic's input_tokens is only the uncached remainder after the last
+          // cache breakpoint; every prompt token is that plus cache reads and writes.
+          inputTokens: sumTokenCounts(
+            response.usage.input_tokens,
+            response.usage.cache_read_input_tokens,
+            response.usage.cache_creation_input_tokens,
+          ),
           outputTokens: response.usage.output_tokens,
           cacheReadTokens: response.usage.cache_read_input_tokens,
           cacheWriteTokens: response.usage.cache_creation_input_tokens,
