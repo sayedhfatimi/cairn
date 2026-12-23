@@ -231,3 +231,64 @@ describe("R2-02: counts primed for a pass are handed to that pass", () => {
     ]);
   });
 });
+
+describe("R2-03: relief runs only when compaction can help", () => {
+  test("a large pending paste does not compact small, unrelated prior turns", async () => {
+    const clock = new ManualClock(1_000);
+    const summarizer = new DeterministicSummarizer();
+    const session = await ContextSession.open({
+      sessionId: asSessionId("sess-paste"),
+      store: new InMemorySessionStore(),
+      provider: new MockProviderAdapter({ maxContextWindow: 200_000 }),
+      summarizer,
+      clock,
+      idGenerator: createSequentialIdGenerator(),
+    });
+    const short = ["Use bun, not npm.", "OK, bun it is.", "Run the tests."];
+    for (const [i, text] of short.entries()) {
+      await session.recordTurn({
+        kind: i % 2 === 0 ? "user_turn" : "assistant_turn",
+        turnId: asTurnId(`s${i}`),
+        content: [{ kind: "text", text }],
+        timestamp: clock.advance(10),
+      });
+    }
+    const paste = [{ kind: "text" as const, text: "L".repeat(225_000) }]; // ~56K tokens
+    const prepared = await session.prepareRequest(HEADER, paste);
+    expect(prepared.status).toBe("ready");
+    expect(summarizer.calls.filter((c) => c.op === "compactSpan")).toEqual([]);
+    expect(session.state.compactions).toHaveLength(0);
+    expect(session.state.maskBatches).toHaveLength(0);
+  });
+
+  test("Stage 2 still runs when compacting the eligible spans gets Zone 4 under the threshold", async () => {
+    const { session, clock, summarizer } = await proseSession({
+      compactionThreshold: 1_000,
+    });
+    await recordProse(session, clock, 4, 2_000);
+    const prepared = await session.prepareRequest(HEADER);
+    expect(prepared.status).toBe("ready");
+    expect(
+      summarizer.calls.filter((c) => c.op === "compactSpan").length,
+    ).toBeGreaterThan(0);
+  });
+
+  test("an overflowing request still compacts even when it can't reach the threshold", async () => {
+    const { session, clock, summarizer } = await proseSession({
+      maxContextWindow: 4_000,
+      compactionThreshold: 1_000,
+    });
+    await recordProse(session, clock, 3, 2_000);
+    await session.recordTurn({
+      kind: "assistant_turn",
+      turnId: asTurnId("big"),
+      content: [{ kind: "text", text: "B".repeat(8_000) }],
+      timestamp: clock.advance(10),
+    });
+    const prepared = await session.prepareRequest(HEADER);
+    expect(prepared.status).toBe("ready");
+    expect(
+      summarizer.calls.filter((c) => c.op === "compactSpan").length,
+    ).toBeGreaterThan(0);
+  });
+});

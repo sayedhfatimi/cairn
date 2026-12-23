@@ -678,7 +678,7 @@ export class ContextSession<TWireRequest = unknown> {
 
       if (
         autoCompact &&
-        ((compiled.status === "ready" && compiled.needsCompaction) ||
+        (this.needsThresholdRelief(compiled) ||
           isWorkingMaterialOverflow(compiled))
       ) {
         compiled = await this.relieveWorkingPressureUnlocked(
@@ -778,8 +778,7 @@ export class ContextSession<TWireRequest = unknown> {
     }
 
     const stillNeedsStage2 =
-      (compiled.status === "ready" &&
-        compiled.needsCompaction &&
+      (this.needsThresholdRelief(compiled) &&
         stage1.stage1SkipReason !== "cache_write_unamortized") ||
       isWorkingMaterialOverflow(compiled);
 
@@ -820,6 +819,19 @@ export class ContextSession<TWireRequest = unknown> {
       }
     }
     return compiled;
+  }
+
+  /**
+   * Threshold relief is due when Zone 4's own working material (what Stage 1 and Stage 2
+   * can act on) passes `compactionThreshold`. Pending input is never compactable, so a
+   * large new message alone never compacts earlier turns.
+   */
+  private needsThresholdRelief(compiled: CompileProjectionResult): boolean {
+    return (
+      compiled.status === "ready" &&
+      compiled.telemetry.zoneTokens.zone4WorkingMaterial >
+        this.currentState.budget.compactionThreshold
+    );
   }
 
   async startTask(title?: string): Promise<TaskId> {
