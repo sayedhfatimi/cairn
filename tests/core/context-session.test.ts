@@ -1259,3 +1259,153 @@ describe("R2-06: a failed PlanMirror write is retried on the next operation", ()
     expect(mirror.written).toEqual([2]);
   });
 });
+
+describe("R2-07 (review F1/T1): call-time copies for every session method", () => {
+  class GatedStore extends InMemorySessionStore {
+    gate: Promise<void> | undefined;
+    override async appendEvents(
+      ...args: Parameters<InMemorySessionStore["appendEvents"]>
+    ): Promise<void> {
+      const gate = this.gate;
+      this.gate = undefined;
+      if (gate !== undefined) await gate;
+      return super.appendEvents(...args);
+    }
+  }
+
+  async function heldSession(
+    extra: { readonly controllerMode?: "autonomous" } = {},
+  ) {
+    const store = new GatedStore();
+    const clock = new ManualClock(1_000);
+    const session = await ContextSession.open({
+      sessionId: asSessionId("sess-f1"),
+      store,
+      provider: new MockProviderAdapter(),
+      summarizer: new DeterministicSummarizer(),
+      clock,
+      idGenerator: createSequentialIdGenerator(),
+      ...extra,
+    });
+    let turn = 0;
+    /** Holds the op queue behind a paused append; returns the release. */
+    const hold = () => {
+      let open: () => void = () => undefined;
+      store.gate = new Promise<void>((wake) => {
+        open = wake;
+      });
+      turn += 1;
+      const holder = session.recordTurn({
+        kind: "user_turn",
+        turnId: asTurnId(`hold${turn}`),
+        content: [{ kind: "text", text: "hold the queue" }],
+        timestamp: clock.advance(10),
+      });
+      return async () => {
+        open();
+        await holder;
+      };
+    };
+    return { session, store, clock, hold };
+  }
+
+  test("closeTask stores the options as passed", async () => {
+    const { session, hold } = await heldSession();
+    const release = hold();
+    const options: {
+      outcome: "completed" | "abandoned";
+      stubLine: string;
+    } = { outcome: "completed", stubLine: "original stub" };
+    const closing = session.closeTask(options);
+    options.outcome = "abandoned";
+    options.stubLine = "MUTATED";
+    await release();
+    const { stubId } = await closing;
+    expect(session.state.stubs.get(stubId)).toMatchObject({
+      outcome: "completed",
+      summaryLine: "original stub",
+    });
+  });
+
+  test("prepareRequest compiles the header and pending input as passed", async () => {
+    const { session, hold } = await heldSession();
+    const release = hold();
+    const header = { systemPrompt: "original system" };
+    const pending = [{ kind: "text" as const, text: "original pending" }];
+    const preparing = session.prepareRequest(header, pending);
+    header.systemPrompt = "MUTATED";
+    pending[0] = { kind: "text", text: "MUTATED" };
+    await release();
+    const prepared = await preparing;
+    if (prepared.status !== "ready") throw new Error("expected ready");
+    expect(prepared.projection.zone1Header.systemPrompt).toBe(
+      "original system",
+    );
+    expect(prepared.projection.zone4WorkingMaterial.at(-1)).toMatchObject({
+      kind: "pending_input",
+      content: [{ text: "original pending" }],
+    });
+  });
+
+  test("restore uses its options as passed", async () => {
+    const { session, clock, hold } = await heldSession();
+    await session.recordTurn({
+      kind: "user_turn",
+      turnId: asTurnId("u1"),
+      content: [{ kind: "text", text: "alpha line\nbeta line" }],
+      timestamp: clock.advance(10),
+    });
+    const taskId = session.state.activeTaskId;
+    await session.closeTask({ outcome: "completed" });
+    await session.startTask();
+    const release = hold();
+    const options = { query: "alpha" };
+    const restoring = session.restore(
+      makeArchiveRef(asSessionId("sess-f1"), taskId as never),
+      options,
+    );
+    options.query = "beta";
+    await release();
+    const restoreId = await restoring;
+    const span = session.state.restoredSpans.find(
+      (r) => r.restoreId === restoreId,
+    );
+    expect(span?.content).toContain('query="alpha"');
+  });
+
+  test("unpin uses its options as passed", async () => {
+    const { session, hold } = await heldSession({
+      controllerMode: "autonomous",
+    });
+    const pinId = await session.pin({ kind: "verbatim", content: "human pin" });
+    const release = hold();
+    const options: { actor: "human" | "model_autonomous" } = {
+      actor: "human",
+    };
+    const unpinning = session.unpin(pinId, "done", options);
+    options.actor = "model_autonomous"; // would be refused on a human pin
+    await release();
+    await unpinning;
+    expect(session.state.pins.get(pinId)?.status).toBe("unpinned");
+  });
+
+  test("ingestHandoff uses its bundle and options as passed", async () => {
+    const { session, hold } = await heldSession();
+    await session.updatePlan("Plan", "start");
+    await session.pin({ kind: "verbatim", content: "handed pin" });
+    const bundle = session.exportHandoff();
+    const release = hold();
+    const options = { includePlanProposal: true };
+    const pins = bundle.activePins as unknown as { content: string }[];
+    const ingesting = session.ingestHandoff(bundle, options);
+    options.includePlanProposal = false;
+    if (pins[0] !== undefined) pins[0].content = "MUTATED";
+    await release();
+    const { proposalIds } = await ingesting;
+    const payloads = proposalIds.map(
+      (id) => session.state.proposals.get(id)?.payload,
+    );
+    expect(payloads.map((p) => p?.kind)).toContain("plan");
+    expect(payloads.find((p) => p?.kind === "pin")?.content).toBe("handed pin");
+  });
+});

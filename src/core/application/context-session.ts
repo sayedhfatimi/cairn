@@ -778,6 +778,10 @@ export class ContextSession<TWireRequest = unknown> {
     pendingInput?: readonly TextBlock[],
     options: PrepareRequestOptions = {},
   ): Promise<PrepareRequestResult<TWireRequest>> {
+    harnessHeader = deepClone(harnessHeader);
+    pendingInput =
+      pendingInput !== undefined ? deepClone(pendingInput) : undefined;
+    options = { ...options };
     const result = await this.enqueue(() =>
       this.prepareRequestUnlocked(harnessHeader, pendingInput, options),
     );
@@ -1248,6 +1252,7 @@ export class ContextSession<TWireRequest = unknown> {
     reason?: string,
     options?: UnpinOptions,
   ): Promise<void> {
+    options = options !== undefined ? { ...options } : undefined;
     return this.enqueue(async () => {
       const event: CanonicalEvent = {
         ...this.nextEventBase(),
@@ -1433,6 +1438,7 @@ export class ContextSession<TWireRequest = unknown> {
   }
 
   async closeTask(options: CloseTaskOptions): Promise<CloseTaskResult> {
+    options = { ...options };
     return this.enqueue(async () => {
       const planned = planCloseTask({
         state: this.currentState,
@@ -1469,6 +1475,7 @@ export class ContextSession<TWireRequest = unknown> {
     archiveRef: ArchiveRef,
     options?: RestoreOptions,
   ): Promise<RestoreId> {
+    options = options !== undefined ? deepClone(options) : undefined;
     return this.enqueue(async () => {
       const event = planRestore({
         state: this.currentState,
@@ -1613,9 +1620,10 @@ export class ContextSession<TWireRequest = unknown> {
     bundle: HandoffBundle,
     options?: IngestHandoffSessionOptions,
   ): Promise<IngestHandoffResult> {
-    // Every caller object is copied when the call is made, here and in the methods above:
-    // it may wait in the queue, and what is stored must be what was passed.
+    // Every caller object is copied when the call is made, here and in every other
+    // queued method: it may wait in the queue, and what is used must be what was passed.
     bundle = deepClone(bundle);
+    options = options !== undefined ? { ...options } : undefined;
     return this.enqueue(async () => {
       const event = planHandoffIngest(this.currentState, bundle, {
         idGenerator: this.idGenerator,
