@@ -822,9 +822,11 @@ export class ContextSession<TWireRequest = unknown> {
   }
 
   /**
-   * Threshold relief is due when Zone 4's own working material (what Stage 1 and Stage 2
-   * can act on) passes `compactionThreshold`. Pending input is never compactable, so a
-   * large new message alone never compacts earlier turns.
+   * Threshold relief is due when Zone 4's recorded working material passes
+   * `compactionThreshold`; pending input is left out because relief can't compact it, so
+   * a large message sent as pending input doesn't compact earlier turns. Zone 4 still
+   * counts entries relief keeps (in-place pins, the most recent turns), so once such a
+   * message is recorded as a turn, relief runs even if it can't get under the threshold.
    */
   private needsThresholdRelief(compiled: CompileProjectionResult): boolean {
     return (
