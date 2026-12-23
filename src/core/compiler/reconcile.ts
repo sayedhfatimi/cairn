@@ -1,5 +1,5 @@
 import type { TurnId } from "../domain/ids.js";
-import type { AtomicTurnGroup } from "../domain/types.js";
+import type { AtomicTurnGroup, TextBlock } from "../domain/types.js";
 import { canonicalStringify } from "./canonical-json.js";
 
 // Host-history reconciliation: compares the turns a host already recorded with the turns
@@ -20,7 +20,8 @@ import { canonicalStringify } from "./canonical-json.js";
  * make `ContextSession.withdrawTurns` reject the whole call.
  *
  * `turnGroup` must not be mutated after it is passed in: its comparable form is cached
- * per object (recorded turn groups in a session state are immutable).
+ * per object and option combination (recorded turn groups in a session state are
+ * immutable).
  */
 export interface ReconcileRecordedTurn {
   readonly turnId: TurnId;
@@ -35,6 +36,9 @@ export interface ReconcileRecordedTurn {
  * caller, never compared. Any other field the host needs (for example the end of the
  * turn's span in its list, which is where recording resumes after a matched turn) may
  * ride along and is ignored here.
+ *
+ * `turnGroup` must not be mutated after it is passed in: its comparable form is cached
+ * per object and option combination, like a recorded turn's.
  */
 export interface ReconcileCandidate {
   readonly turnGroup: AtomicTurnGroup;
@@ -74,54 +78,126 @@ export interface ReconcileResult {
 }
 
 /**
+ * How tolerant the comparison is. Both default to `false`, the strict comparison.
+ */
+export interface ReconcileOptions {
+  /**
+   * Tolerate in-place rewrites by the host or other extensions: tool result content is
+   * not compared (tool calls, call ids and `isError` still are), and in
+   * `reconcileRecordedTurns` a recorded user turn and a candidate user turn whose text
+   * differs are equivalent when the next recorded turn (with an index) is equivalent to
+   * the next compared candidate. A divergence is still reported at the first pair that
+   * is not equivalent under these rules, never earlier.
+   */
+  readonly drift?: boolean;
+  /**
+   * Compare turns recorded in another shape (for example from a host's stored
+   * transcript): each text block list (`content`, `assistantPreamble`) is compared as one
+   * block, its texts joined with `"\n"`, and tool uses' `providerMetadata` is ignored.
+   */
+  readonly looseShape?: boolean;
+}
+
+/**
  * True when two turn groups carry the same content: structural equality over the whole
  * group (kind, text, tool uses with their input and `providerMetadata`, tool results)
  * ignoring `turnId` and `timestamp`. Compared as canonical JSON, so key order does not
  * matter and an `undefined` field equals an absent one. Three converter differences are
  * normalised away: `isError: false` equals an absent `isError`, an empty
  * `providerMetadata` an absent one, and an empty `assistantPreamble` an absent one.
+ *
+ * `options` (see `ReconcileOptions`): `looseShape` joins text blocks and ignores
+ * `providerMetadata`; `drift` ignores tool result content. Prompt drift needs the next
+ * pair, so on its own a user turn whose text differs is never equivalent here.
+ *
+ * The comparable form of each group is cached per object and per option combination, so
+ * a group must not be mutated after it is passed in.
  */
 export function turnGroupsEquivalent(
   a: AtomicTurnGroup,
   b: AtomicTurnGroup,
+  options?: ReconcileOptions,
 ): boolean {
-  return comparableText(a) === comparableText(b);
+  const cache = comparableTextCache(options);
+  return (
+    comparableText(a, options, cache) === comparableText(b, options, cache)
+  );
 }
 
-/** Canonical JSON of `group` without `turnId` and `timestamp`, normalised. */
-function comparableText(group: AtomicTurnGroup): string {
+/** One block whose text is the blocks' texts joined with "\n" (none stays none). */
+function joinedText(blocks: readonly TextBlock[]): readonly TextBlock[] {
+  return blocks.length > 1
+    ? [{ kind: "text", text: blocks.map((block) => block.text).join("\n") }]
+    : blocks;
+}
+
+/** `group` as compared: without `turnId` and `timestamp`, normalised per `options`. */
+function comparisonShape(
+  group: AtomicTurnGroup,
+  options: ReconcileOptions | undefined,
+): unknown {
+  const loose = options?.looseShape === true;
+  const drift = options?.drift === true;
   const { turnId: _turnId, timestamp: _timestamp, ...content } = group;
   if (content.kind !== "tool_exchange") {
-    return canonicalStringify(content);
+    return loose
+      ? { ...content, content: joinedText(content.content) }
+      : content;
   }
   const { assistantPreamble, toolUses, toolResults, ...rest } = content;
-  return canonicalStringify({
+  return {
     ...rest,
     ...(assistantPreamble !== undefined && assistantPreamble.length > 0
-      ? { assistantPreamble }
+      ? {
+          assistantPreamble: loose
+            ? joinedText(assistantPreamble)
+            : assistantPreamble,
+        }
       : {}),
     toolUses: toolUses.map(({ providerMetadata, ...use }) =>
-      providerMetadata !== undefined && Object.keys(providerMetadata).length > 0
+      !loose &&
+      providerMetadata !== undefined &&
+      Object.keys(providerMetadata).length > 0
         ? { ...use, providerMetadata }
         : use,
     ),
-    toolResults: toolResults.map(({ isError, ...result }) =>
-      isError === true ? { ...result, isError } : result,
-    ),
-  });
+    toolResults: toolResults.map(({ isError, content: output, ...result }) => ({
+      ...result,
+      ...(drift ? {} : { content: output }),
+      ...(isError === true ? { isError } : {}),
+    })),
+  };
 }
 
 /**
- * Comparable text of recorded turn groups, cached per object: a host reconciles the whole
- * era on every hook, and recorded groups never change.
+ * Comparable text of turn groups, one cache per option combination (index: `drift` + 2 *
+ * `looseShape`), keyed by group object: a host reconciles the whole era on every hook,
+ * and each group is serialised once per combination.
  */
-const recordedComparableText = new WeakMap<AtomicTurnGroup, string>();
+const comparableTextCaches: readonly WeakMap<AtomicTurnGroup, string>[] = [
+  new WeakMap(),
+  new WeakMap(),
+  new WeakMap(),
+  new WeakMap(),
+];
 
-function cachedComparableText(group: AtomicTurnGroup): string {
-  let text = recordedComparableText.get(group);
+function comparableTextCache(
+  options: ReconcileOptions | undefined,
+): WeakMap<AtomicTurnGroup, string> {
+  const index =
+    (options?.drift === true ? 1 : 0) + (options?.looseShape === true ? 2 : 0);
+  return comparableTextCaches[index] as WeakMap<AtomicTurnGroup, string>;
+}
+
+function comparableText(
+  group: AtomicTurnGroup,
+  options: ReconcileOptions | undefined,
+  cache: WeakMap<AtomicTurnGroup, string>,
+): string {
+  let text = cache.get(group);
   if (text === undefined) {
-    text = comparableText(group);
-    recordedComparableText.set(group, text);
+    text = canonicalStringify(comparisonShape(group, options));
+    cache.set(group, text);
   }
   return text;
 }
@@ -136,8 +212,16 @@ function isUnansweredToolExchange(group: AtomicTurnGroup): boolean {
 }
 
 /**
- * Matches `candidates` against `recorded` in order, by content (`turnGroupsEquivalent`).
- * Message indices are never compared.
+ * Matches `candidates` against `recorded` in order, by content (`turnGroupsEquivalent`
+ * with the same `options`). Message indices are never compared.
+ *
+ * - With `options.drift`, a pair is also equivalent when both are user turns whose text
+ *   differs and the recorded turn has an index, and the next recorded turn (with an
+ *   index) is equivalent to the next compared candidate (a pending tail never counts):
+ *   a prompt rewritten in place by the host or another extension. A same-length
+ *   revert-and-retype changes the prompt and what follows it, so it is not drift. The
+ *   divergence is the first pair that is not equivalent under these rules, never earlier.
+ *   Without options the comparison is the strict one.
  *
  * - Each candidate is paired with the next recorded turn. A recorded turn without a
  *   `msgIndex` that is not equivalent to the candidate is skipped (the candidate is then
@@ -149,9 +233,9 @@ function isUnansweredToolExchange(group: AtomicTurnGroup): boolean {
  *   whose result has not arrived) is "not yet recorded": it is left out of the
  *   comparison, so it is never a divergence (an earlier unanswered exchange is compared
  *   as usual), and `pendingTail` is true. The caller must not record it either: it is
- *   still counted in `candidates`, so "record from `matched` on" stops before it. A revert whose new tail
- *   is such a call therefore reports `"shorter"` (or `"matched"`) until the result
- *   arrives, and diverges then.
+ *   still counted in `candidates`, so "record from `matched` on" stops before it. A
+ *   revert whose new tail is such a call therefore reports `"shorter"` (or `"matched"`)
+ *   until the result arrives, and diverges then.
  *
  * Outcomes (see `ReconcileOutcome`): an indexed recorded turn that differs from its
  * candidate gives `"diverged"` (`matched` = `divergedAt` = that candidate's position,
@@ -163,21 +247,41 @@ function isUnansweredToolExchange(group: AtomicTurnGroup): boolean {
 export function reconcileRecordedTurns(
   recorded: readonly ReconcileRecordedTurn[],
   candidates: readonly ReconcileCandidate[],
+  options?: ReconcileOptions,
 ): ReconcileResult {
+  const cache = comparableTextCache(options);
+  const same = (x: AtomicTurnGroup, y: AtomicTurnGroup): boolean =>
+    comparableText(x, options, cache) === comparableText(y, options, cache);
   const last = candidates[candidates.length - 1];
   const pendingTail =
     last !== undefined && isUnansweredToolExchange(last.turnGroup);
   const candidateCount = pendingTail
     ? candidates.length - 1
     : candidates.length;
+  /** A user prompt rewritten in place: the next pair still matches. */
+  const isPromptDrift = (r: number, c: number): boolean => {
+    const turn = recorded[r];
+    const next = recorded[r + 1];
+    const nextCandidate =
+      c + 1 < candidateCount ? candidates[c + 1] : undefined;
+    return (
+      options?.drift === true &&
+      turn?.msgIndex !== undefined &&
+      turn.turnGroup.kind === "user_turn" &&
+      candidates[c]?.turnGroup.kind === "user_turn" &&
+      next?.msgIndex !== undefined &&
+      nextCandidate !== undefined &&
+      same(next.turnGroup, nextCandidate.turnGroup)
+    );
+  };
   let r = 0;
   let c = 0;
   while (r < recorded.length && c < candidateCount) {
     const recordedTurn = recorded[r] as ReconcileRecordedTurn;
     const candidate = candidates[c] as ReconcileCandidate;
     if (
-      cachedComparableText(recordedTurn.turnGroup) ===
-      comparableText(candidate.turnGroup)
+      same(recordedTurn.turnGroup, candidate.turnGroup) ||
+      isPromptDrift(r, c)
     ) {
       r += 1;
       c += 1;

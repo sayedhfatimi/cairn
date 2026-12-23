@@ -1002,3 +1002,323 @@ describe("reconcileRecordedTurns round 2", () => {
     });
   });
 });
+
+// ---------------------------------------------------------------------------------------
+// Drift-aware comparison (moved from the plugins)
+
+const multiPart = (id: string, parts: readonly string[]): AtomicTurnGroup => ({
+  kind: "assistant_turn",
+  turnId: asTurnId(id),
+  content: parts.map((text) => ({ kind: "text" as const, text })),
+  timestamp: 1,
+});
+
+const DRIFT = { drift: true } as const;
+const LOOSE = { looseShape: true } as const;
+const BOTH = { drift: true, looseShape: true } as const;
+
+describe("reconcileRecordedTurns options", () => {
+  const u1 = user("u1", "fix the bug");
+  const t1 = tool("t1", "c1", "file body");
+  const a1 = assistant("a1", "done");
+  const u2 = user("u2", "and the test");
+  const a2 = assistant("a2", "test fixed");
+  const result = (
+    outcome: "matched" | "shorter" | "diverged",
+    matched: number,
+    divergedAt: number | null,
+    withdrawable: readonly string[],
+  ) => ({
+    outcome,
+    matched,
+    divergedAt,
+    withdrawable: withdrawable.map(asTurnId),
+    pendingTail: false,
+  });
+
+  test("defaults (no options, empty options, both false) are today's behaviour", () => {
+    const recorded = [rec(u1, 0), rec(t1, 1)];
+    const cleared = [cand(u1, 0), cand(tool("t1", "c1", "[cleared]"), 1)];
+    const expected = result("diverged", 1, 1, ["t1"]);
+    expect(reconcileRecordedTurns(recorded, cleared)).toEqual(expected);
+    expect(reconcileRecordedTurns(recorded, cleared, {})).toEqual(expected);
+    expect(
+      reconcileRecordedTurns(recorded, cleared, {
+        drift: false,
+        looseShape: false,
+      }),
+    ).toEqual(expected);
+  });
+
+  test("drift: tool output cleared in place matches; without drift it diverges", () => {
+    const recorded = [rec(u1, 0), rec(t1, 1), rec(a1, 2)];
+    const candidates = [
+      cand(u1, 0),
+      cand(tool("t1", "c1", "[old tool output cleared]"), 1),
+      cand(a1, 2),
+    ];
+    expect(reconcileRecordedTurns(recorded, candidates, DRIFT)).toEqual(
+      result("matched", 3, null, []),
+    );
+    expect(reconcileRecordedTurns(recorded, candidates)).toEqual(
+      result("diverged", 1, 1, ["t1", "a1"]),
+    );
+  });
+
+  test("drift still compares tool calls, call ids and isError", () => {
+    const recorded = [rec(u1, 0), rec(t1, 1)];
+    expect(
+      reconcileRecordedTurns(
+        recorded,
+        [cand(u1, 0), cand(tool("t1", "c2", "file body"), 1)],
+        DRIFT,
+      ).divergedAt,
+    ).toBe(1);
+    const failed: AtomicTurnGroup = {
+      ...tool("t1", "c1", "file body"),
+      toolResults: [
+        {
+          kind: "tool_result",
+          toolCallId: asToolCallId("c1"),
+          content: "x",
+          isError: true,
+        },
+      ],
+    } as AtomicTurnGroup;
+    expect(
+      reconcileRecordedTurns(recorded, [cand(u1, 0), cand(failed, 1)], DRIFT)
+        .divergedAt,
+    ).toBe(1);
+  });
+
+  test("drift: a prompt rewritten per request matches when the next pair matches", () => {
+    const recorded = [rec(u1, 0), rec(a1, 1)];
+    const candidates = [
+      cand(user("x", "fix the bug\n<injected context>"), 0),
+      cand(a1, 1),
+    ];
+    expect(reconcileRecordedTurns(recorded, candidates, DRIFT)).toEqual(
+      result("matched", 2, null, []),
+    );
+    expect(reconcileRecordedTurns(recorded, candidates)).toEqual(
+      result("diverged", 0, 0, ["u1", "a1"]),
+    );
+  });
+
+  test("drift: a real same-length revert-and-retype diverges at the prompt", () => {
+    expect(
+      reconcileRecordedTurns(
+        [rec(u1, 0), rec(a1, 1), rec(u2, 2), rec(a2, 3)],
+        [
+          cand(u1, 0),
+          cand(a1, 1),
+          cand(user("x", "something else"), 2),
+          cand(assistant("y", "another reply"), 3),
+        ],
+        DRIFT,
+      ),
+    ).toEqual(result("diverged", 2, 2, ["u2", "a2"]));
+  });
+
+  test("drift followed by a real revert diverges at the revert, not at the drift", () => {
+    expect(
+      reconcileRecordedTurns(
+        [rec(u1, 0), rec(a1, 1), rec(u2, 2), rec(a2, 3)],
+        [
+          cand(user("x", "fix the bug [rewritten]"), 0),
+          cand(a1, 1),
+          cand(user("y", "retyped"), 2),
+          cand(assistant("z", "new reply"), 3),
+        ],
+        DRIFT,
+      ),
+    ).toEqual(result("diverged", 2, 2, ["u2", "a2"]));
+  });
+
+  test("drift: a rewritten last user turn with nothing after it diverges", () => {
+    expect(
+      reconcileRecordedTurns(
+        [rec(u1, 0), rec(a1, 1), rec(u2, 2)],
+        [cand(u1, 0), cand(a1, 1), cand(user("x", "and the test!"), 2)],
+        DRIFT,
+      ),
+    ).toEqual(result("diverged", 2, 2, ["u2"]));
+    // Recorded has a next turn but the host list ends at the rewritten prompt.
+    expect(
+      reconcileRecordedTurns(
+        [rec(u1, 0), rec(a1, 1)],
+        [cand(user("x", "rewritten"), 0)],
+        DRIFT,
+      ),
+    ).toEqual(result("diverged", 0, 0, ["u1", "a1"]));
+  });
+
+  test("drift needs an indexed next recorded turn and a compared next candidate", () => {
+    const closeFinal = assistant("close-final", "closing");
+    expect(
+      reconcileRecordedTurns(
+        [rec(u1, 0), rec(closeFinal)],
+        [cand(user("x", "rewritten"), 0), cand(closeFinal, 1)],
+        DRIFT,
+      ),
+    ).toEqual(result("diverged", 0, 0, ["u1"]));
+    // A pending tail is never the next pair of a drift.
+    const pending = tool("tp", "c9", null);
+    const viaPending = reconcileRecordedTurns(
+      [rec(u1, 0), rec(pending, 1)],
+      [cand(user("x", "rewritten"), 0), cand(pending, 1)],
+      DRIFT,
+    );
+    expect(viaPending.outcome).toBe("diverged");
+    expect(viaPending.divergedAt).toBe(0);
+    expect(viaPending.pendingTail).toBe(true);
+  });
+
+  test("looseShape: a multi-part reply equals the same text as one joined block", () => {
+    const recorded = [rec(u1, 0), rec(multiPart("a1", ["first", "second"]), 1)];
+    const candidates = [
+      cand(u1, 0),
+      cand(multiPart("x", ["first\nsecond"]), 1),
+    ];
+    expect(reconcileRecordedTurns(recorded, candidates, LOOSE)).toEqual(
+      result("matched", 2, null, []),
+    );
+    expect(reconcileRecordedTurns(recorded, candidates)).toEqual(
+      result("diverged", 1, 1, ["a1"]),
+    );
+    // Joined with "\n" exactly: another separator still differs.
+    expect(
+      reconcileRecordedTurns(
+        recorded,
+        [cand(u1, 0), cand(multiPart("x", ["first second"]), 1)],
+        LOOSE,
+      ).outcome,
+    ).toBe("diverged");
+  });
+
+  test("looseShape: a multi-part preamble and providerMetadata present vs absent", () => {
+    const withMeta = {
+      ...tool("t1", "c1", "out", { sig: "x" }),
+      assistantPreamble: [
+        { kind: "text", text: "a" },
+        { kind: "text", text: "b" },
+      ],
+    } as AtomicTurnGroup;
+    const stored = {
+      ...tool("t1", "c1", "out"),
+      assistantPreamble: [{ kind: "text", text: "a\nb" }],
+    } as AtomicTurnGroup;
+    expect(
+      reconcileRecordedTurns([rec(withMeta, 0)], [cand(stored, 0)], LOOSE),
+    ).toEqual(result("matched", 1, null, []));
+    expect(
+      reconcileRecordedTurns([rec(withMeta, 0)], [cand(stored, 0)]),
+    ).toEqual(result("diverged", 0, 0, ["t1"]));
+    expect(
+      reconcileRecordedTurns([rec(withMeta, 0)], [cand(stored, 0)], DRIFT)
+        .outcome,
+    ).toBe("diverged");
+  });
+
+  test("both options together", () => {
+    const recorded = [
+      rec(u1, 0),
+      rec(tool("t1", "c1", "body", { sig: "x" }), 1),
+      rec(multiPart("a1", ["one", "two"]), 2),
+    ];
+    const candidates = [
+      cand(user("x", "fix the bug, rewritten"), 0),
+      cand(tool("t1", "c1", "[cleared]"), 1),
+      cand(multiPart("y", ["one\ntwo"]), 2),
+    ];
+    expect(reconcileRecordedTurns(recorded, candidates, BOTH)).toEqual(
+      result("matched", 3, null, []),
+    );
+    // Drift alone: the prompt's next pair differs (providerMetadata), so no drift.
+    expect(reconcileRecordedTurns(recorded, candidates, DRIFT).divergedAt).toBe(
+      0,
+    );
+    expect(reconcileRecordedTurns(recorded, candidates, LOOSE).divergedAt).toBe(
+      0,
+    );
+  });
+
+  test("no-index turns are matched opportunistically under each option", () => {
+    const closeFinal = multiPart("close-final", ["final", "words"]);
+    const recorded = [rec(u1, 0), rec(closeFinal), rec(u2, 2)];
+    const candidates = [
+      cand(u1, 0),
+      cand(multiPart("x", ["final\nwords"]), 1),
+      cand(u2, 2),
+    ];
+    expect(reconcileRecordedTurns(recorded, candidates, LOOSE)).toEqual(
+      result("matched", 3, null, []),
+    );
+    // Without looseShape the joined reply is not the close turn: it is skipped and
+    // the reply candidate meets u2 instead.
+    expect(reconcileRecordedTurns(recorded, candidates)).toEqual(
+      result("diverged", 1, 1, ["u2"]),
+    );
+    const closeTool = tool("close-final", "c5", "body");
+    expect(
+      reconcileRecordedTurns(
+        [rec(u1, 0), rec(closeTool), rec(u2, 2)],
+        [cand(u1, 0), cand(tool("x", "c5", "[cleared]"), 1), cand(u2, 2)],
+        DRIFT,
+      ),
+    ).toEqual(result("matched", 3, null, []));
+  });
+});
+
+describe("turnGroupsEquivalent options", () => {
+  test("drift ignores tool result content only", () => {
+    expect(
+      turnGroupsEquivalent(tool("a", "c1", "x"), tool("b", "c1", "y"), DRIFT),
+    ).toBe(true);
+    expect(
+      turnGroupsEquivalent(tool("a", "c1", "x"), tool("b", "c1", "y")),
+    ).toBe(false);
+    // A user turn whose text differs needs the next pair: not equivalent on its own.
+    expect(
+      turnGroupsEquivalent(user("a", "one"), user("b", "two"), DRIFT),
+    ).toBe(false);
+  });
+
+  test("looseShape joins text blocks and ignores providerMetadata", () => {
+    expect(
+      turnGroupsEquivalent(
+        multiPart("a", ["x", "y"]),
+        multiPart("b", ["x\ny"]),
+        LOOSE,
+      ),
+    ).toBe(true);
+    expect(
+      turnGroupsEquivalent(
+        tool("a", "c1", "o", { sig: "1" }),
+        tool("b", "c1", "o", { sig: "2" }),
+        LOOSE,
+      ),
+    ).toBe(true);
+    expect(
+      turnGroupsEquivalent(
+        multiPart("a", ["x", "y"]),
+        multiPart("b", ["x\ny"]),
+      ),
+    ).toBe(false);
+    expect(
+      turnGroupsEquivalent(
+        tool("a", "c1", "o", { sig: "1" }),
+        tool("b", "c1", "o", { sig: "2" }),
+      ),
+    ).toBe(false);
+  });
+
+  test("the same group object compares correctly under each option (per-option cache)", () => {
+    const a = tool("a", "c1", "x");
+    const b = tool("b", "c1", "y");
+    expect(turnGroupsEquivalent(a, b, DRIFT)).toBe(true);
+    expect(turnGroupsEquivalent(a, b)).toBe(false);
+    expect(turnGroupsEquivalent(a, b, LOOSE)).toBe(false);
+    expect(turnGroupsEquivalent(a, b, BOTH)).toBe(true);
+  });
+});
