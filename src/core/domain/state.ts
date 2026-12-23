@@ -1507,9 +1507,11 @@ function foldPolicyUpdated(
  * `"completed"`, and a non-finite turn timestamp as the event's timestamp. The
  * `ContextSession` entry points reject all of these, so new logs never hold them.
  *
- * One legacy case is not mapped: a whitespace-only turn or tool-call id can't be
- * rewritten without changing ArchiveRefs, so such a session's snapshots stay invalid and
- * it resumes by full replay. `recordTurn` rejects these ids.
+ * Not mapped (the entry points reject them now; a log that already holds one still folds,
+ * but its snapshots stay invalid and it resumes by full replay): a whitespace-only turn
+ * or tool-call id (it can't be rewritten without changing ArchiveRefs), a blank
+ * session id, provenance `sourceTaskId`, handoff stub ArchiveRef or lesson-proposal
+ * `replacesLessonIds` entry.
  */
 export function fold(
   state: CanonicalSessionState,

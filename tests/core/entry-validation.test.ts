@@ -11,6 +11,7 @@ import {
   MockProviderAdapter,
 } from "../../src/adapters/memory/index.js";
 import { ContextSession } from "../../src/core/application/context-session.js";
+import { planHandoffIngest } from "../../src/core/compiler/handoff.js";
 import { DEFAULT_BUDGET_CONFIG } from "../../src/core/domain/budget.js";
 import type {
   HandoffBundle,
@@ -28,7 +29,9 @@ import {
   asStubId,
   asTaskId,
   asTurnId,
+  type LessonId,
   makeArchiveRef,
+  type SessionId,
   type TaskId,
   type ToolCallId,
   type TurnId,
@@ -714,4 +717,52 @@ describe("R1-01: reducer/validator parity over everything the entry points accep
       await expectValidAfter(session, "handoff + policy");
     },
   );
+});
+
+describe("R1-01: remaining entry-point gaps (review follow-up)", () => {
+  test("proposeLesson rejects a blank replacesLessonIds entry", async () => {
+    const { session } = await openSession();
+    await expect(
+      session.proposeLesson("x", { replacesLessonIds: [" " as LessonId] }),
+    ).rejects.toThrow(InvariantViolationError);
+    expect(session.state.proposals.size).toBe(0);
+  });
+
+  test("open() rejects a blank or non-segment session id", async () => {
+    for (const sessionId of ["  ", "a/b", " s "]) {
+      const store = new InMemorySessionStore();
+      await expect(
+        ContextSession.open({
+          sessionId: sessionId as SessionId,
+          store,
+          provider: new MockProviderAdapter(),
+          summarizer: new DeterministicSummarizer(),
+        }),
+      ).rejects.toThrow(InvariantViolationError);
+      expect(await store.exists(sessionId as SessionId)).toBe(false);
+    }
+  });
+
+  test("planHandoffIngest rejects a blank fallbackTaskId", async () => {
+    const { session } = await openSession();
+    await session.closeTask({ outcome: "completed" });
+    expect(() =>
+      planHandoffIngest(session.state, session.exportHandoff(), {
+        idGenerator: createSequentialIdGenerator(),
+        now: 1,
+        fallbackTaskId: " " as TaskId,
+      }),
+    ).toThrow(InvariantViolationError);
+  });
+
+  test("a lesson proposal that replaces an active lesson keeps the state snapshot-valid", async () => {
+    const { session } = await openSession();
+    const lessonId = await session.addLesson("old lesson");
+    const proposalId = await session.proposeLesson("new lesson", {
+      replacesLessonIds: [lessonId],
+    });
+    expect(snapshotIsValid(session.state)).toBe(true);
+    await session.approveProposal(proposalId);
+    expect(snapshotIsValid(session.state)).toBe(true);
+  });
 });
