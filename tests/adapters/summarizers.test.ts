@@ -652,12 +652,106 @@ describe("R3-04: the OpenAI Chat summarizer sends max_completion_tokens", () => 
       "max_completion_tokens",
       "messages",
     ]);
-    expect(bodies[0]?.max_completion_tokens).toBe(256);
+    expect(bodies[0]?.max_completion_tokens).toBe(1_024);
     expect(Object.keys(bodies[1] ?? {})).toEqual([
       "model",
       "max_tokens",
       "messages",
     ]);
-    expect(bodies[1]?.max_tokens).toBe(256);
+    expect(bodies[1]?.max_tokens).toBe(1_024);
+  });
+});
+
+describe("R3-03 review: budgets that leave room for thinking", () => {
+  test("default output budgets are 2048 / 1024 / 4096", async () => {
+    const budgets: number[] = [];
+    const s = new LlmSummarizer({
+      complete: async (req) => {
+        budgets.push(req.maxTokens);
+        return req.systemPrompt.includes("consolidate") ? "{}" : "ok";
+      },
+    });
+    await s.compactSpan({
+      turns: [
+        {
+          kind: "user_turn",
+          turnId: asTurnId("t1"),
+          content: [{ kind: "text", text: "x" }],
+          timestamp: 1,
+        },
+      ],
+      turnIds: [asTurnId("t1")],
+    });
+    await s.distillPin({ sourceText: "src" });
+    await s.draftConsolidation({
+      activePins: [
+        { pinId: asPinId("p1"), kind: "verbatim", content: "a" },
+        { pinId: asPinId("p2"), kind: "verbatim", content: "b" },
+      ] as never,
+    });
+    expect(budgets).toEqual([2_048, 1_024, 4_096]);
+  });
+
+  test("the Anthropic summarizer asks for low effort only from models that accept it", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const fetch: FetchLike = async (_url, init) => {
+      bodies.push(JSON.parse(init?.body ?? "{}"));
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ content: [{ type: "text", text: "ok" }] }),
+      };
+    };
+    const effortFor = async (
+      modelId: string,
+      effort?: false | "medium",
+    ): Promise<unknown> => {
+      bodies.length = 0;
+      await createAnthropicSummarizer({
+        modelId,
+        apiKey: "k",
+        fetch,
+        ...(effort !== undefined ? { effort } : {}),
+      }).distillPin({ sourceText: "src" });
+      return bodies[0]?.output_config;
+    };
+    for (const modelId of [
+      "claude-opus-5-6",
+      "claude-sonnet-5-6",
+      "claude-haiku-5-5",
+      "claude-fable-5-2",
+      "claude-mythos-5-2",
+      "claude-sonnet-4-6",
+      "claude-opus-4-5-20251101",
+      "us.anthropic.claude-opus-5-5",
+    ]) {
+      expect([modelId, await effortFor(modelId)]).toEqual([
+        modelId,
+        { effort: "low" },
+      ]);
+    }
+    for (const modelId of [
+      "claude-haiku-4-5",
+      "claude-sonnet-4-5-20250929",
+      "claude-opus-4-1",
+      "claude-sonnet-4-20250514",
+      "claude-3-5-sonnet-latest",
+      "my-proxy-model",
+    ]) {
+      expect([modelId, await effortFor(modelId)]).toEqual([modelId, undefined]);
+    }
+    expect(await effortFor("claude-opus-5-6", false)).toBeUndefined();
+    expect(await effortFor("claude-opus-5-6", "medium")).toEqual({
+      effort: "medium",
+    });
+    // Placed right after max_tokens.
+    await effortFor("claude-opus-5-6");
+    expect(Object.keys(bodies[0] ?? {})).toEqual([
+      "model",
+      "max_tokens",
+      "output_config",
+      "system",
+      "messages",
+    ]);
   });
 });
