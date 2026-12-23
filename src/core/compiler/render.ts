@@ -11,17 +11,22 @@ import { canonicalStringify } from "./canonical-json.js";
 // exact strings and `compileProjection` counts tokens over them, so their bytes are part
 // of the KV-cache prefix.
 
-/** Line breaks `toSingleLine` collapses: `\r\n`, `\n`, `\r`, U+2028, U+2029. */
-const LINE_BREAK_RUN = /[\r\n\u2028\u2029]+/g;
+/**
+ * A run of line breaks (`\r\n`, `\n`, `\r`, U+2028, U+2029), with the spaces and tabs
+ * around and between them.
+ */
+const LINE_BREAK_RUN = /[ \t]*(?:[\r\n\u2028\u2029][ \t]*)+/g;
 
 /**
  * `text` on one line: each run of line breaks (`\r\n`, `\n`, `\r`, U+2028 LINE SEPARATOR,
- * U+2029 PARAGRAPH SEPARATOR) becomes one space, and the ends are trimmed. Core renders
- * model-written text through it (every task stub line, model-authored pin content) so a
- * newline in it can't forge another line in the zones, such as a human-authority pin.
+ * U+2029 PARAGRAPH SEPARATOR), together with the spaces and tabs around it, becomes one
+ * space. Nothing else changes (the ends are not trimmed), so text without a line break
+ * comes back byte-identical. Core renders model-written text through it (every task
+ * stub line, model-authored pin content) so a newline in it can't forge another line in
+ * the zones, such as a human-authority pin.
  */
 export function toSingleLine(text: string): string {
-  return text.replace(LINE_BREAK_RUN, " ").trim();
+  return text.replace(LINE_BREAK_RUN, " ");
 }
 
 /** Pin content as rendered: model-authored content on one line, human content as written. */
