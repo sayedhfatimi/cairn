@@ -11,11 +11,15 @@ import { canonicalStringify } from "./canonical-json.js";
 // exact strings and `compileProjection` counts tokens over them, so their bytes are part
 // of the KV-cache prefix.
 
-/**
- * A run of line breaks (`\r\n`, `\n`, `\r`, U+2028, U+2029), with the spaces and tabs
- * around and between them.
- */
-const LINE_BREAK_RUN = /[ \t]*(?:[\r\n\u2028\u2029][ \t]*)+/g;
+function isLineBreak(char: string): boolean {
+  return (
+    char === "\n" || char === "\r" || char === "\u2028" || char === "\u2029"
+  );
+}
+
+function isSpaceOrTab(char: string): boolean {
+  return char === " " || char === "\t";
+}
 
 /**
  * `text` on one line: each run of line breaks (`\r\n`, `\n`, `\r`, U+2028 LINE SEPARATOR,
@@ -26,7 +30,34 @@ const LINE_BREAK_RUN = /[ \t]*(?:[\r\n\u2028\u2029][ \t]*)+/g;
  * it can't forge another line in the zones, such as a human-authority pin.
  */
 export function toSingleLine(text: string): string {
-  return text.replace(LINE_BREAK_RUN, " ");
+  // One linear pass (a regex with a leading `[ \t]*` backtracks quadratically over a long
+  // run of spaces that no line break follows).
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    let j = i;
+    while (j < text.length && isSpaceOrTab(text[j] as string)) j += 1;
+    if (j < text.length && isLineBreak(text[j] as string)) {
+      while (
+        j < text.length &&
+        (isLineBreak(text[j] as string) || isSpaceOrTab(text[j] as string))
+      ) {
+        j += 1;
+      }
+      out += " ";
+    } else {
+      while (
+        j < text.length &&
+        !isLineBreak(text[j] as string) &&
+        !isSpaceOrTab(text[j] as string)
+      ) {
+        j += 1;
+      }
+      out += text.slice(i, j);
+    }
+    i = j;
+  }
+  return out;
 }
 
 /** Pin content as rendered: model-authored content on one line, human content as written. */
