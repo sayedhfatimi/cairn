@@ -442,6 +442,27 @@ function endsWithPartialLine(text: string): boolean {
   }
 }
 
+/**
+ * A clean session file (header present, every line complete) as an append last left it:
+ * its identity on disk and how many events it holds. An append whose `stat` still matches
+ * trusts `eventCount` instead of re-reading and parsing the whole log.
+ */
+interface CleanFileState {
+  readonly ino: number;
+  readonly size: number;
+  readonly mtimeMs: number;
+  readonly eventCount: number;
+}
+
+/** `stat` of `path`, or `undefined` when it cannot be read (e.g. it does not exist). */
+async function statOrUndefined(path: string): Promise<Stats | undefined> {
+  try {
+    return await stat(path);
+  } catch {
+    return undefined;
+  }
+}
+
 /** A session file as read from disk. */
 interface JsonlSessionFile {
   readonly hasHeader: boolean;
@@ -483,6 +504,8 @@ export class JsonlSessionStore implements SessionStore {
   private readonly lockRetryDelayMs: number;
   private readonly lockStaleMs: number;
   private readonly writeQueues = new Map<SessionId, Promise<void>>();
+  /** Per session file: its state after this store's last locked read or write (R3-08). */
+  private readonly cleanFiles = new Map<string, CleanFileState>();
 
   constructor(options: JsonlSessionStoreOptions) {
     this.directory = resolve(options.directory);
@@ -847,6 +870,48 @@ export class JsonlSessionStore implements SessionStore {
     );
   }
 
+  /**
+   * The event count of a clean session file this store last saw, when the file on disk is
+   * still that one (same inode, size and mtime); `undefined` when it must be re-read. The
+   * caller holds the file lock, so every cooperating writer is excluded meanwhile, and any
+   * append by another process changes the size.
+   */
+  private async knownEventCount(filePath: string): Promise<number | undefined> {
+    const known = this.cleanFiles.get(filePath);
+    if (known === undefined) {
+      return undefined;
+    }
+    const now = await statOrUndefined(filePath);
+    if (
+      now !== undefined &&
+      now.ino === known.ino &&
+      now.size === known.size &&
+      now.mtimeMs === known.mtimeMs
+    ) {
+      return known.eventCount;
+    }
+    this.cleanFiles.delete(filePath);
+    return undefined;
+  }
+
+  /** Records the clean file now at `filePath` as holding `eventCount` events. */
+  private async rememberCleanFile(
+    filePath: string,
+    eventCount: number,
+  ): Promise<void> {
+    const now = await statOrUndefined(filePath);
+    if (now === undefined) {
+      this.cleanFiles.delete(filePath);
+      return;
+    }
+    this.cleanFiles.set(filePath, {
+      ino: now.ino,
+      size: now.size,
+      mtimeMs: now.mtimeMs,
+      eventCount,
+    });
+  }
+
   /** The append itself; the caller holds the write queue and the file lock. */
   private async appendUnderLock(
     sessionId: SessionId,
@@ -854,13 +919,34 @@ export class JsonlSessionStore implements SessionStore {
     expectedSeq: number,
     events: readonly CanonicalEvent[],
   ): Promise<void> {
+    const knownCount = await this.knownEventCount(filePath);
+    if (knownCount !== undefined) {
+      if (knownCount !== expectedSeq) {
+        throw new ConcurrencyConflictError(sessionId, expectedSeq, knownCount);
+      }
+      if (events.length === 0) {
+        return;
+      }
+      await this.appendLines(
+        filePath,
+        events.map((e) => JSON.stringify(e)),
+        knownCount + events.length,
+      );
+      return;
+    }
+
     const file = await this.readSessionFile(sessionId);
     const existing = file.events;
     const actualSeq = existing.length;
-    if (actualSeq !== expectedSeq) {
-      throw new ConcurrencyConflictError(sessionId, expectedSeq, actualSeq);
-    }
-    if (events.length === 0) {
+    const clean =
+      file.hasHeader && file.endsWithNewline && !file.hadTruncatedTail;
+    if (actualSeq !== expectedSeq || events.length === 0) {
+      if (clean) {
+        await this.rememberCleanFile(filePath, actualSeq);
+      }
+      if (actualSeq !== expectedSeq) {
+        throw new ConcurrencyConflictError(sessionId, expectedSeq, actualSeq);
+      }
       return;
     }
 
@@ -878,7 +964,9 @@ export class JsonlSessionStore implements SessionStore {
         ...existing.map((e) => JSON.stringify(e)),
         ...events.map((e) => JSON.stringify(e)),
       ];
+      this.cleanFiles.delete(filePath);
       await writeFileAtomic(filePath, `${cleanLines.join("\n")}\n`);
+      await this.rememberCleanFile(filePath, actualSeq + events.length);
       return;
     }
 
@@ -891,6 +979,20 @@ export class JsonlSessionStore implements SessionStore {
       linesToWrite.push(JSON.stringify(event));
     }
 
-    await appendFile(filePath, `${linesToWrite.join("\n")}\n`, "utf8");
+    await this.appendLines(filePath, linesToWrite, actualSeq + events.length);
+  }
+
+  /**
+   * Appends `lines` (each newline-terminated) and records the file as clean with
+   * `eventCount` events; a failed write forgets the file, so the next append re-reads it.
+   */
+  private async appendLines(
+    filePath: string,
+    lines: readonly string[],
+    eventCount: number,
+  ): Promise<void> {
+    this.cleanFiles.delete(filePath);
+    await appendFile(filePath, `${lines.join("\n")}\n`, "utf8");
+    await this.rememberCleanFile(filePath, eventCount);
   }
 }
