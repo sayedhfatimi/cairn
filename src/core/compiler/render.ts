@@ -35,7 +35,8 @@ function isSpaceOrTab(char: string): boolean {
  * summarizer-written text through it (every task stub line, model-authored pin and
  * lesson content, consolidated pin content, compaction summaries, provisional proposal
  * content) so a newline in it can't forge another line in the zones, such as a
- * human-authority pin.
+ * human-authority pin. Core does not set `Lesson.authority` yet (tracked), so the lesson
+ * rule applies only to lessons that already carry it, e.g. from a future marking path.
  */
 export function toSingleLine(text: string): string {
   // One linear pass (a regex with a leading `[ \t]*` backtracks quadratically over a long
@@ -108,6 +109,7 @@ export function renderPinLine(pin: Pin): string {
 
 export function renderLessonLine(lesson: Lesson): string {
   // A lesson approved without a human is model-written: on one line, like model pins.
+  // Core does not set `Lesson.authority` yet (tracked): this is for lessons that carry it.
   const content =
     lesson.authority === "model_autonomous"
       ? toSingleLine(lesson.content)
