@@ -10,7 +10,8 @@ export interface PlanMirror {
   /**
    * Called after each committed Living Plan revision (open with an initial plan,
    * `updatePlan`, an approved plan proposal). Best-effort: a failure is reported as a
-   * `PlanMirrorWriteFailedAdvisory` with the next `prepareRequest`.
+   * `PlanMirrorWriteFailedAdvisory` with the next `prepareRequest`, and the latest plan is
+   * written again at the start of each later operation until a write succeeds.
    */
   write(plan: LivingPlan): Promise<void>;
 }
