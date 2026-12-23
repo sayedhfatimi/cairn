@@ -377,7 +377,7 @@ describe("R3-02: Anthropic caches Zone 4 with a rolling breakpoint", () => {
   });
 });
 
-describe("R3-01: Anthropic thinking blocks are replayed only for the open tool round", () => {
+describe("R3-01: Anthropic thinking blocks are replayed with their tool rounds", () => {
   type Wire = ReturnType<AnthropicMessagesAdapter["serialize"]>;
   const SIG_A = "SIG-A";
   const SIG_B = "SIG-B";
@@ -485,7 +485,7 @@ describe("R3-01: Anthropic thinking blocks are replayed only for the open tool r
     expect(adapter.serialize(projection("P", [u1, x1]))).toEqual(second);
   });
 
-  test("in the next round only the newest open round keeps its thinking", () => {
+  test("in the next round both rounds keep their thinking (history is append-only)", () => {
     const adapter = new AnthropicMessagesAdapter({
       modelId: "claude-opus-5-6",
     });
@@ -495,11 +495,15 @@ describe("R3-01: Anthropic thinking blocks are replayed only for the open tool r
     adapter.serialize(projection("P", [u1, x1]));
     const x2 = exchangeFromReply("a2", "c2", SIG_B);
     const third = adapter.serialize(projection("P", [u1, x1, x2]));
-    // Round 1's blocks are a leading run, removed whole; round 2's stay valid.
-    expect(thinkingIn(third)).toEqual([`${SIG_B}-1`, SIG_B]);
+    expect(thinkingIn(third)).toEqual([
+      `${SIG_A}-1`,
+      SIG_A,
+      `${SIG_B}-1`,
+      SIG_B,
+    ]);
   });
 
-  test("dropped when the round is no longer last, after a prefix edit, or with no request history", () => {
+  test("kept when the round is no longer last; dropped after a prefix edit or with no request history", () => {
     const u1 = user("u1", "Audit a.ts");
     const x1 = exchangeFromReply("a1", "c1", SIG_A);
 
@@ -510,7 +514,7 @@ describe("R3-01: Anthropic thinking blocks are replayed only for the open tool r
       thinkingIn(
         closed.serialize(projection("P", [u1, x1, user("u2", "Thanks")])),
       ),
-    ).toEqual([]);
+    ).toEqual([`${SIG_A}-1`, SIG_A]);
 
     // cairn edited the prefix (here Zone 2) since the request that produced the reply.
     const edited = new AnthropicMessagesAdapter({ modelId: "m" });
@@ -555,5 +559,240 @@ describe("R3-01: Anthropic thinking blocks are replayed only for the open tool r
       `${SIG_A}-1`,
       SIG_A,
     ]);
+  });
+});
+
+describe("R3-01 review: thinking is replayed for every round newer than the last prefix edit", () => {
+  type Wire = ReturnType<AnthropicMessagesAdapter["serialize"]>;
+  type Entry = Record<string, unknown>;
+
+  const user = (id: string, text: string): Entry => ({
+    kind: "turn_group",
+    turnId: asTurnId(id),
+    turnGroup: {
+      kind: "user_turn",
+      turnId: asTurnId(id),
+      content: [{ kind: "text", text }],
+      timestamp: 1,
+    },
+  });
+
+  const assistant = (id: string, text: string): Entry => ({
+    kind: "turn_group",
+    turnId: asTurnId(id),
+    turnGroup: {
+      kind: "assistant_turn",
+      turnId: asTurnId(id),
+      content: [{ kind: "text", text }],
+      timestamp: 1,
+    },
+  });
+
+  function projection(
+    entries: readonly Entry[],
+    plan = "P",
+    survivors: unknown = null,
+  ) {
+    return {
+      schemaVersion: 1,
+      zone1Header: HEADER,
+      zone2LivingPlan: { revision: 1, content: plan },
+      zone3Survivors: survivors,
+      primaryCacheBreakpoint: { afterZone: 2 },
+      zone4WorkingMaterial: entries,
+      prefixFingerprint: "sha256:r3-01-review",
+    } as never;
+  }
+
+  /** A tool round whose reply thought before and after its preamble. */
+  function round(n: number, result = `result ${n}`): Entry {
+    const parsed = parseAnthropicResponse(
+      {
+        stop_reason: "tool_use",
+        content: [
+          { type: "thinking", thinking: "", signature: `S${n}a` },
+          { type: "text", text: `Round ${n}.` },
+          { type: "thinking", thinking: "", signature: `S${n}b` },
+          {
+            type: "tool_use",
+            id: `c${n}`,
+            name: "read_file",
+            input: { path: `${n}.ts` },
+          },
+        ],
+      },
+      { turnId: asTurnId(`x${n}`), timestamp: 2 },
+    );
+    return {
+      kind: "turn_group",
+      turnId: asTurnId(`x${n}`),
+      turnGroup: parsed.toToolExchange([
+        {
+          kind: "tool_result",
+          toolCallId: asToolCallId(`c${n}`),
+          content: result,
+        },
+      ]),
+    };
+  }
+
+  const signatures = (request: Wire): string[] =>
+    request.messages.flatMap((m) =>
+      m.content.flatMap((b) =>
+        b.type === "thinking" ? [(b as { signature: string }).signature] : [],
+      ),
+    );
+
+  const unmarked = (request: Wire): Wire =>
+    JSON.parse(
+      JSON.stringify(request, (key, value) =>
+        key === "cache_control" ? undefined : value,
+      ),
+    );
+
+  /** Marked blocks never are thinking blocks, and there are at most four. */
+  function expectMarkersOffThinking(request: Wire): void {
+    const marked = [
+      ...request.system.filter((b) => b.cache_control !== undefined),
+      ...request.messages.flatMap((m) =>
+        m.content.filter((b) => "cache_control" in b),
+      ),
+    ];
+    expect(marked.length).toBeLessThanOrEqual(4);
+    for (const block of marked) {
+      expect(["thinking", "redacted_thinking"]).not.toContain(block.type);
+    }
+  }
+
+  /** Requests of a session that thinks in every round: user, 3 rounds, answer, user, round. */
+  function conversation(adapter: AnthropicMessagesAdapter): Wire[] {
+    const steps: Entry[][] = [];
+    const entries: Entry[] = [user("u1", "Audit the repo")];
+    steps.push([...entries]);
+    for (const n of [1, 2, 3]) {
+      entries.push(round(n));
+      steps.push([...entries]);
+    }
+    entries.push(assistant("a1", "Done."), user("u2", "One more."));
+    steps.push([...entries]);
+    entries.push(round(4));
+    steps.push([...entries]);
+    return steps.map((e) => adapter.serialize(projection(e)));
+  }
+
+  test("append-only history: every request is a byte prefix of the next, cache markers aside", () => {
+    const requests = conversation(
+      new AnthropicMessagesAdapter({ modelId: "claude-opus-5-6" }),
+    );
+    for (let i = 0; i + 1 < requests.length; i += 1) {
+      const a = unmarked(requests[i] as Wire);
+      const b = unmarked(requests[i + 1] as Wire);
+      expect({ ...b, messages: [] }).toEqual({ ...a, messages: [] });
+      expect(b.messages.slice(0, a.messages.length)).toEqual([...a.messages]);
+    }
+    expect(signatures(requests[requests.length - 1] as Wire)).toEqual([
+      "S1a",
+      "S1b",
+      "S2a",
+      "S2b",
+      "S3a",
+      "S3b",
+      "S4a",
+      "S4b",
+    ]);
+    for (const request of requests) {
+      expectMarkersOffThinking(request);
+    }
+  });
+
+  test("a Zone 4 edit drops thinking at and after it and keeps it before", () => {
+    const adapter = new AnthropicMessagesAdapter({ modelId: "m" });
+    const u1 = user("u1", "Audit the repo");
+    adapter.serialize(projection([u1]));
+    adapter.serialize(projection([u1, round(1)]));
+    adapter.serialize(projection([u1, round(1), round(2)]));
+    adapter.serialize(projection([u1, round(1), round(2), round(3)]));
+    // Masking rewrites round 2's tool result: round 2's assistant message comes before
+    // the edit, round 3's after it.
+    const masked = adapter.serialize(
+      projection([u1, round(1), round(2, "[masked]"), round(3)]),
+    );
+    expect(signatures(masked)).toEqual(["S1a", "S1b", "S2a", "S2b"]);
+    expectMarkersOffThinking(masked);
+    // The next request appends to the edited history: what it kept, it keeps.
+    const next = adapter.serialize(
+      projection([u1, round(1), round(2, "[masked]"), round(3), round(4)]),
+    );
+    expect(signatures(next)).toEqual([
+      "S1a",
+      "S1b",
+      "S2a",
+      "S2b",
+      "S4a",
+      "S4b",
+    ]);
+  });
+
+  test("compaction, a Zone 2 or Zone 3 change, or another session on the same adapter drops thinking from the edit on", () => {
+    const history = [user("u1", "Audit the repo"), round(1), round(2)];
+    const warmed = (): AnthropicMessagesAdapter => {
+      const adapter = new AnthropicMessagesAdapter({ modelId: "m" });
+      adapter.serialize(projection(history.slice(0, 1)));
+      adapter.serialize(projection(history.slice(0, 2)));
+      adapter.serialize(projection(history));
+      return adapter;
+    };
+    expect(signatures(warmed().serialize(projection(history)))).toEqual([
+      "S1a",
+      "S1b",
+      "S2a",
+      "S2b",
+    ]);
+
+    const compacted = warmed().serialize(
+      projection([
+        {
+          kind: "compaction_summary",
+          compactionId: "cmp-1",
+          summaryText: "Audited.",
+          provenanceTurnIds: [asTurnId("u1"), asTurnId("x1")],
+          epistemicStatus: "derived",
+        },
+        round(2),
+      ]),
+    );
+    expect(signatures(compacted)).toEqual([]);
+
+    expect(
+      signatures(warmed().serialize(projection(history, "P rev 2"))),
+    ).toEqual([]);
+    expect(
+      signatures(
+        warmed().serialize(
+          projection(history, "P", {
+            activePins: [],
+            activeLessons: [],
+            taskStubs: [
+              {
+                stubId: "stub-1",
+                taskId: "task-1",
+                outcome: "completed",
+                summaryLine: "Done",
+                archiveRefs: ["cairn://s/task-1"],
+                status: "active",
+                createdAt: 1,
+                createdSeq: 1,
+              },
+            ],
+          }),
+        ),
+      ),
+    ).toEqual([]);
+
+    // Two sessions sharing one adapter: each request follows the other session's.
+    const shared = warmed();
+    const other = [user("o1", "Other session"), round(9)];
+    expect(signatures(shared.serialize(projection(other)))).toEqual([]);
+    expect(signatures(shared.serialize(projection(history)))).toEqual([]);
   });
 });
