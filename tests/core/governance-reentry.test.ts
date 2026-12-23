@@ -119,3 +119,45 @@ describe("R2-05: governance callbacks may call back into the session", () => {
     expect(blocked === "hung" ? "hung" : blocked.status).toBe("blocked");
   });
 });
+
+describe("R2-05: a throwing presentBudgetConflict keeps pending advisories", () => {
+  test("a PlanMirror failure is still reported after the callback threw", async () => {
+    let throwOnce = true;
+    const session = await ContextSession.open({
+      sessionId: asSessionId("sess-reentry-throw"),
+      store: new InMemorySessionStore(),
+      provider: new MockProviderAdapter({ maxContextWindow: 4_000 }),
+      summarizer: new DeterministicSummarizer(),
+      governance: {
+        presentBudgetConflict: async () => {
+          if (throwOnce) {
+            throwOnce = false;
+            throw new Error("UI channel closed");
+          }
+        },
+      },
+      planMirror: {
+        read: async () => null,
+        write: async () => {
+          throw new Error("mirror down");
+        },
+      },
+      clock: new ManualClock(1_000),
+      idGenerator: createSequentialIdGenerator(),
+      budget: {
+        ...DEFAULT_BUDGET_CONFIG,
+        outputReserve: 500,
+        minWorkingHeadroom: 2_500,
+      },
+    });
+    await session.updatePlan("P".repeat(5_000), "big plan");
+    await expect(session.prepareRequest(HEADER)).rejects.toThrow(
+      "UI channel closed",
+    );
+    const next = await session.prepareRequest(HEADER);
+    expect(next.status).toBe("blocked");
+    expect(next.advisories.map((a) => a.kind)).toContain(
+      "PlanMirrorWriteFailedAdvisory",
+    );
+  });
+});
