@@ -24,9 +24,10 @@ async function proseSession(options: {
 }) {
   const clock = new ManualClock(1_000);
   const summarizer = new DeterministicSummarizer(options.summarizer ?? {});
+  const store = new InMemorySessionStore();
   const session = await ContextSession.open({
     sessionId: asSessionId("sess-relief"),
-    store: new InMemorySessionStore(),
+    store,
     provider: new MockProviderAdapter({
       maxContextWindow: options.maxContextWindow ?? 100_000,
     }),
@@ -41,7 +42,7 @@ async function proseSession(options: {
       compactionKeepRecentTurns: 1,
     },
   });
-  return { session, clock, summarizer };
+  return { session, clock, summarizer, store };
 }
 
 async function recordProse(
@@ -100,5 +101,37 @@ describe("R2-01: a Stage-2 summarizer failure", () => {
     await expect(session.prepareRequest(HEADER)).rejects.toThrow(
       "summarizer API down",
     );
+  });
+});
+
+describe("R2-01: only summarizer errors become an advisory", () => {
+  test("a store failure while committing the compaction still rejects", async () => {
+    const { session, clock, store } = await proseSession({
+      compactionThreshold: 1_000,
+    });
+    await recordProse(session, clock, 4, 2_000);
+    const append = store.appendEvents.bind(store);
+    store.appendEvents = async (id, expectedSeq, events) => {
+      if (events.some((e) => e.type === "CompactionRecorded")) {
+        throw new Error("disk full");
+      }
+      return append(id, expectedSeq, events);
+    };
+    await expect(session.prepareRequest(HEADER)).rejects.toThrow("disk full");
+  });
+
+  test("compactWorkingMaterial still rejects with the summarizer's own error", async () => {
+    const { session, clock } = await proseSession({
+      compactionThreshold: 1_000,
+      summarizer: {
+        onCompactSpan: () => {
+          throw new Error("summarizer API down");
+        },
+      },
+    });
+    await recordProse(session, clock, 4, 2_000);
+    await expect(
+      session.compactWorkingMaterial({ runStage1: false }),
+    ).rejects.toThrow("summarizer API down");
   });
 });

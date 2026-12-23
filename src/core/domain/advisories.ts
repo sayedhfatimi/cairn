@@ -77,6 +77,8 @@ export interface Zone4PressureAdvisory {
  * (the summarizer threw) for a request that needed compaction only because Zone 4 passed
  * `compactionThreshold`. The compiled request still fits the context window, so it is
  * returned uncompacted; a request that overflows the window still rejects with the error.
+ * Only summarizer errors are reported this way (invariant and store errors reject), and
+ * the next `prepareRequest` tries Stage 2 again (there is no cooldown).
  */
 export interface CompactionFailedAdvisory {
   readonly kind: "CompactionFailedAdvisory";

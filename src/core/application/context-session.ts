@@ -225,6 +225,18 @@ function buildPinProvenance(
   };
 }
 
+/**
+ * A summarizer error during automatic Stage 2 (internal: lets prepareRequest tell it apart
+ * from invariant and store errors, which always reject).
+ */
+class Stage2SummarizerError extends Error {
+  override readonly cause: unknown;
+  constructor(cause: unknown) {
+    super("Stage-2 summarizer failed");
+    this.cause = cause;
+  }
+}
+
 /** `compiled` with `advisory` appended to its advisories. */
 function withAdvisory(
   compiled: CompileProjectionResult,
@@ -744,19 +756,22 @@ export class ContextSession<TWireRequest = unknown> {
     if (stillNeedsStage2) {
       let stage2: CompactWorkingMaterialResult;
       try {
-        stage2 = await this.compactWorkingMaterialUnlocked({
-          runStage1: false,
-          runStage2: true,
-        });
+        stage2 = await this.compactWorkingMaterialUnlocked(
+          { runStage1: false, runStage2: true },
+          { tagSummarizerErrors: true },
+        );
       } catch (error) {
+        if (!(error instanceof Stage2SummarizerError)) {
+          throw error;
+        }
         // Needed only for the threshold: the request fits, so send it uncompacted and
         // say why. An overflowing request can't be sent, so the error still rejects.
         if (compiled.status !== "ready") {
-          throw error;
+          throw error.cause;
         }
         return withAdvisory(
           compiled,
-          compactionFailedAdvisory(compiled, error, this.currentState),
+          compactionFailedAdvisory(compiled, error.cause, this.currentState),
         );
       }
       if (stage2.stage2SpansCompacted > 0) {
@@ -1116,6 +1131,7 @@ export class ContextSession<TWireRequest = unknown> {
 
   private async compactWorkingMaterialUnlocked(
     options?: CompactWorkingMaterialOptions,
+    internal: { readonly tagSummarizerErrors?: boolean } = {},
   ): Promise<CompactWorkingMaterialResult> {
     const runStage1 = options?.runStage1 ?? true;
     const runStage2 = options?.runStage2 ?? true;
@@ -1162,10 +1178,17 @@ export class ContextSession<TWireRequest = unknown> {
         const events: CanonicalEvent[] = [];
         let workingState = this.currentState;
         for (const span of spans) {
-          const result = await this.summarizer.compactSpan({
-            turns: span.turns,
-            turnIds: span.turnIds,
-          });
+          let result: Awaited<ReturnType<SummarizationPort["compactSpan"]>>;
+          try {
+            result = await this.summarizer.compactSpan({
+              turns: span.turns,
+              turnIds: span.turnIds,
+            });
+          } catch (error) {
+            throw internal.tagSummarizerErrors === true
+              ? new Stage2SummarizerError(error)
+              : error;
+          }
           const compactionEvent = buildCompactionEvent({
             state: workingState,
             span,
