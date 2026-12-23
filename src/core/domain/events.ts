@@ -80,6 +80,11 @@ export interface PlanUpdatedEvent extends BaseCanonicalEvent {
   readonly reason: string;
   readonly sourceTaskId: TaskId;
   readonly sourceTurnId?: TurnId;
+  /**
+   * Written as `true` by cairn <= 0.9 whenever a PlanMirror was configured, before the
+   * mirror write ran (so it never proved the write happened). No longer written; kept so
+   * older logs still type-check.
+   */
   readonly mirrorSynced?: boolean;
 }
 

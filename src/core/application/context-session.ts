@@ -280,6 +280,8 @@ interface SharedSessionCore {
   state: CanonicalSessionState;
   opQueue: Promise<void>;
   lastSnapshotSeq: number;
+  /** Failures to report with the next `prepareRequest` result. */
+  pendingAdvisories: RequestAdvisory[];
 }
 
 export class ContextSession<TWireRequest = unknown> {
@@ -347,7 +349,12 @@ export class ContextSession<TWireRequest = unknown> {
     state: CanonicalSessionState,
     lastSnapshotSeq: number,
   ): SharedSessionCore {
-    return { state, opQueue: Promise.resolve(), lastSnapshotSeq };
+    return {
+      state,
+      opQueue: Promise.resolve(),
+      lastSnapshotSeq,
+      pendingAdvisories: [],
+    };
   }
 
   /** `options` with the runtime defaults (clock, id generator, token cache) filled in. */
@@ -437,9 +444,7 @@ export class ContextSession<TWireRequest = unknown> {
 
     const session = new ContextSession(ContextSession.newCore(state, 0), deps);
     await session.maybeAutoSnapshotUnlocked();
-    if (options.planMirror !== undefined && state.livingPlan !== null) {
-      await options.planMirror.write(state.livingPlan);
-    }
+    await session.mirrorPlanUnlocked();
     return session;
   }
 
@@ -495,6 +500,34 @@ export class ContextSession<TWireRequest = unknown> {
         // Auto-checkpointing is best-effort; canonical events are already persisted.
       }
     }
+  }
+
+  /**
+   * Writes the committed Living Plan to the PlanMirror, if any. Best-effort: the plan is
+   * already committed, so a failed write is reported with the next `prepareRequest`
+   * (`PlanMirrorWriteFailedAdvisory`) instead of rejecting the operation.
+   */
+  private async mirrorPlanUnlocked(): Promise<void> {
+    const plan = this.currentState.livingPlan;
+    if (this.planMirror === undefined || plan === null) {
+      return;
+    }
+    try {
+      await this.planMirror.write(plan);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      this.core.pendingAdvisories.push({
+        kind: "PlanMirrorWriteFailedAdvisory",
+        revision: plan.revision,
+        error: reason,
+        message: `Living Plan revision ${plan.revision} is committed but was not written to the PlanMirror (${reason}).`,
+      });
+    }
+  }
+
+  /** The reported failures not yet handed to a `prepareRequest` result (and clears them). */
+  private takePendingAdvisories(): readonly RequestAdvisory[] {
+    return this.core.pendingAdvisories.splice(0);
   }
 
   get state(): CanonicalSessionState {
@@ -729,7 +762,7 @@ export class ContextSession<TWireRequest = unknown> {
           status: "blocked",
           reason: compiled.reason,
           telemetry: compiled.telemetry,
-          advisories: compiled.advisories,
+          advisories: [...compiled.advisories, ...this.takePendingAdvisories()],
         };
       }
 
@@ -758,7 +791,7 @@ export class ContextSession<TWireRequest = unknown> {
         projection: compiled.projection,
         serialized,
         telemetry: compiled.telemetry,
-        advisories: compiled.advisories,
+        advisories: [...compiled.advisories, ...this.takePendingAdvisories()],
       };
     });
   }
@@ -1077,12 +1110,8 @@ export class ContextSession<TWireRequest = unknown> {
       };
       await this.commitEventsUnlocked([event]);
 
-      if (
-        proposal.payload.kind === "plan" &&
-        this.planMirror !== undefined &&
-        this.currentState.livingPlan !== null
-      ) {
-        await this.planMirror.write(this.currentState.livingPlan);
+      if (proposal.payload.kind === "plan") {
+        await this.mirrorPlanUnlocked();
       }
     });
   }
@@ -1160,15 +1189,9 @@ export class ContextSession<TWireRequest = unknown> {
         reason,
         sourceTaskId: this.currentSourceTaskId(),
         ...(sourceTurnId !== undefined ? { sourceTurnId } : {}),
-        ...(this.planMirror !== undefined ? { mirrorSynced: true } : {}),
       };
       await this.commitEventsUnlocked([event]);
-      if (
-        this.planMirror !== undefined &&
-        this.currentState.livingPlan !== null
-      ) {
-        await this.planMirror.write(this.currentState.livingPlan);
-      }
+      await this.mirrorPlanUnlocked();
     });
   }
 
