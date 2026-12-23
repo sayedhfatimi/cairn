@@ -13,7 +13,7 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import {
   asSessionId,
   CAIRN_SCHEMA_VERSION,
@@ -24,6 +24,7 @@ import {
   type SessionId,
   type SessionStateSnapshot,
   type SessionStore,
+  sha256Hex,
 } from "../../core/index.js";
 import { isJsonObject, parseSnapshotJson } from "../shared/store.js";
 
@@ -56,7 +57,11 @@ export interface JsonlSessionStoreOptions {
 
 const SAFE_SESSION_FILENAME = /^[A-Za-z0-9._-]+$/;
 
-/** On-disk names: `<sessionId>.jsonl`, `<sessionId>.snapshot.json`, `<file>.lock`, `<lock>.reclaim`. */
+/**
+ * On-disk names: `<sessionId>.jsonl`, `<sessionId>.snapshot.json`, `<file>.lock`,
+ * `<lock>.reclaim`; every name but the session file is shortened by `fitFileName` when it
+ * would exceed 255 bytes.
+ */
 const SESSION_FILE_EXT = ".jsonl";
 const SNAPSHOT_FILE_EXT = ".snapshot.json";
 const LOCK_FILE_SUFFIX = ".lock";
@@ -70,6 +75,40 @@ function isSafeSessionFileStem(stem: string): boolean {
     stem !== ".." &&
     !stem.includes("..")
   );
+}
+
+/** Longest file name (one path component) common filesystems accept, in bytes. */
+const MAX_FILE_NAME_BYTES = 255;
+
+/** Hex characters of the SHA-256 that stands in for the cut part of a shortened name. */
+const SHORTENED_NAME_HASH_CHARS = 16;
+
+/**
+ * The file name at `path`, shortened when it would exceed `MAX_FILE_NAME_BYTES`: its
+ * leading part, `~`, the first 16 hex characters of the full name's SHA-256, then
+ * `keepSuffix` (a suffix of the name that must stay recognisable). Stable for a given
+ * name, so every process derives the same one; `~` never occurs in a session-id stem, so
+ * a shortened name never looks like a session file. Names here are ASCII (safe stems and
+ * fixed suffixes), so length is bytes. The session file `<id>.jsonl` itself is never
+ * shortened, so existing logs stay where they are.
+ */
+function fitFileName(path: string, keepSuffix: string): string {
+  const name = basename(path);
+  if (name.length <= MAX_FILE_NAME_BYTES) {
+    return path;
+  }
+  const hash = sha256Hex(name).slice(0, SHORTENED_NAME_HASH_CHARS);
+  const head = name.slice(
+    0,
+    MAX_FILE_NAME_BYTES - 1 - SHORTENED_NAME_HASH_CHARS - keepSuffix.length,
+  );
+  return join(dirname(path), `${head}~${hash}${keepSuffix}`);
+}
+
+/** A sibling temp name for `path`: `<name>.tmp.<pid>.<token>`, shortened if needed. */
+function tempFilePath(path: string): string {
+  const suffix = `.tmp.${process.pid}.${randomToken()}`;
+  return fitFileName(`${path}${suffix}`, suffix);
 }
 
 function errnoCode(err: unknown): string | undefined {
@@ -86,7 +125,7 @@ async function writeFileAtomic(
   targetPath: string,
   content: string,
 ): Promise<void> {
-  const tmpPath = `${targetPath}.tmp.${process.pid}.${randomToken()}`;
+  const tmpPath = tempFilePath(targetPath);
   try {
     await writeFile(tmpPath, content, "utf8");
     await rename(tmpPath, targetPath);
@@ -253,18 +292,20 @@ async function removeAbandonedReclaimGuard(
   let guardStat: Stats;
   try {
     guardStat = await stat(reclaimLockPath);
-  } catch {
-    return "removed";
+  } catch (err) {
+    // Only a guard that is gone counts as removed; any other failure is waited out.
+    return errnoCode(err) === "ENOENT" ? "removed" : "fresh";
   }
   if (Date.now() - guardStat.mtimeMs < lockStaleMs) {
     return "fresh";
   }
-  const capturedPath = `${reclaimLockPath}.tmp.${process.pid}.${randomToken()}`;
+  const capturedPath = tempFilePath(reclaimLockPath);
   try {
     await rename(reclaimLockPath, capturedPath);
-  } catch {
-    // Already removed by another process.
-    return "removed";
+  } catch (err) {
+    // ENOENT: already removed by another process. Anything else (e.g. a name the
+    // filesystem rejects) leaves the guard in place, so it must be waited for.
+    return errnoCode(err) === "ENOENT" ? "removed" : "fresh";
   }
   let captured: Stats | undefined;
   try {
@@ -460,7 +501,10 @@ export class JsonlSessionStore implements SessionStore {
 
   private snapshotFilePath(sessionId: SessionId): string {
     const basePath = this.sessionFilePath(sessionId);
-    return `${basePath.slice(0, -SESSION_FILE_EXT.length)}${SNAPSHOT_FILE_EXT}`;
+    return fitFileName(
+      `${basePath.slice(0, -SESSION_FILE_EXT.length)}${SNAPSHOT_FILE_EXT}`,
+      SNAPSHOT_FILE_EXT,
+    );
   }
 
   /**
@@ -493,7 +537,10 @@ export class JsonlSessionStore implements SessionStore {
     filePath: string,
     fn: () => Promise<T>,
   ): Promise<T> {
-    const lockPath = `${filePath}${LOCK_FILE_SUFFIX}`;
+    const lockPath = fitFileName(
+      `${filePath}${LOCK_FILE_SUFFIX}`,
+      LOCK_FILE_SUFFIX,
+    );
     await mkdir(this.directory, { recursive: true });
 
     const lockToken = `${process.pid}-${Date.now()}-${randomToken()}`;
@@ -519,7 +566,10 @@ export class JsonlSessionStore implements SessionStore {
     const staleEnabled =
       Number.isFinite(this.lockStaleMs) && this.lockStaleMs > 0;
     const reclaim: ReclaimContext = {
-      reclaimLockPath: `${lockPath}${RECLAIM_LOCK_SUFFIX}`,
+      reclaimLockPath: fitFileName(
+        `${lockPath}${RECLAIM_LOCK_SUFFIX}`,
+        RECLAIM_LOCK_SUFFIX,
+      ),
       token: lockToken,
       lockStaleMs: this.lockStaleMs,
       settleMs: Math.min(RECLAIM_SETTLE_MS, this.lockStaleMs / 4),

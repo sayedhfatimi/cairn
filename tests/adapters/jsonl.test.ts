@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JsonlSessionStore } from "../../src/adapters/jsonl/index.js";
@@ -197,5 +204,81 @@ describe("JsonlSessionStore (cairn/adapters/jsonl)", () => {
     await expect(recoveringStore.loadEvents(midCorrupt)).rejects.toThrow(
       InvariantViolationError,
     );
+  });
+});
+
+/** A minimal event the store accepts (it does not re-validate event shapes). */
+function storeEvent(seq: number, sessionId: string) {
+  return {
+    eventId: `e${seq}`,
+    seq,
+    timestamp: 1_000 + seq,
+    type: "TurnRecorded",
+    sessionId,
+  } as never;
+}
+
+describe("R3-06: long session ids keep every derived file name within 255 bytes", () => {
+  const OLD = new Date(Date.now() - 3_600_000);
+
+  test("a stale lock plus an abandoned guard for a 230-character id is reclaimed, not wedged", async () => {
+    const dir = await makeTempDir();
+    const id = "a".repeat(230);
+    const lockPath = join(dir, `${id}.jsonl.lock`);
+    await writeFile(lockPath, "foreign", "utf8");
+    await utimes(lockPath, OLD, OLD);
+    await writeFile(`${lockPath}.reclaim`, "", "utf8");
+    await utimes(`${lockPath}.reclaim`, OLD, OLD);
+    const store = new JsonlSessionStore({
+      directory: dir,
+      lockMaxRetries: 5,
+      lockRetryDelayMs: 1,
+    });
+    await store.appendEvents(asSessionId(id), 0, [storeEvent(1, id)]);
+    expect((await store.loadEvents(asSessionId(id))).length).toBe(1);
+    // The lock name itself is unchanged for an id where it fits.
+    await writeFile(lockPath, "held", "utf8");
+    await expect(
+      store.appendEvents(asSessionId(id), 1, [storeEvent(2, id)]),
+    ).rejects.toThrow("Timed out acquiring JSONL advisory lock");
+  });
+
+  test("snapshots, the recovery rewrite and locks work up to the longest id a session file allows", async () => {
+    for (const length of [225, 249]) {
+      const dir = await makeTempDir();
+      const id = "b".repeat(length);
+      const sessionId = asSessionId(id);
+      const store = new JsonlSessionStore({
+        directory: dir,
+        recoverTruncatedTail: true,
+      });
+      const session = await ContextSession.open({
+        sessionId,
+        store,
+        provider: new MockProviderAdapter(),
+        summarizer: new DeterministicSummarizer(),
+        clock: new ManualClock(1_000),
+        idGenerator: createSequentialIdGenerator(),
+      });
+      await session.updatePlan("Long ids", "R3-06");
+      const seq = session.state.lastSeq;
+      expect(await session.saveSnapshot()).not.toBeNull();
+      expect((await store.loadSnapshot(sessionId))?.seq).toBe(seq);
+
+      // A crash mid-append leaves a partial tail: the next append rewrites the file.
+      const file = join(dir, `${id}.jsonl`);
+      await writeFile(
+        file,
+        `${await readFile(file, "utf8")}{"partial":`,
+        "utf8",
+      );
+      await store.appendEvents(sessionId, seq, [storeEvent(seq + 1, id)]);
+      expect((await store.loadEvents(sessionId)).length).toBe(seq + 1);
+
+      const names = await readdir(dir);
+      expect(names).toContain(`${id}.jsonl`);
+      expect(names.every((n) => Buffer.byteLength(n) <= 255)).toBe(true);
+      expect(await store.listSessions()).toEqual([sessionId]);
+    }
   });
 });
