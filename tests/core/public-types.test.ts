@@ -13,6 +13,7 @@ import type {
   DistillPinInput,
   HarnessCursorBase,
   ReconcileCandidate,
+  ReconcileOptions,
   ReconcileOutcome,
   ReconcileRecordedTurn,
   ReconcileResult,
@@ -281,7 +282,11 @@ describe("history sync contract (phase 2, plugin history sync)", () => {
     assertType<
       Equals<
         typeof turnGroupsEquivalent,
-        (a: AtomicTurnGroup, b: AtomicTurnGroup) => boolean
+        (
+          a: AtomicTurnGroup,
+          b: AtomicTurnGroup,
+          options?: ReconcileOptions,
+        ) => boolean
       >
     >(true);
     assertType<
@@ -290,7 +295,14 @@ describe("history sync contract (phase 2, plugin history sync)", () => {
         (
           recorded: readonly ReconcileRecordedTurn[],
           candidates: readonly ReconcileCandidate[],
+          options?: ReconcileOptions,
         ) => ReconcileResult
+      >
+    >(true);
+    assertType<
+      Equals<
+        ReconcileOptions,
+        { readonly drift?: boolean; readonly looseShape?: boolean }
       >
     >(true);
     assertType<
