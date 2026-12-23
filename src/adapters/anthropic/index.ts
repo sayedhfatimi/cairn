@@ -6,7 +6,9 @@ import {
   type ProviderCapabilities,
   type RequestProjection,
   renderZone2Text,
+  sha256Hex,
   type TextBlock,
+  type ToolExchangeGroup,
   type ToolUseBlock,
   type UsageTelemetry,
 } from "../../core/index.js";
@@ -53,7 +55,20 @@ export interface AnthropicToolDefinition {
   readonly input_schema: Record<string, unknown>;
 }
 
+/**
+ * A thinking block as the reply carried it, replayed unchanged (only for the open tool
+ * round, see `AnthropicMessagesAdapter.serialize`).
+ */
+export type AnthropicThinkingBlock =
+  | {
+      readonly type: "thinking";
+      readonly thinking: string;
+      readonly signature: string;
+    }
+  | { readonly type: "redacted_thinking"; readonly data: string };
+
 export type AnthropicContentBlock =
+  | AnthropicThinkingBlock
   | {
       readonly type: "text";
       readonly text: string;
@@ -109,13 +124,62 @@ export interface AnthropicMessagesResponse {
   } | null;
 }
 
-/** Pure inbound parser mapping an Anthropic Messages JSON reply into cairn canonical turns + telemetry. */
+/**
+ * `ToolUseBlock.providerMetadata` key holding a reply's thinking blocks (on its first
+ * tool_use): the reply's kept blocks in order, thinking blocks verbatim, text blocks as a
+ * short SHA-256 of their text and tool_use blocks as their id. The layout lets
+ * `serialize` put each thinking block back exactly where the reply had it, and only when
+ * the rest of the assistant message is still what the reply held.
+ */
+const THINKING_METADATA_KEY = "anthropicThinking";
+
+/** Hex characters of a text block's SHA-256 kept in the thinking layout. */
+const TEXT_DIGEST_CHARS = 16;
+
+type ThinkingLayoutItem =
+  | AnthropicThinkingBlock
+  | { readonly type: "text"; readonly sha256: string }
+  | { readonly type: "tool_use"; readonly id: string };
+
+function textDigest(text: string): string {
+  return sha256Hex(text).slice(0, TEXT_DIGEST_CHARS);
+}
+
+/** A reply block as a thinking block to replay, or `undefined` when it is not one. */
+function readThinkingBlock(block: {
+  readonly type: string;
+  readonly [key: string]: unknown;
+}): AnthropicThinkingBlock | undefined {
+  if (
+    block.type === "thinking" &&
+    typeof block.thinking === "string" &&
+    typeof block.signature === "string"
+  ) {
+    return {
+      type: "thinking",
+      thinking: block.thinking,
+      signature: block.signature,
+    };
+  }
+  if (block.type === "redacted_thinking" && typeof block.data === "string") {
+    return { type: "redacted_thinking", data: block.data };
+  }
+  return undefined;
+}
+
+/**
+ * Pure inbound parser mapping an Anthropic Messages JSON reply into cairn canonical turns +
+ * telemetry. When the reply both thinks and calls tools, its thinking blocks are kept in the
+ * first tool_use's `providerMetadata` so the open tool round can go back with them.
+ */
 export function parseAnthropicResponse(
   response: AnthropicMessagesResponse,
   options: ParseResponseOptions,
 ): ParsedProviderResponse {
   const textBlocks: TextBlock[] = [];
   const toolUses: ToolUseBlock[] = [];
+  const layout: (ThinkingLayoutItem | { readonly text: string })[] = [];
+  let thinks = false;
 
   for (const block of response.content ?? []) {
     if (
@@ -124,6 +188,7 @@ export function parseAnthropicResponse(
       block.text.length > 0
     ) {
       textBlocks.push({ kind: "text", text: block.text });
+      layout.push({ text: block.text });
     } else if (
       block.type === "tool_use" &&
       typeof block.id === "string" &&
@@ -137,7 +202,29 @@ export function parseAnthropicResponse(
         name: block.name,
         input: "input" in block ? (block.input ?? {}) : {},
       });
+      layout.push({ type: "tool_use", id: block.id });
+    } else {
+      const thinking = readThinkingBlock(block);
+      if (thinking !== undefined) {
+        thinks = true;
+        layout.push(thinking);
+      }
     }
+  }
+
+  const firstUse = toolUses[0];
+  if (thinks && firstUse !== undefined) {
+    toolUses[0] = {
+      ...firstUse,
+      providerMetadata: {
+        [THINKING_METADATA_KEY]: layout.map(
+          (item): ThinkingLayoutItem =>
+            "type" in item
+              ? item
+              : { type: "text", sha256: textDigest(item.text) },
+        ),
+      },
+    };
   }
 
   const usage: UsageTelemetry | null =
@@ -270,11 +357,32 @@ function buildSystemBlocks(
   return system;
 }
 
-/** Zone 4 as strictly alternating user/assistant messages, opening with a user turn. */
-function buildMessages(
-  entries: RequestProjection["zone4WorkingMaterial"],
-): AnthropicMessage[] {
+/**
+ * The open tool round: the tool exchange that is Zone 4's last entry, whose results the
+ * model reads next, and the assistant message holding exactly its blocks.
+ */
+interface OpenToolRound {
+  readonly group: ToolExchangeGroup;
+  /** Index in the built messages of the assistant message with the round's blocks. */
+  readonly messageIndex: number;
+}
+
+/**
+ * Zone 4 as strictly alternating user/assistant messages, opening with a user turn, and
+ * the open tool round when its assistant message holds nothing else (not coalesced).
+ */
+function buildMessages(entries: RequestProjection["zone4WorkingMaterial"]): {
+  readonly messages: AnthropicMessage[];
+  readonly openRound: OpenToolRound | undefined;
+} {
   const rawMessages: MutableAnthropicMessage[] = [];
+  const lastEntry = entries[entries.length - 1];
+  let openRun:
+    | {
+        readonly group: ToolExchangeGroup;
+        readonly run: MutableAnthropicMessage;
+      }
+    | undefined;
 
   visitZone4(entries, {
     userTurn: (group) => {
@@ -305,6 +413,17 @@ function buildMessages(
         });
       }
       appendOrCoalesce(rawMessages, "assistant", assistantBlocks);
+      const run = rawMessages[rawMessages.length - 1];
+      if (
+        lastEntry?.kind === "turn_group" &&
+        lastEntry.turnGroup === group &&
+        run !== undefined &&
+        run.role === "assistant" &&
+        run.items.length === assistantBlocks.length &&
+        assistantBlocks.length > 0
+      ) {
+        openRun = { group, run };
+      }
 
       const resultBlocks: AnthropicContentBlock[] = group.toolResults.map(
         (r) => ({
@@ -330,7 +449,76 @@ function buildMessages(
     text: SESSION_RESUMED_PLACEHOLDER,
   });
 
-  return rawMessages.map((m) => ({ role: m.role, content: m.items }));
+  const messageIndex =
+    openRun !== undefined ? rawMessages.indexOf(openRun.run) : -1;
+  return {
+    messages: rawMessages.map((m) => ({ role: m.role, content: m.items })),
+    openRound:
+      openRun !== undefined && messageIndex >= 0
+        ? { group: openRun.group, messageIndex }
+        : undefined,
+  };
+}
+
+/** A stored thinking layout item when `value` is a well-formed one, else `undefined`. */
+function readLayoutItem(value: unknown): ThinkingLayoutItem | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const item = value as {
+    readonly type?: unknown;
+    readonly [k: string]: unknown;
+  };
+  if (item.type === "text" && typeof item.sha256 === "string") {
+    return { type: "text", sha256: item.sha256 };
+  }
+  if (item.type === "tool_use" && typeof item.id === "string") {
+    return { type: "tool_use", id: item.id };
+  }
+  return readThinkingBlock(item as { readonly type: string });
+}
+
+/**
+ * The open round's assistant content with its reply's thinking blocks put back where the
+ * reply had them, or `undefined` when the round carries none or its message no longer
+ * holds exactly the reply's text and tool_use blocks, in order.
+ */
+function contentWithThinking(
+  group: ToolExchangeGroup,
+  rendered: readonly AnthropicContentBlock[],
+): AnthropicContentBlock[] | undefined {
+  const stored = group.toolUses[0]?.providerMetadata?.[THINKING_METADATA_KEY];
+  if (!Array.isArray(stored)) return undefined;
+  const content: AnthropicContentBlock[] = [];
+  let next = 0;
+  let thinks = false;
+  for (const value of stored) {
+    const item = readLayoutItem(value);
+    if (item === undefined) return undefined;
+    if (item.type === "thinking" || item.type === "redacted_thinking") {
+      content.push(item);
+      thinks = true;
+      continue;
+    }
+    const block = rendered[next];
+    next += 1;
+    if (
+      block === undefined ||
+      (item.type === "text" &&
+        (block.type !== "text" || textDigest(block.text) !== item.sha256)) ||
+      (item.type === "tool_use" &&
+        (block.type !== "tool_use" || block.id !== item.id))
+    ) {
+      return undefined;
+    }
+    content.push(block);
+  }
+  return thinks && next === rendered.length ? content : undefined;
+}
+
+/** Drops every `cache_control` marker: moving markers is not a prefix edit. */
+function withoutMarkers<T extends { readonly cache_control?: unknown }>(
+  blocks: readonly T[],
+): Omit<T, "cache_control">[] {
+  return blocks.map(({ cache_control: _marker, ...rest }) => rest);
 }
 
 /**
@@ -345,7 +533,13 @@ function withRollingBreakpoint(
   const lastIndex = out.length - 1;
   const last = out[lastIndex];
   const lastBlock = last?.content[last.content.length - 1];
-  if (last === undefined || lastBlock === undefined) {
+  if (
+    last === undefined ||
+    lastBlock === undefined ||
+    // Thinking blocks cannot carry cache_control (cairn never ends a message with one).
+    lastBlock.type === "thinking" ||
+    lastBlock.type === "redacted_thinking"
+  ) {
     return out;
   }
   out[lastIndex] = {
@@ -448,6 +642,11 @@ function validateAssistantMessage(
   }
 }
 
+/**
+ * Anthropic Messages wire adapter. A reply's thinking blocks go back only with the open
+ * tool round, and only when this instance serialised the request that reply answered, so
+ * use one instance per session to keep that reasoning across tool rounds.
+ */
 export class AnthropicMessagesAdapter
   implements
     ProviderAdapter<AnthropicMessagesRequest, AnthropicMessagesResponse>
@@ -457,6 +656,14 @@ export class AnthropicMessagesAdapter
   readonly capabilities: ProviderCapabilities;
   private readonly maxTokens: number;
   private readonly counter: (text: string) => number | Promise<number>;
+  /**
+   * The last two distinct requests this instance serialised, as prefix keys (model,
+   * system and tools, then each message, without thinking blocks or cache markers). The
+   * thinking of a reply is bound to the request that produced it; it is replayed only
+   * when the new request, up to the round's assistant message, is that request unchanged.
+   */
+  private lastRequestKey: string | undefined;
+  private priorRequestKey: string | undefined;
 
   constructor(options: AnthropicAdapterOptions) {
     if (
@@ -495,15 +702,77 @@ export class AnthropicMessagesAdapter
       }),
     );
 
+    const system = buildSystemBlocks(projection);
+    const { messages, openRound } = buildMessages(
+      projection.zone4WorkingMaterial,
+    );
+    const replayed = this.replayOpenRoundThinking(
+      system,
+      tools,
+      messages,
+      openRound,
+    );
+
     return {
       model: this.modelId,
       max_tokens: this.maxTokens,
-      system: buildSystemBlocks(projection),
+      system,
       ...(tools !== undefined ? { tools } : {}),
-      messages: withRollingBreakpoint(
-        buildMessages(projection.zone4WorkingMaterial),
-      ),
+      messages: withRollingBreakpoint(replayed),
     };
+  }
+
+  /**
+   * Puts the open tool round's thinking back (R3-01) when the request up to that round's
+   * assistant message is byte-identical, cache markers aside, to the request this
+   * instance serialised before (the one the model answered); otherwise the request goes
+   * without thinking, which the API accepts. Earlier rounds never get theirs back: they
+   * are a leading run of thinking blocks, which can be removed whole. Never blanket
+   * replay: cairn edits history (masking, compaction, Zones 2–3), and thinking replayed
+   * after an edit is rejected ("Invalid signature in thinking block").
+   */
+  private replayOpenRoundThinking(
+    system: readonly AnthropicSystemTextBlock[],
+    tools: readonly AnthropicToolDefinition[] | undefined,
+    messages: AnthropicMessage[],
+    openRound: OpenToolRound | undefined,
+  ): AnthropicMessage[] {
+    const head = JSON.stringify([
+      this.modelId,
+      withoutMarkers(system),
+      tools ?? null,
+    ]);
+    const messageKeys = messages.map((m) => JSON.stringify(m));
+    const keyOf = (count: number): string =>
+      [head, ...messageKeys.slice(0, count)].join("\n");
+    const requestKey = keyOf(messageKeys.length);
+    // Serialising the same request again compares with the one before it.
+    const answered =
+      requestKey === this.lastRequestKey
+        ? this.priorRequestKey
+        : this.lastRequestKey;
+    if (requestKey !== this.lastRequestKey) {
+      this.priorRequestKey = this.lastRequestKey;
+      this.lastRequestKey = requestKey;
+    }
+
+    if (openRound === undefined || answered === undefined) {
+      return messages;
+    }
+    if (keyOf(openRound.messageIndex) !== answered) {
+      return messages;
+    }
+    const message = messages[openRound.messageIndex];
+    if (message === undefined) {
+      return messages;
+    }
+    const content = contentWithThinking(openRound.group, message.content);
+    if (content === undefined) {
+      return messages;
+    }
+    const out = [...messages];
+    out[openRound.messageIndex] = { role: message.role, content };
+    return out;
   }
 
   validateWireRequest(request: AnthropicMessagesRequest): readonly string[] {
