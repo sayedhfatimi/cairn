@@ -222,23 +222,47 @@ function textParts(content: readonly TextBlock[]): GeminiPart[] {
   return content.map((b) => ({ text: b.text }));
 }
 
-/** Zones 1–3 as systemInstruction text parts. */
-function buildSystemParts(projection: RequestProjection): GeminiTextPart[] {
-  const systemParts: GeminiTextPart[] = [];
-  systemParts.push({ text: formatZone1HeaderText(projection.zone1Header) });
-
+/**
+ * Zones 2–3 as one `<cairn_session_context>` block (the wrapper both cairn host plugins
+ * use), or `undefined` when both are absent or empty. They lead the user content rather
+ * than sitting in `systemInstruction`: changing Gemini's `systemInstruction` invalidates
+ * its whole implicit cache, and Zones 2–3 change at every task boundary and plan update,
+ * while Zone 1 (`systemInstruction`) and the tools stay byte-identical.
+ */
+function zone23Block(projection: RequestProjection): string | undefined {
+  const sections: string[] = [];
   if (projection.zone2LivingPlan !== null) {
-    systemParts.push({
-      text: renderZone2Text(projection.zone2LivingPlan),
-    });
+    sections.push(renderZone2Text(projection.zone2LivingPlan));
   }
-
   if (projection.zone3Survivors !== null) {
-    systemParts.push({
-      text: formatZone3Section(projection.zone3Survivors),
-    });
+    sections.push(formatZone3Section(projection.zone3Survivors));
   }
-  return systemParts;
+  const nonEmpty = sections.filter((text) => text.length > 0);
+  if (nonEmpty.length === 0) {
+    return undefined;
+  }
+  return [
+    "<cairn_session_context>",
+    ...nonEmpty,
+    "</cairn_session_context>",
+  ].join("\n\n");
+}
+
+/**
+ * Puts the Zones 2–3 block first in the leading user content: prepended as its first part
+ * when Zone 4 opens with the user, otherwise as a new leading user content.
+ */
+function withLeadingZone23(
+  contents: MutableGeminiContent[],
+  block: string | undefined,
+): void {
+  if (block === undefined) return;
+  const first = contents[0];
+  if (first !== undefined && first.role === "user") {
+    first.items = [{ text: block }, ...first.items];
+    return;
+  }
+  contents.unshift({ role: "user", items: [{ text: block }] });
 }
 
 /** functionResponse parts in a user turn need a preceding model turn with functionCalls. */
@@ -366,6 +390,7 @@ export class GeminiGenerateContentAdapter
       },
     });
 
+    withLeadingZone23(contents, zone23Block(projection));
     // Gemini GenerateContent API requires contents[0].role === "user" when contents is non-empty
     ensureLeadingRole(contents, "user", { text: SESSION_RESUMED_PLACEHOLDER });
 
@@ -384,7 +409,10 @@ export class GeminiGenerateContentAdapter
 
     return {
       model: this.modelId,
-      systemInstruction: { parts: buildSystemParts(projection) },
+      // Zone 1 only: Zones 2–3 lead the user content (see `zone23Block`).
+      systemInstruction: {
+        parts: [{ text: formatZone1HeaderText(projection.zone1Header) }],
+      },
       ...(tools !== undefined ? { tools } : {}),
       contents: contents.map((c) => ({ role: c.role, parts: c.items })),
       ...(this.maxOutputTokens !== undefined

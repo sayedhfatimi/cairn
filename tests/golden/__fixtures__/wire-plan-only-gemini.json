@@ -4,13 +4,19 @@
     "parts": [
       {
         "text": "Plan-only system prompt.\n\nRule A."
-      },
-      {
-        "text": "[Living Plan rev 1]\nSingle step plan"
       }
     ]
   },
-  "contents": [],
+  "contents": [
+    {
+      "role": "user",
+      "parts": [
+        {
+          "text": "<cairn_session_context>\n\n[Living Plan rev 1]\nSingle step plan\n\n</cairn_session_context>"
+        }
+      ]
+    }
+  ],
   "generationConfig": {
     "maxOutputTokens": 2048
   }

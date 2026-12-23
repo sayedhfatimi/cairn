@@ -259,7 +259,8 @@ describe("cairn v0.7.0 autonomous controller modes & human-pin protection", () =
         "MODEL",
       );
       expect(JSON.stringify(openaiReq.input)).toContain("MODEL");
-      expect(JSON.stringify(geminiReq.systemInstruction)).toContain("MODEL");
+      // Gemini carries Zones 2–3 in its leading user content (R3-05).
+      expect(JSON.stringify(geminiReq.contents[0])).toContain("MODEL");
     }
 
     // Model CAN unpin its own consolidated [MODEL] pin

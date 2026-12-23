@@ -4,9 +4,6 @@
     "parts": [
       {
         "text": "Lessons-only system prompt."
-      },
-      {
-        "text": "## Lessons\n[Lesson lesson-1]: tool_result blocks must precede trailing text."
       }
     ]
   },
@@ -46,6 +43,9 @@
     {
       "role": "user",
       "parts": [
+        {
+          "text": "<cairn_session_context>\n\n## Lessons\n[Lesson lesson-1]: tool_result blocks must precede trailing text.\n\n</cairn_session_context>"
+        },
         {
           "text": "Go."
         }
