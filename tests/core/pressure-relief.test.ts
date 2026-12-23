@@ -55,11 +55,12 @@ async function recordProse(
   clock: ManualClock,
   count: number,
   chars: number,
+  prefix = "p",
 ): Promise<void> {
   for (let i = 1; i <= count; i += 1) {
     await session.recordTurn({
       kind: i % 2 === 1 ? "user_turn" : "assistant_turn",
-      turnId: asTurnId(`p${i}`),
+      turnId: asTurnId(`${prefix}${i}`),
       content: [{ kind: "text", text: `${i}:${"P".repeat(chars)}` }],
       timestamp: clock.advance(10),
     });
@@ -373,5 +374,230 @@ describe("R2-03: relief runs only when compaction can help", () => {
     expect(
       summarizer.calls.filter((c) => c.op === "compactSpan").length,
     ).toBeGreaterThan(0);
+  });
+});
+
+describe("Stage-2 cooldown after a threshold-only summarizer failure", () => {
+  const SECOND = 1_000;
+  const MINUTE = 60 * SECOND;
+
+  /** A summarizer that fails while `state.failing` is true, with its compactSpan call count. */
+  function switchable() {
+    const state = { failing: true, error: "summarizer API down" };
+    const options: DeterministicSummarizerOptions = {
+      onCompactSpan: (input) => {
+        if (state.failing) {
+          throw new Error(state.error);
+        }
+        return { summary: `Compacted ${input.turnIds.length} turn(s)` };
+      },
+    };
+    return { state, options };
+  }
+
+  function compactCalls(summarizer: DeterministicSummarizer): number {
+    return summarizer.calls.filter((c) => c.op === "compactSpan").length;
+  }
+
+  function failedAdvisory(prepared: {
+    readonly advisories: readonly unknown[];
+  }) {
+    return prepared.advisories.find(
+      (a) =>
+        typeof a === "object" &&
+        a !== null &&
+        (a as { kind?: unknown }).kind === "CompactionFailedAdvisory",
+    );
+  }
+
+  test("a threshold-only failure skips Stage 2 for 60 s, with the same advisory, then retries", async () => {
+    const { state, options } = switchable();
+    const { session, clock, summarizer } = await proseSession({
+      compactionThreshold: 1_000,
+      summarizer: options,
+    });
+    await recordProse(session, clock, 4, 2_000);
+
+    const first = await session.prepareRequest(HEADER);
+    expect(first.status).toBe("ready");
+    expect(compactCalls(summarizer)).toBe(1);
+    const firstAdvisory = failedAdvisory(first);
+    expect(firstAdvisory).toMatchObject({ error: "summarizer API down" });
+
+    // Cooling down: no retry, same advisory (fed the last failure).
+    state.error = "a different error the summarizer would now give";
+    clock.advance(MINUTE - 1);
+    const cooling = await session.prepareRequest(HEADER);
+    expect(cooling.status).toBe("ready");
+    expect(compactCalls(summarizer)).toBe(1);
+    expect(failedAdvisory(cooling)).toEqual(firstAdvisory);
+
+    // The cooldown is over: Stage 2 is attempted again.
+    clock.advance(1);
+    const retried = await session.prepareRequest(HEADER);
+    expect(retried.status).toBe("ready");
+    expect(compactCalls(summarizer)).toBe(2);
+    expect(failedAdvisory(retried)).toMatchObject({
+      error: "a different error the summarizer would now give",
+    });
+  });
+
+  test("the cooldown doubles on each consecutive failure, up to 15 minutes", async () => {
+    const { options } = switchable();
+    const { session, clock, summarizer } = await proseSession({
+      compactionThreshold: 1_000,
+      summarizer: options,
+    });
+    await recordProse(session, clock, 4, 2_000);
+
+    await session.prepareRequest(HEADER);
+    expect(compactCalls(summarizer)).toBe(1);
+    const expectedGaps = [1, 2, 4, 8, 15, 15].map((m) => m * MINUTE);
+    for (const [i, gap] of expectedGaps.entries()) {
+      clock.advance(gap - 1);
+      await session.prepareRequest(HEADER);
+      expect(compactCalls(summarizer)).toBe(i + 1);
+      clock.advance(1);
+      await session.prepareRequest(HEADER);
+      expect(compactCalls(summarizer)).toBe(i + 2);
+    }
+  });
+
+  test("a successful Stage-2 run resets the backoff to 60 s", async () => {
+    const { state, options } = switchable();
+    const { session, clock, summarizer } = await proseSession({
+      compactionThreshold: 1_000,
+      summarizer: options,
+    });
+    await recordProse(session, clock, 4, 2_000);
+    await session.prepareRequest(HEADER); // fail 1: 60 s
+    clock.advance(MINUTE);
+    await session.prepareRequest(HEADER); // fail 2: 120 s
+    expect(compactCalls(summarizer)).toBe(2);
+
+    state.failing = false;
+    clock.advance(2 * MINUTE);
+    const succeeded = await session.prepareRequest(HEADER);
+    expect(succeeded.status).toBe("ready");
+    expect(failedAdvisory(succeeded)).toBeUndefined();
+    expect(session.state.compactions.length).toBeGreaterThan(0);
+    const callsAfterSuccess = compactCalls(summarizer);
+
+    // Over the threshold again and failing: the next cooldown is 60 s, not 240 s.
+    state.failing = true;
+    await recordProse(session, clock, 4, 2_000, "q");
+    await session.prepareRequest(HEADER);
+    expect(compactCalls(summarizer)).toBe(callsAfterSuccess + 1);
+    clock.advance(MINUTE);
+    await session.prepareRequest(HEADER);
+    expect(compactCalls(summarizer)).toBe(callsAfterSuccess + 2);
+  });
+
+  test("an overflowing request attempts Stage 2 even while cooling down", async () => {
+    const { state, options } = switchable();
+    const { session, clock, summarizer } = await proseSession({
+      maxContextWindow: 5_000,
+      compactionThreshold: 1_000,
+      summarizer: options,
+    });
+    await recordProse(session, clock, 4, 2_000); // fits, over the threshold
+    const first = await session.prepareRequest(HEADER);
+    expect(first.status).toBe("ready");
+    expect(compactCalls(summarizer)).toBe(1);
+
+    await recordProse(session, clock, 4, 2_000, "q"); // now overflows
+    state.failing = false;
+    const overflow = await session.prepareRequest(HEADER);
+    expect(compactCalls(summarizer)).toBeGreaterThan(1);
+    expect(overflow.status).toBe("ready");
+    expect(session.state.compactions.length).toBeGreaterThan(0);
+  });
+
+  test("an overflowing request that fails while cooling down still rejects", async () => {
+    const { options } = switchable();
+    const { session, clock, summarizer } = await proseSession({
+      maxContextWindow: 5_000,
+      compactionThreshold: 1_000,
+      summarizer: options,
+    });
+    await recordProse(session, clock, 4, 2_000);
+    await session.prepareRequest(HEADER);
+    await recordProse(session, clock, 4, 2_000, "q");
+    await expect(session.prepareRequest(HEADER)).rejects.toThrow(
+      "summarizer API down",
+    );
+    expect(compactCalls(summarizer)).toBe(2);
+  });
+
+  test("an explicit compactWorkingMaterial call is not held back by the cooldown", async () => {
+    const { state, options } = switchable();
+    const { session, clock, summarizer } = await proseSession({
+      compactionThreshold: 1_000,
+      summarizer: options,
+    });
+    await recordProse(session, clock, 4, 2_000);
+    await session.prepareRequest(HEADER);
+    expect(compactCalls(summarizer)).toBe(1);
+
+    await expect(
+      session.compactWorkingMaterial({ runStage1: false }),
+    ).rejects.toThrow("summarizer API down");
+    expect(compactCalls(summarizer)).toBe(2);
+
+    state.failing = false;
+    const result = await session.compactWorkingMaterial({ runStage1: false });
+    expect(result.stage2SpansCompacted).toBeGreaterThan(0);
+  });
+
+  test("an explicit compaction that succeeds ends the cooldown", async () => {
+    const { state, options } = switchable();
+    const { session, clock, summarizer } = await proseSession({
+      compactionThreshold: 1_000,
+      summarizer: options,
+    });
+    await recordProse(session, clock, 4, 2_000);
+    await session.prepareRequest(HEADER); // fail: cooling down for 60 s
+    state.failing = false;
+    await session.compactWorkingMaterial({ runStage1: false });
+    const calls = compactCalls(summarizer);
+
+    // Over the threshold again: prepareRequest runs Stage 2 at once.
+    await recordProse(session, clock, 4, 2_000, "q");
+    const prepared = await session.prepareRequest(HEADER);
+    expect(compactCalls(summarizer)).toBeGreaterThan(calls);
+    expect(failedAdvisory(prepared)).toBeUndefined();
+  });
+
+  test("a switchProvider handle shares the session's cooldown", async () => {
+    const { options } = switchable();
+    const { session, clock, summarizer } = await proseSession({
+      compactionThreshold: 1_000,
+      summarizer: options,
+    });
+    await recordProse(session, clock, 4, 2_000);
+    await session.prepareRequest(HEADER);
+    const other = session.switchProvider(
+      new MockProviderAdapter({ maxContextWindow: 100_000 }),
+    );
+    const prepared = await other.prepareRequest(HEADER);
+    expect(prepared.status).toBe("ready");
+    expect(compactCalls(summarizer)).toBe(1);
+    expect(failedAdvisory(prepared)).toMatchObject({
+      error: "summarizer API down",
+    });
+  });
+
+  test("no advisory while cooling down once Zone 4 is back under the threshold", async () => {
+    const { options } = switchable();
+    const { session, clock } = await proseSession({
+      compactionThreshold: 1_000,
+      summarizer: options,
+    });
+    await recordProse(session, clock, 4, 2_000);
+    await session.prepareRequest(HEADER);
+    await session.closeTask({ outcome: "completed", stubLine: "Done." });
+    const prepared = await session.prepareRequest(HEADER);
+    expect(prepared.status).toBe("ready");
+    expect(failedAdvisory(prepared)).toBeUndefined();
   });
 });
