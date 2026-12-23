@@ -662,7 +662,21 @@ async function runLiveScenario<TWire>(params: {
 /** Beta that lets a request set how the API treats replayed thinking that fails its check. */
 const THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01";
 
-type AnthropicEffort = "low" | "medium" | "high" | "xhigh" | "max";
+const ANTHROPIC_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+type AnthropicEffort = (typeof ANTHROPIC_EFFORTS)[number];
+
+/** `CAIRN_ANTHROPIC_THINKING_EFFORT`, or `high` when unset; exits on any other value. */
+function thinkingEffortFromEnv(): AnthropicEffort {
+  const value = process.env.CAIRN_ANTHROPIC_THINKING_EFFORT ?? "high";
+  const effort = ANTHROPIC_EFFORTS.find((e) => e === value);
+  if (effort === undefined) {
+    console.error(
+      `CAIRN_ANTHROPIC_THINKING_EFFORT must be one of ${ANTHROPIC_EFFORTS.join(", ")} (got "${value}").`,
+    );
+    process.exit(1);
+  }
+  return effort;
+}
 
 interface ThinkingReply {
   readonly status: number;
@@ -1073,8 +1087,7 @@ if (anthropicKey && runs("anthropic-thinking")) {
         process.env.CAIRN_ANTHROPIC_THINKING_MODEL ?? "claude-sonnet-5-6",
       summarizerModelId:
         process.env.CAIRN_ANTHROPIC_SUMMARIZER_MODEL ?? "claude-haiku-5-5",
-      effort: (process.env.CAIRN_ANTHROPIC_THINKING_EFFORT ??
-        "high") as AnthropicEffort,
+      effort: thinkingEffortFromEnv(),
     }),
   );
 }
