@@ -1084,3 +1084,87 @@ describe("R2-10: the consolidation diff keeps the summarizer's rationale", () =>
     },
   );
 });
+
+describe("R2-07 (review L1): every caller object is copied when the call is made", () => {
+  test("provenance and id lists mutated while the call waits in the queue are stored as passed", async () => {
+    class GatedStore extends InMemorySessionStore {
+      gate: Promise<void> | undefined;
+      override async appendEvents(
+        ...args: Parameters<InMemorySessionStore["appendEvents"]>
+      ): Promise<void> {
+        const gate = this.gate;
+        this.gate = undefined;
+        if (gate !== undefined) await gate;
+        return super.appendEvents(...args);
+      }
+    }
+    const store = new GatedStore();
+    const clock = new ManualClock(1_000);
+    const session = await ContextSession.open({
+      sessionId: asSessionId("sess-l1"),
+      store,
+      provider: new MockProviderAdapter(),
+      summarizer: new DeterministicSummarizer(),
+      clock,
+      idGenerator: createSequentialIdGenerator(),
+    });
+    const oldPin = await session.pin({ kind: "verbatim", content: "old" });
+    const lesson = await session.addLesson("lesson");
+
+    let open: () => void = () => undefined;
+    store.gate = new Promise<void>((wake) => {
+      open = wake;
+    });
+    const holder = session.recordTurn({
+      kind: "user_turn",
+      turnId: asTurnId("u1"),
+      content: [{ kind: "text", text: "hold the queue" }],
+      timestamp: clock.advance(10),
+    });
+
+    const pinRange = { start: 1, end: 2 };
+    const proposeRange = { start: 3, end: 4 };
+    const supersedeRange = { start: 5, end: 6 };
+    const replaces = [lesson];
+    const calls = Promise.all([
+      session.pin({
+        kind: "verbatim",
+        content: "pinned",
+        provenance: { excerptRange: pinRange },
+      }),
+      session.proposePin({
+        kind: "verbatim",
+        content: "proposed",
+        provenance: { excerptRange: proposeRange },
+      }),
+      session.supersedePin(oldPin, {
+        kind: "verbatim",
+        content: "superseded",
+        provenance: { excerptRange: supersedeRange },
+      }),
+      session.proposeLesson("new lesson", { replacesLessonIds: replaces }),
+    ]);
+    pinRange.start = 99;
+    proposeRange.start = 99;
+    supersedeRange.start = 99;
+    replaces[0] = "lesson-x" as LessonId;
+    open();
+    await holder;
+    const [pinId, proposalId, newPinId, lessonProposal] = await calls;
+
+    expect(session.state.pins.get(pinId)?.provenance.excerptRange).toEqual({
+      start: 1,
+      end: 2,
+    });
+    expect(
+      session.state.proposals.get(proposalId)?.provenance.excerptRange,
+    ).toEqual({ start: 3, end: 4 });
+    expect(session.state.pins.get(newPinId)?.provenance.excerptRange).toEqual({
+      start: 5,
+      end: 6,
+    });
+    expect(session.state.proposals.get(lessonProposal)?.payload).toMatchObject({
+      replacesLessonIds: [lesson],
+    });
+  });
+});

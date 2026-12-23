@@ -547,6 +547,7 @@ export class ContextSession<TWireRequest = unknown> {
   }
 
   async updateBudget(patch: Partial<BudgetConfig>): Promise<BudgetConfig> {
+    patch = { ...patch };
     return this.enqueue(async () => {
       const nextBudget: BudgetConfig = {
         ...this.currentState.budget,
@@ -1011,6 +1012,7 @@ export class ContextSession<TWireRequest = unknown> {
   }
 
   async pin(params: PinParams): Promise<PinId> {
+    params = deepClone(params);
     return this.enqueue(async () => {
       assertPinKind(params.kind);
       assertProvenanceInput(params.provenance);
@@ -1036,6 +1038,7 @@ export class ContextSession<TWireRequest = unknown> {
   }
 
   async proposePin(params: ProposePinParams): Promise<ProposalId> {
+    params = deepClone(params);
     return this.enqueue(() => this.proposePinUnlocked(params));
   }
 
@@ -1066,6 +1069,7 @@ export class ContextSession<TWireRequest = unknown> {
   async proposeDistilledPin(
     params: ProposeDistilledPinParams,
   ): Promise<ProposalId> {
+    params = deepClone(params);
     return this.enqueue(async () => {
       assertProvenanceInput(params.provenance);
       const distilled = await this.summarizer.distillPin({
@@ -1086,6 +1090,7 @@ export class ContextSession<TWireRequest = unknown> {
     content: string,
     options?: ProposeLessonOptions,
   ): Promise<ProposalId> {
+    options = options !== undefined ? deepClone(options) : undefined;
     return this.enqueue(async () => {
       assertProvenanceInput(options?.provenance);
       if (options?.replacesLessonIds !== undefined) {
@@ -1118,6 +1123,7 @@ export class ContextSession<TWireRequest = unknown> {
     reason: string,
     provenance?: Partial<PinProvenance>,
   ): Promise<ProposalId> {
+    provenance = provenance !== undefined ? deepClone(provenance) : undefined;
     return this.enqueue(async () => {
       assertProvenanceInput(provenance);
       const proposalId = asProposalId(this.idGenerator.next("prop"));
@@ -1212,6 +1218,7 @@ export class ContextSession<TWireRequest = unknown> {
     oldPinId: PinId,
     replacement: SupersedePinReplacement,
   ): Promise<PinId> {
+    replacement = deepClone(replacement);
     return this.enqueue(async () => {
       assertPinKind(replacement.kind);
       assertProvenanceInput(replacement.provenance);
@@ -1262,6 +1269,7 @@ export class ContextSession<TWireRequest = unknown> {
     content: string,
     options?: AddLessonOptions,
   ): Promise<LessonId> {
+    options = options !== undefined ? deepClone(options) : undefined;
     return this.enqueue(async () => {
       const lessonId = asLessonId(this.idGenerator.next("lesson"));
       const tokenCount = await this.tokenCache.count(
@@ -1291,6 +1299,7 @@ export class ContextSession<TWireRequest = unknown> {
   async compactWorkingMaterial(
     options?: CompactWorkingMaterialOptions,
   ): Promise<CompactWorkingMaterialResult> {
+    options = options !== undefined ? deepClone(options) : undefined;
     return this.enqueue(() => this.compactWorkingMaterialUnlocked(options));
   }
 
@@ -1499,6 +1508,9 @@ export class ContextSession<TWireRequest = unknown> {
     bundle: HandoffBundle,
     options?: IngestHandoffSessionOptions,
   ): Promise<IngestHandoffResult> {
+    // Every caller object is copied when the call is made, here and in the methods above:
+    // it may wait in the queue, and what is stored must be what was passed.
+    bundle = deepClone(bundle);
     return this.enqueue(async () => {
       const event = planHandoffIngest(this.currentState, bundle, {
         idGenerator: this.idGenerator,
