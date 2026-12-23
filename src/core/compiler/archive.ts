@@ -307,7 +307,12 @@ function resolveUncappedArchiveContent(
 
   if (parsed.turnId !== undefined) {
     const recorded = state.turns.get(parsed.turnId);
-    if (recorded === undefined || recorded.taskId !== parsed.taskId) {
+    // A withdrawn turn is refused exactly like an unknown one.
+    if (
+      recorded === undefined ||
+      recorded.taskId !== parsed.taskId ||
+      recorded.withdrawn === true
+    ) {
       throw new InvariantViolationError(
         `ArchiveRef references unknown turn "${parsed.turnId}" in task "${parsed.taskId}".`,
       );

@@ -1156,12 +1156,77 @@ function foldTurnRecorded(
   };
 }
 
+/**
+ * Withdrawn turns stay in `turns` (marked `withdrawn: true`) so their ids are never
+ * recorded again, and leave the task's `turnIds`. All refusals are checked before
+ * anything changes.
+ */
 function foldTurnsWithdrawn(
-  _state: CanonicalSessionState,
-  _event: TurnsWithdrawnEvent,
-  _w: FoldWriter,
+  state: CanonicalSessionState,
+  event: TurnsWithdrawnEvent,
+  w: FoldWriter,
 ): CanonicalSessionState {
-  throw new InvariantViolationError("TurnsWithdrawn is not implemented yet.");
+  if (state.activeTaskId !== event.taskId) {
+    throw new InvariantViolationError(
+      `TurnsWithdrawn task "${event.taskId}" does not match active task "${String(state.activeTaskId)}".`,
+    );
+  }
+  const activeTask = state.tasks.get(event.taskId);
+  if (activeTask === undefined) {
+    throw new InvariantViolationError(`Unknown task "${event.taskId}".`);
+  }
+  if (event.turnIds.length === 0) {
+    throw new InvariantViolationError(
+      "TurnsWithdrawn must list at least one turnId.",
+    );
+  }
+  const compacted = new Set<TurnId>();
+  for (const compaction of state.compactions) {
+    for (const turnId of compaction.replacedTurnIds) {
+      compacted.add(turnId);
+    }
+  }
+  const withdrawing = new Set<TurnId>();
+  for (const turnId of event.turnIds) {
+    if (withdrawing.has(turnId)) {
+      throw new InvariantViolationError(
+        `TurnsWithdrawn lists turn "${turnId}" more than once.`,
+      );
+    }
+    withdrawing.add(turnId);
+    const recorded = state.turns.get(turnId);
+    if (recorded === undefined || recorded.taskId !== event.taskId) {
+      throw new InvariantViolationError(
+        `TurnsWithdrawn turn "${turnId}" does not belong to active task "${event.taskId}".`,
+      );
+    }
+    if (recorded.withdrawn === true) {
+      throw new InvariantViolationError(
+        `TurnsWithdrawn turn "${turnId}" has already been withdrawn.`,
+      );
+    }
+    if (compacted.has(turnId)) {
+      throw new InvariantViolationError(
+        `TurnsWithdrawn turn "${turnId}" was replaced by a compaction summary.`,
+      );
+    }
+  }
+
+  const nextTurns = w.map(state.turns);
+  for (const turnId of withdrawing) {
+    const recorded = state.turns.get(turnId) as RecordedTurn;
+    nextTurns.set(turnId, { ...recorded, withdrawn: true });
+  }
+  const nextTasks = w.map(state.tasks);
+  nextTasks.set(event.taskId, {
+    ...activeTask,
+    turnIds: activeTask.turnIds.filter((turnId) => !withdrawing.has(turnId)),
+  });
+  return {
+    ...state,
+    tasks: nextTasks,
+    turns: nextTurns,
+  };
 }
 
 function foldPlanUpdated(
@@ -1327,6 +1392,11 @@ function foldMaskBatchApplied(
         `MaskBatchApplied target turn "${target.turnId}" does not belong to active task "${event.taskId}".`,
       );
     }
+    if (recorded.withdrawn === true) {
+      throw new InvariantViolationError(
+        `MaskBatchApplied target turn "${target.turnId}" has been withdrawn.`,
+      );
+    }
     const targetKind =
       target.targetKind === undefined ? "tool_result" : target.targetKind;
     if (targetKind === "user_turn") {
@@ -1409,6 +1479,11 @@ function foldCompactionRecorded(
     if (recorded === undefined || recorded.taskId !== event.taskId) {
       throw new InvariantViolationError(
         `CompactionRecorded turn "${tid}" does not belong to active task "${event.taskId}".`,
+      );
+    }
+    if (recorded.withdrawn === true) {
+      throw new InvariantViolationError(
+        `CompactionRecorded turn "${tid}" has been withdrawn.`,
       );
     }
     if (alreadyCompacted.has(tid)) {

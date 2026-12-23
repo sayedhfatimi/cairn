@@ -1,5 +1,6 @@
 import type { TurnId } from "../domain/ids.js";
 import type { AtomicTurnGroup } from "../domain/types.js";
+import { canonicalStringify } from "./canonical-json.js";
 
 // Host-history reconciliation: compares the turns a host already recorded with the turns
 // it converts from its current message list, so recording can resume after the last
@@ -64,19 +65,72 @@ export interface ReconcileResult {
  * matter and an `undefined` field equals an absent one.
  */
 export function turnGroupsEquivalent(
-  _a: AtomicTurnGroup,
-  _b: AtomicTurnGroup,
+  a: AtomicTurnGroup,
+  b: AtomicTurnGroup,
 ): boolean {
-  throw new Error("turnGroupsEquivalent is not implemented yet.");
+  return comparableText(a) === comparableText(b);
+}
+
+/** Canonical JSON of `group` without `turnId` and `timestamp`. */
+function comparableText(group: AtomicTurnGroup): string {
+  const { turnId: _turnId, timestamp: _timestamp, ...content } = group;
+  return canonicalStringify(content);
+}
+
+/** A tool exchange with a tool use that has no tool result yet. */
+function isUnansweredToolExchange(group: AtomicTurnGroup): boolean {
+  if (group.kind !== "tool_exchange") {
+    return false;
+  }
+  const answered = new Set(group.toolResults.map((r) => r.toolCallId));
+  return group.toolUses.some((use) => !answered.has(use.toolCallId));
 }
 
 /**
- * Matches `candidates` against `recorded` in order, by content (`turnGroupsEquivalent`).
- * See `ReconcileResult` and `ReconcileOutcome`.
+ * Matches `candidates` against `recorded` pairwise, in order, by content
+ * (`turnGroupsEquivalent`): the i-th compared recorded turn against the i-th candidate.
+ * Message indices are never compared.
+ *
+ * - Recorded turns without a `msgIndex` are skipped: not compared, never withdrawable.
+ * - A last candidate that is a tool exchange with an unanswered tool use (a tool call
+ *   whose result has not arrived) is "not yet recorded": it is left out of the
+ *   comparison, so it is never a divergence (an earlier unanswered exchange is compared
+ *   as usual).
+ *
+ * Outcomes (see `ReconcileOutcome`): the first mismatching position gives `"diverged"`
+ * (`matched` = `divergedAt` = that position, `withdrawable` = the compared recorded ids
+ * from it on); otherwise `"shorter"` when compared recorded turns are left over
+ * (`matched` = the compared candidate count), else `"matched"` (`matched` = the compared
+ * recorded count). Where recording resumes is the caller's: the end of the host span of
+ * candidate `matched - 1`, not its `msgIndex + 1`.
  */
 export function reconcileRecordedTurns(
-  _recorded: readonly ReconcileRecordedTurn[],
-  _candidates: readonly ReconcileCandidate[],
+  recorded: readonly ReconcileRecordedTurn[],
+  candidates: readonly ReconcileCandidate[],
 ): ReconcileResult {
-  throw new Error("reconcileRecordedTurns is not implemented yet.");
+  const compared = recorded.filter((turn) => turn.msgIndex !== undefined);
+  const last = candidates[candidates.length - 1];
+  const candidateCount =
+    last !== undefined && isUnansweredToolExchange(last.turnGroup)
+      ? candidates.length - 1
+      : candidates.length;
+  const pairs = Math.min(compared.length, candidateCount);
+  for (let i = 0; i < pairs; i += 1) {
+    const recordedTurn = compared[i] as ReconcileRecordedTurn;
+    const candidate = candidates[i] as ReconcileCandidate;
+    if (!turnGroupsEquivalent(recordedTurn.turnGroup, candidate.turnGroup)) {
+      return {
+        outcome: "diverged",
+        matched: i,
+        divergedAt: i,
+        withdrawable: compared.slice(i).map((turn) => turn.turnId),
+      };
+    }
+  }
+  return {
+    outcome: compared.length > candidateCount ? "shorter" : "matched",
+    matched: pairs,
+    divergedAt: null,
+    withdrawable: [],
+  };
 }

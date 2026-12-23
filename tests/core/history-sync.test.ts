@@ -1,0 +1,692 @@
+import { describe, expect, test } from "bun:test";
+import {
+  DeterministicSummarizer,
+  InMemorySessionStore,
+  ManualClock,
+  MockProviderAdapter,
+} from "../../src/adapters/memory/index.js";
+import { ContextSession } from "../../src/core/application/context-session.js";
+import {
+  reconcileRecordedTurns,
+  turnGroupsEquivalent,
+} from "../../src/core/compiler/reconcile.js";
+import { InvariantViolationError } from "../../src/core/domain/errors.js";
+import type { CanonicalEvent } from "../../src/core/domain/events.js";
+import {
+  asBatchId,
+  asCompactionId,
+  asSessionId,
+  asToolCallId,
+  asTurnId,
+  makeArchiveRef,
+  type TaskId,
+  type TurnId,
+} from "../../src/core/domain/ids.js";
+import {
+  createStateSnapshot,
+  isValidStateSnapshot,
+  restoreStateFromSnapshot,
+} from "../../src/core/domain/snapshot.js";
+import {
+  type CanonicalSessionState,
+  createInitialState,
+  fold,
+  foldAll,
+} from "../../src/core/domain/state.js";
+import type { AtomicTurnGroup } from "../../src/core/domain/types.js";
+import { createSequentialIdGenerator } from "../../src/core/ports/runtime.js";
+import {
+  apply,
+  buildBaseState,
+  describeError,
+  next,
+  SESSION,
+  TASK_0,
+  TASK_1,
+} from "./domain-characterisation.cases.js";
+
+const user = (id: string, text: string, timestamp = 1): AtomicTurnGroup => ({
+  kind: "user_turn",
+  turnId: asTurnId(id),
+  content: [{ kind: "text", text }],
+  timestamp,
+});
+
+const assistant = (
+  id: string,
+  text: string,
+  timestamp = 1,
+): AtomicTurnGroup => ({
+  kind: "assistant_turn",
+  turnId: asTurnId(id),
+  content: [{ kind: "text", text }],
+  timestamp,
+});
+
+const tool = (
+  id: string,
+  callId: string,
+  result: string | null,
+  metadata?: Record<string, unknown>,
+): AtomicTurnGroup => ({
+  kind: "tool_exchange",
+  turnId: asTurnId(id),
+  assistantPreamble: [{ kind: "text", text: "reading" }],
+  toolUses: [
+    {
+      kind: "tool_use",
+      toolCallId: asToolCallId(callId),
+      name: "read",
+      input: { path: "a.ts" },
+      ...(metadata !== undefined ? { providerMetadata: metadata } : {}),
+    },
+  ],
+  toolResults:
+    result === null
+      ? []
+      : [
+          {
+            kind: "tool_result",
+            toolCallId: asToolCallId(callId),
+            content: result,
+          },
+        ],
+  timestamp: 1,
+});
+
+const rec = (turnGroup: AtomicTurnGroup, msgIndex?: number) => ({
+  turnId: turnGroup.turnId,
+  turnGroup,
+  ...(msgIndex !== undefined ? { msgIndex } : {}),
+});
+
+/** A candidate converted from the host list: a different id and timestamp than recorded. */
+const cand = (turnGroup: AtomicTurnGroup, msgIndex?: number) => ({
+  turnGroup: {
+    ...turnGroup,
+    turnId: asTurnId(`c-${turnGroup.turnId}`),
+    timestamp: 99,
+  },
+  ...(msgIndex !== undefined ? { msgIndex } : {}),
+});
+
+describe("turnGroupsEquivalent", () => {
+  test("ignores turnId and timestamp only", () => {
+    expect(turnGroupsEquivalent(user("a", "hi", 1), user("b", "hi", 2))).toBe(
+      true,
+    );
+    expect(turnGroupsEquivalent(user("a", "hi"), user("a", "ho"))).toBe(false);
+    expect(turnGroupsEquivalent(user("a", "hi"), assistant("a", "hi"))).toBe(
+      false,
+    );
+  });
+
+  test("compares tool exchanges structurally, providerMetadata included", () => {
+    expect(
+      turnGroupsEquivalent(
+        tool("a", "c1", "out", { sig: "x" }),
+        tool("b", "c1", "out", { sig: "x" }),
+      ),
+    ).toBe(true);
+    expect(
+      turnGroupsEquivalent(
+        tool("a", "c1", "out", { sig: "x" }),
+        tool("a", "c1", "out", { sig: "y" }),
+      ),
+    ).toBe(false);
+    expect(
+      turnGroupsEquivalent(tool("a", "c1", "out"), tool("a", "c1", "other")),
+    ).toBe(false);
+    expect(
+      turnGroupsEquivalent(tool("a", "c1", "out"), tool("a", "c2", "out")),
+    ).toBe(false);
+  });
+
+  test("key order does not matter", () => {
+    const a = user("a", "hi");
+    const reordered = {
+      timestamp: 5,
+      content: [{ text: "hi", kind: "text" }],
+      turnId: asTurnId("z"),
+      kind: "user_turn",
+    } as AtomicTurnGroup;
+    expect(turnGroupsEquivalent(a, reordered)).toBe(true);
+  });
+});
+
+describe("reconcileRecordedTurns", () => {
+  const u1 = user("u1", "fix the bug");
+  const t1 = tool("t1", "c1", "file body");
+  const a1 = assistant("a1", "done");
+  const u2 = user("u2", "thanks");
+
+  test("all match: new candidates follow the last matched turn", () => {
+    const result = reconcileRecordedTurns(
+      [rec(u1, 0), rec(t1, 1), rec(a1, 3)],
+      [cand(u1, 0), cand(t1, 1), cand(a1, 3), cand(u2, 4)],
+    );
+    expect(result).toEqual({
+      outcome: "matched",
+      matched: 3,
+      divergedAt: null,
+      withdrawable: [],
+    });
+  });
+
+  test("all match with nothing recorded or nothing new", () => {
+    expect(reconcileRecordedTurns([], [cand(u1, 0)])).toEqual({
+      outcome: "matched",
+      matched: 0,
+      divergedAt: null,
+      withdrawable: [],
+    });
+    expect(reconcileRecordedTurns([rec(u1, 0)], [cand(u1, 0)])).toEqual({
+      outcome: "matched",
+      matched: 1,
+      divergedAt: null,
+      withdrawable: [],
+    });
+    expect(reconcileRecordedTurns([], [])).toEqual({
+      outcome: "matched",
+      matched: 0,
+      divergedAt: null,
+      withdrawable: [],
+    });
+  });
+
+  test("shorter with no new content is reported distinctly", () => {
+    expect(
+      reconcileRecordedTurns(
+        [rec(u1, 0), rec(t1, 1), rec(a1, 3)],
+        [cand(u1, 0), cand(t1, 1)],
+      ),
+    ).toEqual({
+      outcome: "shorter",
+      matched: 2,
+      divergedAt: null,
+      withdrawable: [],
+    });
+    expect(reconcileRecordedTurns([rec(u1, 0)], [])).toEqual({
+      outcome: "shorter",
+      matched: 0,
+      divergedAt: null,
+      withdrawable: [],
+    });
+  });
+
+  test("divergence mid-list lists the recorded turns from it on", () => {
+    expect(
+      reconcileRecordedTurns(
+        [rec(u1, 0), rec(t1, 1), rec(a1, 3)],
+        [cand(u1, 0), cand(user("u1b", "retyped"), 1)],
+      ),
+    ).toEqual({
+      outcome: "diverged",
+      matched: 1,
+      divergedAt: 1,
+      withdrawable: [asTurnId("t1"), asTurnId("a1")],
+    });
+  });
+
+  test("same-length revert and retype diverges at the changed turn", () => {
+    expect(
+      reconcileRecordedTurns(
+        [rec(u1, 0), rec(a1, 1)],
+        [cand(u1, 0), cand(assistant("x", "different"), 1)],
+      ),
+    ).toEqual({
+      outcome: "diverged",
+      matched: 1,
+      divergedAt: 1,
+      withdrawable: [asTurnId("a1")],
+    });
+  });
+
+  test("divergence at 0", () => {
+    expect(
+      reconcileRecordedTurns(
+        [rec(u1, 0), rec(a1, 1)],
+        [cand(user("s", "summary"), 0), cand(a1, 1)],
+      ),
+    ).toEqual({
+      outcome: "diverged",
+      matched: 0,
+      divergedAt: 0,
+      withdrawable: [asTurnId("u1"), asTurnId("a1")],
+    });
+  });
+
+  test("a recorded turn with no index is skipped (not compared, not withdrawable)", () => {
+    const closeFinal = assistant("close-final", "closing");
+    expect(
+      reconcileRecordedTurns(
+        [rec(u1, 0), rec(closeFinal), rec(a1, 1)],
+        [cand(u1, 0), cand(a1, 1)],
+      ),
+    ).toEqual({
+      outcome: "matched",
+      matched: 2,
+      divergedAt: null,
+      withdrawable: [],
+    });
+    expect(
+      reconcileRecordedTurns(
+        [rec(u1, 0), rec(a1, 1), rec(closeFinal), rec(u2, 2)],
+        [cand(u1, 0), cand(user("other", "other"), 1)],
+      ).withdrawable,
+    ).toEqual([asTurnId("a1"), asTurnId("u2")]);
+  });
+
+  test("a tail tool call with no result is not a divergence", () => {
+    const pending = tool("tp", "c9", null);
+    expect(
+      reconcileRecordedTurns([rec(u1, 0)], [cand(u1, 0), cand(pending, 1)]),
+    ).toEqual({
+      outcome: "matched",
+      matched: 1,
+      divergedAt: null,
+      withdrawable: [],
+    });
+    // Recorded has a turn where the pending call now sits: still not a divergence.
+    expect(
+      reconcileRecordedTurns(
+        [rec(u1, 0), rec(a1, 1)],
+        [cand(u1, 0), cand(pending, 1)],
+      ),
+    ).toEqual({
+      outcome: "shorter",
+      matched: 1,
+      divergedAt: null,
+      withdrawable: [],
+    });
+  });
+
+  test("a partly answered tail tool call is pending too", () => {
+    const partial: AtomicTurnGroup = {
+      kind: "tool_exchange",
+      turnId: asTurnId("tp"),
+      toolUses: [
+        {
+          kind: "tool_use",
+          toolCallId: asToolCallId("c1"),
+          name: "read",
+          input: {},
+        },
+        {
+          kind: "tool_use",
+          toolCallId: asToolCallId("c2"),
+          name: "read",
+          input: {},
+        },
+      ],
+      toolResults: [
+        { kind: "tool_result", toolCallId: asToolCallId("c1"), content: "x" },
+      ],
+      timestamp: 1,
+    };
+    expect(
+      reconcileRecordedTurns([rec(u1, 0)], [cand(u1, 0), cand(partial, 1)])
+        .outcome,
+    ).toBe("matched");
+  });
+
+  test("an unanswered tool call before the tail is compared as usual", () => {
+    const pending = tool("tp", "c9", null);
+    expect(
+      reconcileRecordedTurns(
+        [rec(u1, 0), rec(t1, 1)],
+        [cand(u1, 0), cand(pending, 1), cand(u2, 2)],
+      ),
+    ).toEqual({
+      outcome: "diverged",
+      matched: 1,
+      divergedAt: 1,
+      withdrawable: [asTurnId("t1")],
+    });
+  });
+
+  test("equal content under a different index matches (the index is a hint)", () => {
+    expect(
+      reconcileRecordedTurns(
+        [rec(u1, 0), rec(a1, 2)],
+        [cand(u1, 3), cand(a1, 7)],
+      ),
+    ).toEqual({
+      outcome: "matched",
+      matched: 2,
+      divergedAt: null,
+      withdrawable: [],
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------------------
+// Fold
+
+/** The base state's active task (task-1) turns: turn-u1, turn-t1, turn-a1. */
+const U1 = asTurnId("turn-u1");
+const T1 = asTurnId("turn-t1");
+const A1 = asTurnId("turn-a1");
+const U0 = asTurnId("turn-u0");
+
+const withdraw = (turnIds: readonly TurnId[], taskId: TaskId = TASK_1) => ({
+  type: "TurnsWithdrawn" as const,
+  taskId,
+  turnIds,
+});
+
+function refusal(state: CanonicalSessionState, body: object): string {
+  return describeError(() => apply(state, body as never));
+}
+
+describe("TurnsWithdrawn fold", () => {
+  test("marks turns withdrawn and takes them out of the task's turnIds", () => {
+    const base = buildBaseState();
+    expect(base.tasks.get(TASK_1)?.turnIds).toContain(A1);
+    const state = apply(base, withdraw([A1]));
+    expect(state.tasks.get(TASK_1)?.turnIds).not.toContain(A1);
+    const turn = state.turns.get(A1);
+    expect(turn?.withdrawn).toBe(true);
+    expect(Object.keys(turn ?? {}).at(-1)).toBe("withdrawn");
+    // The input state is untouched.
+    expect(base.turns.get(A1)?.withdrawn).toBeUndefined();
+    expect(base.tasks.get(TASK_1)?.turnIds).toContain(A1);
+  });
+
+  test("refusals", () => {
+    const base = buildBaseState();
+    const withdrawn = apply(base, withdraw([A1]));
+    expect(refusal(base, withdraw([U0], TASK_0))).toBe(
+      `InvariantViolationError: TurnsWithdrawn task "task-0" does not match active task "task-1".`,
+    );
+    expect(refusal(base, withdraw([]))).toBe(
+      "InvariantViolationError: TurnsWithdrawn must list at least one turnId.",
+    );
+    expect(refusal(base, withdraw([A1, A1]))).toBe(
+      `InvariantViolationError: TurnsWithdrawn lists turn "turn-a1" more than once.`,
+    );
+    expect(refusal(base, withdraw([asTurnId("nope")]))).toBe(
+      `InvariantViolationError: TurnsWithdrawn turn "nope" does not belong to active task "task-1".`,
+    );
+    expect(refusal(base, withdraw([U0]))).toBe(
+      `InvariantViolationError: TurnsWithdrawn turn "turn-u0" does not belong to active task "task-1".`,
+    );
+    expect(refusal(withdrawn, withdraw([A1]))).toBe(
+      `InvariantViolationError: TurnsWithdrawn turn "turn-a1" has already been withdrawn.`,
+    );
+    const compacted = apply(base, {
+      type: "CompactionRecorded",
+      compactionId: asCompactionId("comp-x"),
+      taskId: TASK_1,
+      replacedTurnIds: [U1],
+      summaryText: "summary",
+      provenanceTurnIds: [U1],
+    } as never);
+    expect(refusal(compacted, withdraw([T1, U1]))).toBe(
+      `InvariantViolationError: TurnsWithdrawn turn "turn-u1" was replaced by a compaction summary.`,
+    );
+  });
+
+  test("a refused event changes nothing (fold is all or nothing)", () => {
+    const base = buildBaseState();
+    expect(() =>
+      fold(base, next(base, withdraw([A1, asTurnId("nope")]))),
+    ).toThrow(InvariantViolationError);
+    expect(base.turns.get(A1)?.withdrawn).toBeUndefined();
+    expect(base.tasks.get(TASK_1)?.turnIds).toContain(A1);
+  });
+
+  test("a withdrawn id is never recorded again", () => {
+    const state = apply(buildBaseState(), withdraw([A1]));
+    expect(
+      refusal(state, {
+        type: "TurnRecorded",
+        taskId: TASK_1,
+        turnGroup: assistant("turn-a1", "again"),
+      }),
+    ).toBe(`InvariantViolationError: Duplicate TurnId "turn-a1".`);
+  });
+
+  test("mask and compaction folds refuse a withdrawn target", () => {
+    const state = apply(buildBaseState(), withdraw([T1, U1]));
+    expect(
+      refusal(state, {
+        type: "MaskBatchApplied",
+        batchId: asBatchId("batch-x"),
+        taskId: TASK_1,
+        targets: [
+          {
+            turnId: T1,
+            toolCallId: asToolCallId("call-1"),
+            placeholder: "[masked]",
+          },
+        ],
+      }),
+    ).toBe(
+      `InvariantViolationError: MaskBatchApplied target turn "turn-t1" has been withdrawn.`,
+    );
+    expect(
+      refusal(state, {
+        type: "CompactionRecorded",
+        compactionId: asCompactionId("comp-x"),
+        taskId: TASK_1,
+        replacedTurnIds: [U1],
+        summaryText: "summary",
+        provenanceTurnIds: [U1],
+      }),
+    ).toBe(
+      `InvariantViolationError: CompactionRecorded turn "turn-u1" has been withdrawn.`,
+    );
+  });
+
+  test("snapshot round-trip and replay equality with withdrawn turns", () => {
+    const base = buildBaseState();
+    const events: CanonicalEvent[] = [];
+    let state = base;
+    for (const body of [
+      withdraw([A1]),
+      {
+        type: "TurnRecorded",
+        taskId: TASK_1,
+        turnGroup: assistant("turn-a2", "retyped"),
+      },
+      withdraw([asTurnId("turn-a2"), T1]),
+    ]) {
+      const event = next(state, body as never);
+      events.push(event);
+      state = fold(state, event);
+    }
+    expect(foldAll(events, base)).toEqual(state);
+
+    const snapshot = createStateSnapshot(state, 0);
+    expect(isValidStateSnapshot(snapshot, SESSION)).toBe(true);
+    const restored = restoreStateFromSnapshot(snapshot);
+    expect(restored).toEqual(state);
+    expect(JSON.stringify(createStateSnapshot(restored, 0))).toBe(
+      JSON.stringify(snapshot),
+    );
+    expect(restored.turns.get(T1)?.withdrawn).toBe(true);
+    expect(restored.tasks.get(TASK_1)?.turnIds).toEqual([U1]);
+  });
+
+  test("an unopened stream still refuses it first", () => {
+    expect(() =>
+      fold(createInitialState(), next(createInitialState(), withdraw([A1]))),
+    ).toThrow(`First event must be SessionOpened, received "TurnsWithdrawn".`);
+  });
+});
+
+// ---------------------------------------------------------------------------------------
+// ContextSession
+
+async function openSession(store = new InMemorySessionStore()) {
+  const clock = new ManualClock(1_000);
+  const deps = {
+    sessionId: asSessionId("sess-w"),
+    store,
+    provider: new MockProviderAdapter(),
+    summarizer: new DeterministicSummarizer(),
+    clock,
+  };
+  const session = await ContextSession.open({
+    ...deps,
+    idGenerator: createSequentialIdGenerator(),
+  });
+  const resume = () =>
+    ContextSession.resume({
+      ...deps,
+      idGenerator: createSequentialIdGenerator(500),
+    });
+  return { session, store, clock, resume, sessionId: deps.sessionId };
+}
+
+const usage = (inputTokens: number, outputTokens: number) => ({
+  inputTokens,
+  outputTokens,
+  cacheReadTokens: 1,
+  cacheWriteTokens: 2,
+});
+
+describe("ContextSession.withdrawTurns", () => {
+  test("withdraws, persists one event, and resumes from the log and a snapshot", async () => {
+    const { session, store, resume, sessionId } = await openSession();
+    await session.recordTurn(user("u1", "hi"));
+    await session.recordTurn(assistant("a1", "hello"), usage(10, 5));
+    await session.recordTurn(user("u2", "more"));
+    const before = (await store.loadEvents(sessionId)).length;
+
+    await session.withdrawTurns([asTurnId("a1"), asTurnId("u2")]);
+
+    const events = await store.loadEvents(sessionId);
+    expect(events).toHaveLength(before + 1);
+    const last = events.at(-1);
+    expect(last?.type).toBe("TurnsWithdrawn");
+    expect(last).toMatchObject({
+      taskId: session.state.activeTaskId,
+      turnIds: ["a1", "u2"],
+    });
+    const taskId = session.state.activeTaskId as TaskId;
+    expect(session.state.tasks.get(taskId)?.turnIds).toEqual([asTurnId("u1")]);
+
+    const resumed = await resume();
+    expect(resumed.state).toEqual(session.state);
+
+    await session.saveSnapshot();
+    const fromSnapshot = await resume();
+    expect(fromSnapshot.state).toEqual(session.state);
+
+    // Recording continues after a withdrawal; the withdrawn id stays taken.
+    await fromSnapshot.recordTurn(user("u3", "retyped"));
+    await expect(fromSnapshot.recordTurn(user("u2", "again"))).rejects.toThrow(
+      `Duplicate TurnId "u2".`,
+    );
+  });
+
+  test("entry validation rejects before anything is persisted", async () => {
+    const { session, store, sessionId } = await openSession();
+    await session.recordTurn(user("u0", "first"));
+    await session.closeTask({ outcome: "completed", stubLine: "first" });
+    await expect(session.withdrawTurns([asTurnId("u0")])).rejects.toThrow(
+      "Cannot withdraw turns: no task is active.",
+    );
+    await session.recordTurn(user("u1", "hi"));
+    const before = (await store.loadEvents(sessionId)).length;
+    const cases: [unknown, string][] = [
+      ["u1", "turnIds must be an array."],
+      [[], "turnIds must list at least one turn id."],
+      [[" "], 'turnIds entry must be a non-empty string (got " ").'],
+      [[1], "turnIds entry must be a non-empty string (got 1)."],
+      [["u1", "u1"], 'turnIds lists "u1" more than once.'],
+    ];
+    for (const [input, message] of cases) {
+      await expect(
+        session.withdrawTurns(input as readonly TurnId[]),
+      ).rejects.toThrow(message);
+    }
+    // Fold refusals reject too and persist nothing.
+    await expect(session.withdrawTurns([asTurnId("zz")])).rejects.toThrow(
+      InvariantViolationError,
+    );
+    expect(await store.loadEvents(sessionId)).toHaveLength(before);
+  });
+
+  test("the argument is copied at the call", async () => {
+    const { session } = await openSession();
+    await session.recordTurn(user("u1", "hi"));
+    await session.recordTurn(user("u2", "there"));
+    const ids: TurnId[] = [asTurnId("u2")];
+    const pending = session.withdrawTurns(ids);
+    ids.push(asTurnId("u1"));
+    await pending;
+    const taskId = session.state.activeTaskId as TaskId;
+    expect(session.state.tasks.get(taskId)?.turnIds).toEqual([asTurnId("u1")]);
+  });
+
+  test("restore by a withdrawn turn's ref is refused like an unknown turn", async () => {
+    const { session, sessionId } = await openSession();
+    await session.recordTurn(user("u1", "hi"));
+    await session.recordTurn(assistant("a1", "hello"));
+    const taskId = session.state.activeTaskId as TaskId;
+    await session.withdrawTurns([asTurnId("a1")]);
+    await session.closeTask({ outcome: "completed", stubLine: "done" });
+
+    const ref = makeArchiveRef(sessionId, taskId, asTurnId("a1"));
+    const message = `ArchiveRef references unknown turn "a1" in task "${taskId}".`;
+    expect(() => session.readArchive(ref)).toThrow(message);
+    await session.startTask("next");
+    await expect(session.restore(ref)).rejects.toThrow(message);
+
+    // The task archive leaves the withdrawn turn out.
+    const archive = session.readArchive(makeArchiveRef(sessionId, taskId));
+    expect(archive.content).toContain("hi");
+    expect(archive.content).not.toContain("hello");
+  });
+
+  test("inspect: usage of withdrawn turns still counts, the turns do not", async () => {
+    const { session } = await openSession();
+    await session.recordTurn(user("u1", "hi"));
+    await session.recordTurn(assistant("a1", "hello"), usage(10, 5));
+    await session.recordTurn(assistant("a2", "again"), usage(20, 7));
+    await session.withdrawTurns([asTurnId("a2")]);
+    expect(session.inspect().cumulativeUsage).toEqual({
+      inputTokens: 30,
+      outputTokens: 12,
+      cacheReadTokens: 2,
+      cacheWriteTokens: 4,
+      recordedTurnCount: 2,
+    });
+  });
+
+  test("masks on a turn withdrawn later are left out of the working view and counts", async () => {
+    const state = apply(
+      buildBaseState(),
+      {
+        type: "MaskBatchApplied",
+        batchId: asBatchId("batch-w"),
+        taskId: TASK_1,
+        targets: [
+          {
+            turnId: T1,
+            toolCallId: asToolCallId("call-1"),
+            placeholder: "[masked]",
+          },
+        ],
+      } as never,
+      withdraw([T1]),
+    );
+    const { inspectSession } = await import(
+      "../../src/core/compiler/inspect.js"
+    );
+    const { collectStage1Masks } = await import(
+      "../../src/core/compiler/working-view.js"
+    );
+    const masks = collectStage1Masks(state, TASK_1);
+    expect(masks.toolMasks.has(T1)).toBe(false);
+    const withoutBatch = inspectSession(
+      apply(buildBaseState(), withdraw([T1])),
+    );
+    expect(inspectSession(state).maskBatchCount).toBe(
+      withoutBatch.maskBatchCount,
+    );
+  });
+});

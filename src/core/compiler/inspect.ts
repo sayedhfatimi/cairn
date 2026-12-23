@@ -24,15 +24,21 @@ import {
 import {
   collectCompactedTurnIds,
   collectStage1Masks,
+  isWithdrawnTurn,
   renderMaskedTurnText,
   uncompactedTurnIds,
 } from "./working-view.js";
 
+/**
+ * Usage telemetry summed over every recorded turn. Withdrawn turns (`TurnsWithdrawn`)
+ * still add their usage, because those tokens were spent.
+ */
 export interface CumulativeUsageSummary {
   readonly inputTokens: number;
   readonly outputTokens: number;
   readonly cacheReadTokens: number;
   readonly cacheWriteTokens: number;
+  /** Recorded turns, withdrawn turns left out. */
   readonly recordedTurnCount: number;
 }
 
@@ -55,6 +61,7 @@ export interface SessionInspection {
   readonly activeLessons: readonly Lesson[];
   readonly activeStubs: readonly TaskStub[];
   readonly pendingProposals: readonly Proposal[];
+  /** Stage-1 mask batches with at least one target on a turn that is not withdrawn. */
   readonly maskBatchCount: number;
   readonly compactionCount: number;
   readonly restoredSpanCount: number;
@@ -77,7 +84,10 @@ function estimateTokensFromChars(text: string): number {
   return Math.ceil(text.length / ESTIMATED_CHARS_PER_TOKEN);
 }
 
-/** Usage telemetry summed over every recorded turn, in recording order. */
+/**
+ * Usage telemetry summed over every recorded turn, in recording order (withdrawn turns
+ * included); `recordedTurnCount` leaves withdrawn turns out.
+ */
 function summarizeCumulativeUsage(
   state: CanonicalSessionState,
 ): CumulativeUsageSummary {
@@ -88,7 +98,9 @@ function summarizeCumulativeUsage(
   let recordedTurnCount = 0;
 
   for (const recorded of state.turns.values()) {
-    recordedTurnCount += 1;
+    if (recorded.withdrawn !== true) {
+      recordedTurnCount += 1;
+    }
     if (recorded.usageTelemetry !== undefined) {
       inputTokens += recorded.usageTelemetry.inputTokens;
       outputTokens += recorded.usageTelemetry.outputTokens;
@@ -181,7 +193,9 @@ export function inspectSession(
     activeLessons,
     activeStubs,
     pendingProposals,
-    maskBatchCount: state.maskBatches.length,
+    maskBatchCount: state.maskBatches.filter((batch) =>
+      batch.targets.some((target) => !isWithdrawnTurn(state, target.turnId)),
+    ).length,
     compactionCount: state.compactions.length,
     restoredSpanCount: state.restoredSpans.length,
     lastRequestAt: state.lastRequestAt,
