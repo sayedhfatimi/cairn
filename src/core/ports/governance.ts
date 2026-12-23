@@ -41,6 +41,12 @@ export type ColdCacheAction = "proceed" | "prune_task" | "compact" | "cancel";
  * Optional host callbacks for decisions a person makes. Core calls only
  * `presentConsolidationDiff` (from `consolidatePins` without `approved`) and
  * `presentBudgetConflict` (when `prepareRequest` is blocked by a BudgetConflict).
+ *
+ * Both run outside the session's operation queue, so a callback may call back into the
+ * session (for example `updateBudget` or `unpin`). `presentBudgetConflict` runs after the
+ * blocked result is final and its outcome is not read; re-run `prepareRequest` after
+ * fixing the budget. After `presentConsolidationDiff` approves, the merge is committed in
+ * a new step that re-checks its source pins, so it fails if they changed meanwhile.
  */
 export interface GovernancePort {
   /**
