@@ -85,9 +85,11 @@ export interface ReconcileOptions {
    * Tolerate in-place rewrites by the host or other extensions: tool result content is
    * not compared (tool calls, call ids and `isError` still are), and in
    * `reconcileRecordedTurns` a recorded user turn and a candidate user turn whose text
-   * differs are equivalent when the next recorded turn (with an index) is equivalent to
-   * the next compared candidate. A divergence is still reported at the first pair that
-   * is not equivalent under these rules, never earlier.
+   * differs are equivalent when the immediately next recorded turn, which must itself
+   * have an index, is equivalent to the next compared candidate. A drift-folded pair
+   * counts as matched: the recorded turn keeps its recorded text, and the candidate's
+   * text is neither recorded nor reported. A divergence is still reported at the first
+   * pair that is not equivalent under these rules, never earlier.
    */
   readonly drift?: boolean;
   /**
@@ -110,8 +112,10 @@ export interface ReconcileOptions {
  * `providerMetadata`; `drift` ignores tool result content. Prompt drift needs the next
  * pair, so on its own a user turn whose text differs is never equivalent here.
  *
- * The comparable form of each group is cached per object and per option combination, so
- * a group must not be mutated after it is passed in.
+ * The comparable form of each group is cached per object and per option combination,
+ * for both arguments here and for recorded turns and candidates in
+ * `reconcileRecordedTurns`, so a group must not be mutated after it is compared, under
+ * any options.
  */
 export function turnGroupsEquivalent(
   a: AtomicTurnGroup,
@@ -216,10 +220,15 @@ function isUnansweredToolExchange(group: AtomicTurnGroup): boolean {
  * with the same `options`). Message indices are never compared.
  *
  * - With `options.drift`, a pair is also equivalent when both are user turns whose text
- *   differs and the recorded turn has an index, and the next recorded turn (with an
- *   index) is equivalent to the next compared candidate (a pending tail never counts):
- *   a prompt rewritten in place by the host or another extension. A same-length
- *   revert-and-retype changes the prompt and what follows it, so it is not drift. The
+ *   differs and the recorded turn has an index, and the immediately next recorded turn,
+ *   which must itself have an index, is equivalent to the next compared candidate (a
+ *   pending tail never counts): a prompt rewritten in place by the host or another
+ *   extension. Such a drift-folded pair counts as matched: the recorded turn keeps its
+ *   recorded text, and the candidate's text is neither recorded nor reported. A
+ *   same-length revert-and-retype usually changes the prompt and what follows it, so it
+ *   is not drift; but when the next turn is byte-identical (a reply such as "Done.") it
+ *   is indistinguishable from drift and is folded. A rewritten last recorded user turn
+ *   (nothing recorded after it yet) diverges once before drift can fold it. The
  *   divergence is the first pair that is not equivalent under these rules, never earlier.
  *   Without options the comparison is the strict one.
  *
