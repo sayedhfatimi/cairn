@@ -223,11 +223,11 @@
     {
       "systemPrompt": "You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.",
       "userPrompt": "Summarize the following 3 turns (s-1, s-2, s-3) in <= 100 tokens:\n\n[user s-1]: Audit auth.ts\n\n[tool_exchange s-2]\npreamble: Reading\ntool_use read_file({\"path\":\"auth.ts\"})\ntool_result[s-tc] ERROR: XXXXXXXXXX\n... [truncated 20 chars]\n\n[assistant s-3]: Done auditing.",
-      "maxTokens": 100
+      "maxTokens": 2048
     },
     {
       "systemPrompt": "You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.",
-      "userPrompt": "Summarize the following 3 turns (s-1, s-2, s-3) in <= 2048 tokens:\n\n[user s-1]: Audit auth.ts\n\n[tool_exchange s-2]\npreamble: Reading\ntool_use read_file({\"path\":\"auth.ts\"})\ntool_result[s-tc] ERROR: XXXXXXXXXX\n... [truncated 20 chars]\n\n[assistant s-3]: Done auditing.",
+      "userPrompt": "Summarize the following 3 turns (s-1, s-2, s-3) in <= 512 tokens:\n\n[user s-1]: Audit auth.ts\n\n[tool_exchange s-2]\npreamble: Reading\ntool_use read_file({\"path\":\"auth.ts\"})\ntool_result[s-tc] ERROR: XXXXXXXXXX\n... [truncated 20 chars]\n\n[assistant s-3]: Done auditing.",
       "maxTokens": 2048
     },
     {
@@ -322,7 +322,7 @@
           "anthropic-version": "2023-06-01",
           "x-extra": "1"
         },
-        "body": "{\"model\":\"claude-haiku-5\",\"max_tokens\":100,\"system\":\"You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.\",\"messages\":[{\"role\":\"user\",\"content\":\"Summarize the following 3 turns (s-1, s-2, s-3) in <= 100 tokens:\\n\\n[user s-1]: Audit auth.ts\\n\\n[tool_exchange s-2]\\npreamble: Reading\\ntool_use read_file({\\\"path\\\":\\\"auth.ts\\\"})\\ntool_result[s-tc] ERROR: XXXXXXXXXXXXXXXXXXXXXXXXX\\n... [truncated 5 chars]\\n\\n[assistant s-3]: Done auditing.\"}]}"
+        "body": "{\"model\":\"claude-haiku-5\",\"max_tokens\":2048,\"system\":\"You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.\",\"messages\":[{\"role\":\"user\",\"content\":\"Summarize the following 3 turns (s-1, s-2, s-3) in <= 100 tokens:\\n\\n[user s-1]: Audit auth.ts\\n\\n[tool_exchange s-2]\\npreamble: Reading\\ntool_use read_file({\\\"path\\\":\\\"auth.ts\\\"})\\ntool_result[s-tc] ERROR: XXXXXXXXXXXXXXXXXXXXXXXXX\\n... [truncated 5 chars]\\n\\n[assistant s-3]: Done auditing.\"}]}"
       },
       {
         "url": "https://api.anthropic.com/v1/messages",
@@ -333,7 +333,7 @@
           "anthropic-version": "2023-06-01",
           "x-extra": "1"
         },
-        "body": "{\"model\":\"claude-haiku-5\",\"max_tokens\":2048,\"system\":\"You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.\",\"messages\":[{\"role\":\"user\",\"content\":\"Summarize the following 3 turns (s-1, s-2, s-3) in <= 2048 tokens:\\n\\n[user s-1]: Audit auth.ts\\n\\n[tool_exchange s-2]\\npreamble: Reading\\ntool_use read_file({\\\"path\\\":\\\"auth.ts\\\"})\\ntool_result[s-tc] ERROR: XXXXXXXXXXXXXXXXXXXXXXXXX\\n... [truncated 5 chars]\\n\\n[assistant s-3]: Done auditing.\"}]}"
+        "body": "{\"model\":\"claude-haiku-5\",\"max_tokens\":2048,\"system\":\"You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.\",\"messages\":[{\"role\":\"user\",\"content\":\"Summarize the following 3 turns (s-1, s-2, s-3) in <= 512 tokens:\\n\\n[user s-1]: Audit auth.ts\\n\\n[tool_exchange s-2]\\npreamble: Reading\\ntool_use read_file({\\\"path\\\":\\\"auth.ts\\\"})\\ntool_result[s-tc] ERROR: XXXXXXXXXXXXXXXXXXXXXXXXX\\n... [truncated 5 chars]\\n\\n[assistant s-3]: Done auditing.\"}]}"
       },
       {
         "url": "https://api.anthropic.com/v1/messages",
@@ -389,7 +389,7 @@
           "authorization": "Bearer test-key",
           "x-extra": "1"
         },
-        "body": "{\"model\":\"gpt-5-mini\",\"instructions\":\"You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.\",\"input\":[{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Summarize the following 3 turns (s-1, s-2, s-3) in <= 100 tokens:\\n\\n[user s-1]: Audit auth.ts\\n\\n[tool_exchange s-2]\\npreamble: Reading\\ntool_use read_file({\\\"path\\\":\\\"auth.ts\\\"})\\ntool_result[s-tc] ERROR: XXXXXXXXXXXXXXXXXXXXXXXXX\\n... [truncated 5 chars]\\n\\n[assistant s-3]: Done auditing.\"}]}],\"max_output_tokens\":100}"
+        "body": "{\"model\":\"gpt-5-mini\",\"instructions\":\"You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.\",\"input\":[{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Summarize the following 3 turns (s-1, s-2, s-3) in <= 100 tokens:\\n\\n[user s-1]: Audit auth.ts\\n\\n[tool_exchange s-2]\\npreamble: Reading\\ntool_use read_file({\\\"path\\\":\\\"auth.ts\\\"})\\ntool_result[s-tc] ERROR: XXXXXXXXXXXXXXXXXXXXXXXXX\\n... [truncated 5 chars]\\n\\n[assistant s-3]: Done auditing.\"}]}],\"max_output_tokens\":2048}"
       },
       {
         "url": "https://example.test/v1/responses",
@@ -399,7 +399,7 @@
           "authorization": "Bearer test-key",
           "x-extra": "1"
         },
-        "body": "{\"model\":\"gpt-5-mini\",\"instructions\":\"You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.\",\"input\":[{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Summarize the following 3 turns (s-1, s-2, s-3) in <= 2048 tokens:\\n\\n[user s-1]: Audit auth.ts\\n\\n[tool_exchange s-2]\\npreamble: Reading\\ntool_use read_file({\\\"path\\\":\\\"auth.ts\\\"})\\ntool_result[s-tc] ERROR: XXXXXXXXXXXXXXXXXXXXXXXXX\\n... [truncated 5 chars]\\n\\n[assistant s-3]: Done auditing.\"}]}],\"max_output_tokens\":2048}"
+        "body": "{\"model\":\"gpt-5-mini\",\"instructions\":\"You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.\",\"input\":[{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Summarize the following 3 turns (s-1, s-2, s-3) in <= 512 tokens:\\n\\n[user s-1]: Audit auth.ts\\n\\n[tool_exchange s-2]\\npreamble: Reading\\ntool_use read_file({\\\"path\\\":\\\"auth.ts\\\"})\\ntool_result[s-tc] ERROR: XXXXXXXXXXXXXXXXXXXXXXXXX\\n... [truncated 5 chars]\\n\\n[assistant s-3]: Done auditing.\"}]}],\"max_output_tokens\":2048}"
       },
       {
         "url": "https://example.test/v1/responses",
@@ -450,7 +450,7 @@
           "content-type": "application/json",
           "x-extra": "1"
         },
-        "body": "{\"model\":\"llama3\",\"max_completion_tokens\":100,\"messages\":[{\"role\":\"system\",\"content\":\"You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.\"},{\"role\":\"user\",\"content\":\"Summarize the following 3 turns (s-1, s-2, s-3) in <= 100 tokens:\\n\\n[user s-1]: Audit auth.ts\\n\\n[tool_exchange s-2]\\npreamble: Reading\\ntool_use read_file({\\\"path\\\":\\\"auth.ts\\\"})\\ntool_result[s-tc] ERROR: XXXXXXXXXXXXXXXXXXXXXXXXX\\n... [truncated 5 chars]\\n\\n[assistant s-3]: Done auditing.\"}]}"
+        "body": "{\"model\":\"llama3\",\"max_completion_tokens\":2048,\"messages\":[{\"role\":\"system\",\"content\":\"You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.\"},{\"role\":\"user\",\"content\":\"Summarize the following 3 turns (s-1, s-2, s-3) in <= 100 tokens:\\n\\n[user s-1]: Audit auth.ts\\n\\n[tool_exchange s-2]\\npreamble: Reading\\ntool_use read_file({\\\"path\\\":\\\"auth.ts\\\"})\\ntool_result[s-tc] ERROR: XXXXXXXXXXXXXXXXXXXXXXXXX\\n... [truncated 5 chars]\\n\\n[assistant s-3]: Done auditing.\"}]}"
       },
       {
         "url": "https://api.openai.com/v1/chat/completions",
@@ -459,7 +459,7 @@
           "content-type": "application/json",
           "x-extra": "1"
         },
-        "body": "{\"model\":\"llama3\",\"max_completion_tokens\":2048,\"messages\":[{\"role\":\"system\",\"content\":\"You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.\"},{\"role\":\"user\",\"content\":\"Summarize the following 3 turns (s-1, s-2, s-3) in <= 2048 tokens:\\n\\n[user s-1]: Audit auth.ts\\n\\n[tool_exchange s-2]\\npreamble: Reading\\ntool_use read_file({\\\"path\\\":\\\"auth.ts\\\"})\\ntool_result[s-tc] ERROR: XXXXXXXXXXXXXXXXXXXXXXXXX\\n... [truncated 5 chars]\\n\\n[assistant s-3]: Done auditing.\"}]}"
+        "body": "{\"model\":\"llama3\",\"max_completion_tokens\":2048,\"messages\":[{\"role\":\"system\",\"content\":\"You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.\"},{\"role\":\"user\",\"content\":\"Summarize the following 3 turns (s-1, s-2, s-3) in <= 512 tokens:\\n\\n[user s-1]: Audit auth.ts\\n\\n[tool_exchange s-2]\\npreamble: Reading\\ntool_use read_file({\\\"path\\\":\\\"auth.ts\\\"})\\ntool_result[s-tc] ERROR: XXXXXXXXXXXXXXXXXXXXXXXXX\\n... [truncated 5 chars]\\n\\n[assistant s-3]: Done auditing.\"}]}"
       },
       {
         "url": "https://api.openai.com/v1/chat/completions",
@@ -518,7 +518,7 @@
           "x-goog-api-key": "test-key",
           "x-extra": "1"
         },
-        "body": "{\"systemInstruction\":{\"parts\":[{\"text\":\"You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.\"}]},\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Summarize the following 3 turns (s-1, s-2, s-3) in <= 100 tokens:\\n\\n[user s-1]: Audit auth.ts\\n\\n[tool_exchange s-2]\\npreamble: Reading\\ntool_use read_file({\\\"path\\\":\\\"auth.ts\\\"})\\ntool_result[s-tc] ERROR: XXXXXXXXXXXXXXXXXXXXXXXXX\\n... [truncated 5 chars]\\n\\n[assistant s-3]: Done auditing.\"}]}],\"generationConfig\":{\"maxOutputTokens\":100}}"
+        "body": "{\"systemInstruction\":{\"parts\":[{\"text\":\"You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.\"}]},\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Summarize the following 3 turns (s-1, s-2, s-3) in <= 100 tokens:\\n\\n[user s-1]: Audit auth.ts\\n\\n[tool_exchange s-2]\\npreamble: Reading\\ntool_use read_file({\\\"path\\\":\\\"auth.ts\\\"})\\ntool_result[s-tc] ERROR: XXXXXXXXXXXXXXXXXXXXXXXXX\\n... [truncated 5 chars]\\n\\n[assistant s-3]: Done auditing.\"}]}],\"generationConfig\":{\"maxOutputTokens\":2048}}"
       },
       {
         "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
@@ -528,7 +528,7 @@
           "x-goog-api-key": "test-key",
           "x-extra": "1"
         },
-        "body": "{\"systemInstruction\":{\"parts\":[{\"text\":\"You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.\"}]},\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Summarize the following 3 turns (s-1, s-2, s-3) in <= 2048 tokens:\\n\\n[user s-1]: Audit auth.ts\\n\\n[tool_exchange s-2]\\npreamble: Reading\\ntool_use read_file({\\\"path\\\":\\\"auth.ts\\\"})\\ntool_result[s-tc] ERROR: XXXXXXXXXXXXXXXXXXXXXXXXX\\n... [truncated 5 chars]\\n\\n[assistant s-3]: Done auditing.\"}]}],\"generationConfig\":{\"maxOutputTokens\":2048}}"
+        "body": "{\"systemInstruction\":{\"parts\":[{\"text\":\"You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.\"}]},\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Summarize the following 3 turns (s-1, s-2, s-3) in <= 512 tokens:\\n\\n[user s-1]: Audit auth.ts\\n\\n[tool_exchange s-2]\\npreamble: Reading\\ntool_use read_file({\\\"path\\\":\\\"auth.ts\\\"})\\ntool_result[s-tc] ERROR: XXXXXXXXXXXXXXXXXXXXXXXXX\\n... [truncated 5 chars]\\n\\n[assistant s-3]: Done auditing.\"}]}],\"generationConfig\":{\"maxOutputTokens\":2048}}"
       },
       {
         "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",

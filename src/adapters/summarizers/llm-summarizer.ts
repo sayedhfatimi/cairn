@@ -15,9 +15,10 @@ import {
 } from "./consolidation-draft.js";
 
 /**
- * Default output-token budgets and per-turn input cap (`SummarizerBudgetOptions`). The
- * output budgets leave room for models that think before they answer: a reply cut off at
- * the budget is rejected (R3-03), so a budget the thinking alone can use up fails the call.
+ * Default output-token budgets (`max_tokens`) and per-turn input cap
+ * (`SummarizerBudgetOptions`). The budgets leave room for models that think before they
+ * answer: a reply cut off at the budget is rejected (R3-03), so a budget the thinking alone
+ * can use up fails the call. The compaction prompt still asks for at most 512 tokens.
  */
 const DEFAULT_MAX_COMPACT_OUTPUT_TOKENS = 2_048;
 const DEFAULT_MAX_DISTILL_OUTPUT_TOKENS = 1_024;
@@ -26,6 +27,12 @@ const DEFAULT_MAX_TURN_CHARS = 4_000;
 
 /** Floor for a caller-supplied compaction target (`CompactSpanInput.targetMaxTokens`). */
 const MIN_COMPACT_TARGET_TOKENS = 64;
+
+/**
+ * Longest summary the compaction prompt asks for ("in <= N tokens"). The output budget
+ * above it is room for thinking, not a longer answer.
+ */
+const MAX_COMPACT_TARGET_TOKENS = 512;
 
 /** Cap on each tool call's JSON input when a tool exchange is formatted for summarising. */
 const MAX_TOOL_INPUT_CHARS = 400;
@@ -173,13 +180,18 @@ export class LlmSummarizer implements SummarizationPort {
     const formatted = input.turns
       .map((t) => formatTurnForSummary(t, this.maxTurnChars))
       .join("\n\n");
+    // The prompt's length target: the caller's, or 512, never above the output budget.
+    const targetCap = Math.min(
+      MAX_COMPACT_TARGET_TOKENS,
+      this.maxCompactOutputTokens,
+    );
     const targetTokens =
       input.targetMaxTokens !== undefined
         ? Math.max(
             MIN_COMPACT_TARGET_TOKENS,
-            Math.min(input.targetMaxTokens, this.maxCompactOutputTokens),
+            Math.min(input.targetMaxTokens, targetCap),
           )
-        : this.maxCompactOutputTokens;
+        : targetCap;
 
     const raw = await this.completeText({
       systemPrompt: COMPACT_SYSTEM_PROMPT,
@@ -188,7 +200,8 @@ export class LlmSummarizer implements SummarizationPort {
         "",
         formatted,
       ].join("\n"),
-      maxTokens: targetTokens,
+      // The whole output budget: what the target leaves is room for thinking.
+      maxTokens: Math.max(targetTokens, this.maxCompactOutputTokens),
     });
 
     const summary = stripOuterCodeFences(raw);
