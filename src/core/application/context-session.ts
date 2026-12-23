@@ -64,7 +64,10 @@ import {
   assertRecordableTurnGroup,
   assertSessionIdSegment,
 } from "../domain/entry-validation.js";
-import { InvariantViolationError } from "../domain/errors.js";
+import {
+  InvariantViolationError,
+  StaleConsolidationError,
+} from "../domain/errors.js";
 import type { BaseCanonicalEvent, CanonicalEvent } from "../domain/events.js";
 import {
   type ArchiveRef,
@@ -290,6 +293,8 @@ interface SharedSessionCore {
   lastSnapshotSeq: number;
   /** Failures to report with the next `prepareRequest` result. */
   pendingAdvisories: RequestAdvisory[];
+  /** Serialises `consolidatePins` calls end to end (draft, approval, commit). */
+  consolidationQueue: Promise<void>;
 }
 
 export class ContextSession<TWireRequest = unknown> {
@@ -362,6 +367,7 @@ export class ContextSession<TWireRequest = unknown> {
       opQueue: Promise.resolve(),
       lastSnapshotSeq,
       pendingAdvisories: [],
+      consolidationQueue: Promise.resolve(),
     };
   }
 
@@ -1439,6 +1445,23 @@ export class ContextSession<TWireRequest = unknown> {
   async consolidatePins(
     options?: ConsolidatePinsOptions,
   ): Promise<ConsolidatePinsResult> {
+    // One consolidation at a time, end to end: a second call drafts over the state the
+    // first one committed instead of over the same pins. (So a presentConsolidationDiff
+    // callback must not await consolidatePins itself.)
+    const run = this.core.consolidationQueue.then(
+      () => this.consolidatePinsSerialized(options),
+      () => this.consolidatePinsSerialized(options),
+    );
+    this.core.consolidationQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private async consolidatePinsSerialized(
+    options: ConsolidatePinsOptions | undefined,
+  ): Promise<ConsolidatePinsResult> {
     const includeStubs = options?.includeStubs === true;
     const approved = options?.approved;
     if (approved !== undefined) {
@@ -1453,8 +1476,8 @@ export class ContextSession<TWireRequest = unknown> {
     }
 
     // Asking the person: draft in one queued step, ask outside the queue (so the callback
-    // may call back into the session), then commit in another queued step, which
-    // re-checks the sources against the state at that point (planConsolidationCommit).
+    // may call back into the session), then commit in another queued step, which first
+    // checks the draft still fits (StaleConsolidationError if not).
     const { draft, diff } = await this.enqueue(() =>
       this.draftConsolidationUnlocked(includeStubs),
     );
@@ -1463,7 +1486,10 @@ export class ContextSession<TWireRequest = unknown> {
     if (!isApproved) {
       return { committed: false, diff };
     }
-    return this.enqueue(() => this.commitConsolidationUnlocked(draft, diff));
+    return this.enqueue(() => {
+      this.assertConsolidationDraftCurrent(draft);
+      return this.commitConsolidationUnlocked(draft, diff);
+    });
   }
 
   private async draftConsolidationUnlocked(includeStubs: boolean): Promise<{
@@ -1480,6 +1506,31 @@ export class ContextSession<TWireRequest = unknown> {
     });
     const draft = normalizeConsolidationDraft(rawDraft, includeStubs);
     return { draft, diff: buildConsolidationDiff(this.currentState, draft) };
+  }
+
+  /**
+   * Throws `StaleConsolidationError` when a source pin or a stub to roll up is no longer
+   * what the draft was made from (the state changed while the person decided).
+   */
+  private assertConsolidationDraftCurrent(draft: ConsolidationDraft): void {
+    const stalePinIds = [
+      ...new Set(draft.mergedPins.flatMap((m) => m.mergedFrom)),
+    ].filter((pinId) => {
+      const pin = this.currentState.pins.get(pinId);
+      return (
+        pin === undefined ||
+        pin.status !== "active" ||
+        pin.placement !== "consolidated"
+      );
+    });
+    const staleStubIds = [
+      ...new Set(draft.rangeStub?.rolledUpStubIds ?? []),
+    ].filter(
+      (stubId) => this.currentState.stubs.get(stubId)?.status !== "active",
+    );
+    if (stalePinIds.length > 0 || staleStubIds.length > 0) {
+      throw new StaleConsolidationError({ stalePinIds, staleStubIds });
+    }
   }
 
   private async commitConsolidationUnlocked(

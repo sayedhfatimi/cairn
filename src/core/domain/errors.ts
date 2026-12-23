@@ -1,4 +1,4 @@
-import type { LessonId, SessionId } from "./ids.js";
+import type { LessonId, PinId, SessionId, StubId } from "./ids.js";
 
 export class CairnError extends Error {
   readonly code: string;
@@ -67,5 +67,29 @@ export class ConcurrencyConflictError extends CairnError {
     this.sessionId = sessionId;
     this.expectedSeq = expectedSeq;
     this.actualSeq = actualSeq;
+  }
+}
+
+/**
+ * A `consolidatePins` approval that no longer fits the session: a source pin or a stub
+ * to roll up changed (unpinned, superseded, consolidated, rolled up) between the draft
+ * the person approved and the commit. Nothing was committed; call `consolidatePins`
+ * again to draft over the current state.
+ */
+export class StaleConsolidationError extends CairnError {
+  readonly stalePinIds: readonly PinId[];
+  readonly staleStubIds: readonly StubId[];
+
+  constructor(params: {
+    readonly stalePinIds: readonly PinId[];
+    readonly staleStubIds: readonly StubId[];
+  }) {
+    const stale = [...params.stalePinIds, ...params.staleStubIds].join(", ");
+    super(
+      "STALE_CONSOLIDATION",
+      `The approved consolidation is out of date: ${stale} changed after it was drafted. Nothing was committed; run consolidatePins again.`,
+    );
+    this.stalePinIds = params.stalePinIds;
+    this.staleStubIds = params.staleStubIds;
   }
 }
