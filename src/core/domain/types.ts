@@ -93,10 +93,23 @@ export interface ToolExchangeGroup {
 export type AtomicTurnGroup =
   UserTurnGroup | AssistantTurnGroup | ToolExchangeGroup;
 
+/**
+ * Token usage a provider reported for one model response, recorded with its turn and
+ * summed by `inspect().cumulativeUsage`. Every adapter reports the same meaning, so sums
+ * stay comparable across providers and across `switchProvider`.
+ */
 export interface UsageTelemetry {
+  /**
+   * Every prompt token of the request, including the tokens read from and written to the
+   * provider's prompt cache (`cacheReadTokens` and `cacheWriteTokens` are parts of it,
+   * not additions to it).
+   */
   readonly inputTokens: number;
+  /** Every generated token, including thinking / reasoning tokens. */
   readonly outputTokens: number;
+  /** The part of `inputTokens` read from the provider's prompt cache. */
   readonly cacheReadTokens?: number;
+  /** The part of `inputTokens` written to the provider's prompt cache. */
   readonly cacheWriteTokens?: number;
   readonly modelId?: string;
 }
