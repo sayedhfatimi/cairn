@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import {
   mkdtemp,
   readdir,
@@ -336,5 +336,46 @@ describe("R3-07: a crash while the first append writes the header", () => {
     await expect(recovering.loadEvents(asSessionId("wrong"))).rejects.toThrow(
       "Invalid JSONL header",
     );
+  });
+});
+
+describe("R3-08: an append does not re-parse the whole log", () => {
+  test("an unchanged file is validated without parsing its lines; a peer's append is still seen", async () => {
+    const dir = await makeTempDir();
+    const id = "big";
+    const sessionId = asSessionId(id);
+    const store = new JsonlSessionStore({ directory: dir });
+    for (let seq = 1; seq <= 50; seq += 1) {
+      await store.appendEvents(sessionId, seq - 1, [storeEvent(seq, id)]);
+    }
+
+    const parse = spyOn(JSON, "parse");
+    try {
+      await store.appendEvents(sessionId, 50, [storeEvent(51, id)]);
+      expect(parse.mock.calls.length).toBe(0);
+      await expect(
+        store.appendEvents(sessionId, 50, [storeEvent(52, id)]),
+      ).rejects.toThrow(ConcurrencyConflictError);
+    } finally {
+      parse.mockRestore();
+    }
+
+    // Another process (here: another store instance) appends: the cached count is stale
+    // and must not be trusted.
+    const peer = new JsonlSessionStore({ directory: dir });
+    await peer.appendEvents(sessionId, 51, [storeEvent(52, id)]);
+    await expect(
+      store.appendEvents(sessionId, 51, [storeEvent(53, id)]),
+    ).rejects.toThrow(ConcurrencyConflictError);
+    await store.appendEvents(sessionId, 52, [storeEvent(53, id)]);
+    expect((await peer.loadEvents(sessionId)).length).toBe(53);
+
+    // A file replaced behind the store's back (new inode) is re-read too.
+    const file = join(dir, `${id}.jsonl`);
+    const lines = (await readFile(file, "utf8")).split("\n").slice(0, 11);
+    await rm(file);
+    await writeFile(file, `${lines.join("\n")}\n`, "utf8");
+    await store.appendEvents(sessionId, 10, [storeEvent(11, id)]);
+    expect((await store.loadEvents(sessionId)).length).toBe(11);
   });
 });
