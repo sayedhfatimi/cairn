@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   AnthropicMessagesAdapter,
   inferAnthropicCacheWriteToReadRatio,
+  parseAnthropicResponse,
 } from "../../src/adapters/anthropic/index.js";
 import {
   DeterministicSummarizer,
@@ -373,5 +374,186 @@ describe("R3-02: Anthropic caches Zone 4 with a rolling breakpoint", () => {
         markerPositions(adapter.serialize(projection)).length,
       ).toBeLessThanOrEqual(4);
     }
+  });
+});
+
+describe("R3-01: Anthropic thinking blocks are replayed only for the open tool round", () => {
+  type Wire = ReturnType<AnthropicMessagesAdapter["serialize"]>;
+  const SIG_A = "SIG-A";
+  const SIG_B = "SIG-B";
+
+  const user = (id: string, text: string) =>
+    ({
+      kind: "turn_group",
+      turnId: asTurnId(id),
+      turnGroup: {
+        kind: "user_turn",
+        turnId: asTurnId(id),
+        content: [{ kind: "text", text }],
+        timestamp: 1,
+      },
+    }) as const;
+
+  function projection(plan: string, entries: readonly unknown[]) {
+    return {
+      schemaVersion: 1,
+      zone1Header: HEADER,
+      zone2LivingPlan: { revision: 1, content: plan },
+      zone3Survivors: null,
+      primaryCacheBreakpoint: { afterZone: 2 },
+      zone4WorkingMaterial: entries,
+      prefixFingerprint: "sha256:r3-01",
+    } as never;
+  }
+
+  /** A reply that thinks, says something, thinks again and calls read_file. */
+  function exchangeFromReply(
+    turnId: string,
+    callId: string,
+    signature: string,
+  ) {
+    const parsed = parseAnthropicResponse(
+      {
+        stop_reason: "tool_use",
+        content: [
+          { type: "thinking", thinking: "", signature: `${signature}-1` },
+          { type: "text", text: "Reading it." },
+          { type: "thinking", thinking: "plan", signature },
+          {
+            type: "tool_use",
+            id: callId,
+            name: "read_file",
+            input: { path: "a.ts" },
+          },
+        ],
+      },
+      { turnId: asTurnId(turnId), timestamp: 2 },
+    );
+    return {
+      kind: "turn_group",
+      turnId: asTurnId(turnId),
+      turnGroup: parsed.toToolExchange([
+        {
+          kind: "tool_result",
+          toolCallId: asToolCallId(callId),
+          content: "export {}",
+        },
+      ]),
+    } as const;
+  }
+
+  const thinkingIn = (request: Wire): string[] =>
+    request.messages.flatMap((m) =>
+      m.content.flatMap((b) =>
+        b.type === "thinking" ? [(b as { signature: string }).signature] : [],
+      ),
+    );
+
+  test("the open round goes back with its thinking, in the reply's block order, and no marker on it", () => {
+    const adapter = new AnthropicMessagesAdapter({
+      modelId: "claude-opus-5-6",
+    });
+    const u1 = user("u1", "Audit a.ts");
+    adapter.serialize(projection("P", [u1])); // the request the model answered
+    const x1 = exchangeFromReply("a1", "c1", SIG_A);
+    const second = adapter.serialize(projection("P", [u1, x1]));
+
+    expect(second.messages[1]).toEqual({
+      role: "assistant",
+      content: [
+        { type: "thinking", thinking: "", signature: `${SIG_A}-1` },
+        { type: "text", text: "Reading it." },
+        { type: "thinking", thinking: "plan", signature: SIG_A },
+        {
+          type: "tool_use",
+          id: "c1",
+          name: "read_file",
+          input: { path: "a.ts" },
+        },
+      ],
+    });
+    expect(second.messages[2]?.content).toEqual([
+      {
+        type: "tool_result",
+        tool_use_id: "c1",
+        content: "export {}",
+        cache_control: { type: "ephemeral" },
+      },
+    ]);
+    expect(adapter.validateWireRequest(second)).toEqual([]);
+    // Serialising the same projection again is idempotent.
+    expect(adapter.serialize(projection("P", [u1, x1]))).toEqual(second);
+  });
+
+  test("in the next round only the newest open round keeps its thinking", () => {
+    const adapter = new AnthropicMessagesAdapter({
+      modelId: "claude-opus-5-6",
+    });
+    const u1 = user("u1", "Audit a.ts");
+    adapter.serialize(projection("P", [u1]));
+    const x1 = exchangeFromReply("a1", "c1", SIG_A);
+    adapter.serialize(projection("P", [u1, x1]));
+    const x2 = exchangeFromReply("a2", "c2", SIG_B);
+    const third = adapter.serialize(projection("P", [u1, x1, x2]));
+    // Round 1's blocks are a leading run, removed whole; round 2's stay valid.
+    expect(thinkingIn(third)).toEqual([`${SIG_B}-1`, SIG_B]);
+  });
+
+  test("dropped when the round is no longer last, after a prefix edit, or with no request history", () => {
+    const u1 = user("u1", "Audit a.ts");
+    const x1 = exchangeFromReply("a1", "c1", SIG_A);
+
+    const closed = new AnthropicMessagesAdapter({ modelId: "m" });
+    closed.serialize(projection("P", [u1]));
+    closed.serialize(projection("P", [u1, x1]));
+    expect(
+      thinkingIn(
+        closed.serialize(projection("P", [u1, x1, user("u2", "Thanks")])),
+      ),
+    ).toEqual([]);
+
+    // cairn edited the prefix (here Zone 2) since the request that produced the reply.
+    const edited = new AnthropicMessagesAdapter({ modelId: "m" });
+    edited.serialize(projection("P", [u1]));
+    expect(
+      thinkingIn(edited.serialize(projection("P rev 2", [u1, x1]))),
+    ).toEqual([]);
+
+    // Masking or compaction rewrote an earlier Zone 4 turn.
+    const masked = new AnthropicMessagesAdapter({ modelId: "m" });
+    masked.serialize(projection("P", [u1]));
+    expect(
+      thinkingIn(
+        masked.serialize(projection("P", [user("u1", "[masked]"), x1])),
+      ),
+    ).toEqual([]);
+
+    // A fresh adapter cannot know the prefix the thinking was bound to.
+    expect(
+      thinkingIn(
+        new AnthropicMessagesAdapter({ modelId: "m" }).serialize(
+          projection("P", [u1, x1]),
+        ),
+      ),
+    ).toEqual([]);
+  });
+
+  test("the parser keeps the reply's thinking on the first tool_use, and a moved cache marker is not an edit", () => {
+    const x1 = exchangeFromReply("a1", "c1", SIG_A);
+    const uses =
+      x1.turnGroup.kind === "tool_exchange" ? x1.turnGroup.toolUses : [];
+    expect(uses[0]?.providerMetadata?.anthropicThinking).toBeDefined();
+
+    const adapter = new AnthropicMessagesAdapter({ modelId: "m" });
+    const u1 = user("u1", "Audit a.ts");
+    // Zone 2's breakpoint moves (afterZone 1 vs 2) between the two requests.
+    adapter.serialize({
+      ...(projection("P", [u1]) as object),
+      primaryCacheBreakpoint: { afterZone: 1 },
+    } as never);
+    expect(thinkingIn(adapter.serialize(projection("P", [u1, x1])))).toEqual([
+      `${SIG_A}-1`,
+      SIG_A,
+    ]);
   });
 });
