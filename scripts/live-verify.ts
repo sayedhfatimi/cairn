@@ -802,8 +802,9 @@ async function runAnthropicThinkingScenario(params: {
     const sessionId = asSessionId("live-anthropic-thinking");
     const header: HarnessHeader = {
       ...buildSubstantialHeader(),
-      systemPrompt:
-        "You are an engineering assistant verifying cairn context projections. Before answering a question, call read_file exactly once on the file it names; after the result arrives, answer in one short sentence using what the file says.",
+      // The run id makes every run's prefix new, so a rerun within the cache lifetime
+      // starts cold and the cache-growth checks measure this run alone.
+      systemPrompt: `You are an engineering assistant verifying cairn context projections. Before answering a question, call read_file exactly once on the file it names; after the result arrives, answer in one short sentence using what the file says. (Verification run ${crypto.randomUUID()}.)`,
     };
     const session = await ContextSession.open({
       sessionId,
