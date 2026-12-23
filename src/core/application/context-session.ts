@@ -554,7 +554,8 @@ export class ContextSession<TWireRequest = unknown> {
    * A handle on the same session that prepares requests for `nextProvider`. Both handles
    * share one state and one operation queue, so either stays usable and their operations
    * run one at a time in call order (a switch never copies a state an in-flight operation
-   * is about to replace).
+   * is about to replace). Because the queue is shared, a `GovernancePort` callback that
+   * runs inside an operation must not await an operation on either handle.
    */
   switchProvider<TNextWire>(
     nextProvider: ProviderAdapter<TNextWire>,
