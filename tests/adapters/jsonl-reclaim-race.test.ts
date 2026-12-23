@@ -397,19 +397,18 @@ describe("JsonlSessionStore loadEvents against an in-flight append (tracker B14)
     ]);
   });
 
-  test("a complete or newline-terminated last line is read without the lock", async () => {
+  test("a complete or newline-terminated last line is read without the lock when no append is in progress", async () => {
     const dir = await real.mkdtemp(join(tmpdir(), "cairn-partial-tail-"));
     tempDirs.push(dir);
     const file = join(dir, "s.jsonl");
     const lockPath = `${file}.lock`;
-    await real.writeFile(lockPath, PEER_LOCK, "utf8");
-    // Any lock attempt would wait out the held lock (about 60 s) and fail the test timeout.
-    const store = new JsonlSessionStore({
-      directory: dir,
-      lockMaxRetries: 60_000,
-      lockRetryDelayMs: 1,
-      lockStaleMs: 600_000,
-    });
+    const lockAttempts: string[] = [];
+    hook = async (op, path, phase) => {
+      if (phase === "before" && op.startsWith("open:") && path === lockPath) {
+        lockAttempts.push(op);
+      }
+    };
+    const store = new JsonlSessionStore({ directory: dir });
     for (const text of [
       `${HEADER}\n${E1}\n${E2}\n`,
       `${HEADER}\n${E1}\n${E2}`,
@@ -421,7 +420,60 @@ describe("JsonlSessionStore loadEvents against an in-flight append (tracker B14)
         fakeEvent(2),
       ]);
     }
-    expect(await real.readFile(lockPath, "utf8")).toBe(PEER_LOCK);
+    expect(lockAttempts).toEqual([]);
+    expect(await real.readdir(dir)).toEqual(["s.jsonl"]);
+  });
+
+  test("a newline-terminated read while a writer holds the lock waits for it (the batch may be half written)", async () => {
+    const dir = await real.mkdtemp(join(tmpdir(), "cairn-partial-tail-"));
+    tempDirs.push(dir);
+    const file = join(dir, "s.jsonl");
+    const lockPath = `${file}.lock`;
+    // The writer holds its lock and has written event 1 of its two-event batch.
+    await real.writeFile(file, `${HEADER}\n${E1}\n`, "utf8");
+    await real.writeFile(lockPath, PEER_LOCK, "utf8");
+    let finished: Promise<void> = Promise.resolve();
+    hook = async (op, path, phase) => {
+      if (op === "readFile" && path === file && phase === "after") {
+        hook = undefined;
+        finished = (async () => {
+          await new Promise((wake) => setTimeout(wake, 30));
+          await real.appendFile(file, `${E2}\n`, "utf8");
+          await real.unlink(lockPath);
+        })();
+      }
+    };
+    const store = new JsonlSessionStore({
+      directory: dir,
+      lockMaxRetries: 1_000,
+      lockRetryDelayMs: 1,
+    });
+    expect(await store.loadEvents(asSessionId("s"))).toEqual([
+      fakeEvent(1),
+      fakeEvent(2),
+    ]);
+    await finished;
+    expect(await real.readdir(dir)).toEqual(["s.jsonl"]);
+  });
+
+  test("a newline-terminated read the file outgrew after the writer released its lock is read again", async () => {
+    const dir = await real.mkdtemp(join(tmpdir(), "cairn-partial-tail-"));
+    tempDirs.push(dir);
+    const file = join(dir, "s.jsonl");
+    await real.writeFile(file, `${HEADER}\n${E1}\n`, "utf8");
+    // The read ends after event 1; the writer then appends event 2 and releases its lock
+    // before the store looks for the lock.
+    hook = async (op, path, phase) => {
+      if (op === "readFile" && path === file && phase === "after") {
+        hook = undefined;
+        await real.appendFile(file, `${E2}\n`, "utf8");
+      }
+    };
+    const store = new JsonlSessionStore({ directory: dir });
+    expect(await store.loadEvents(asSessionId("s"))).toEqual([
+      fakeEvent(1),
+      fakeEvent(2),
+    ]);
   });
 });
 
