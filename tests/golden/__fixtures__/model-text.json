@@ -450,7 +450,7 @@
           "content-type": "application/json",
           "x-extra": "1"
         },
-        "body": "{\"model\":\"llama3\",\"max_tokens\":100,\"messages\":[{\"role\":\"system\",\"content\":\"You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.\"},{\"role\":\"user\",\"content\":\"Summarize the following 3 turns (s-1, s-2, s-3) in <= 100 tokens:\\n\\n[user s-1]: Audit auth.ts\\n\\n[tool_exchange s-2]\\npreamble: Reading\\ntool_use read_file({\\\"path\\\":\\\"auth.ts\\\"})\\ntool_result[s-tc] ERROR: XXXXXXXXXXXXXXXXXXXXXXXXX\\n... [truncated 5 chars]\\n\\n[assistant s-3]: Done auditing.\"}]}"
+        "body": "{\"model\":\"llama3\",\"max_completion_tokens\":100,\"messages\":[{\"role\":\"system\",\"content\":\"You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.\"},{\"role\":\"user\",\"content\":\"Summarize the following 3 turns (s-1, s-2, s-3) in <= 100 tokens:\\n\\n[user s-1]: Audit auth.ts\\n\\n[tool_exchange s-2]\\npreamble: Reading\\ntool_use read_file({\\\"path\\\":\\\"auth.ts\\\"})\\ntool_result[s-tc] ERROR: XXXXXXXXXXXXXXXXXXXXXXXXX\\n... [truncated 5 chars]\\n\\n[assistant s-3]: Done auditing.\"}]}"
       },
       {
         "url": "https://api.openai.com/v1/chat/completions",
@@ -459,7 +459,7 @@
           "content-type": "application/json",
           "x-extra": "1"
         },
-        "body": "{\"model\":\"llama3\",\"max_tokens\":512,\"messages\":[{\"role\":\"system\",\"content\":\"You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.\"},{\"role\":\"user\",\"content\":\"Summarize the following 3 turns (s-1, s-2, s-3) in <= 512 tokens:\\n\\n[user s-1]: Audit auth.ts\\n\\n[tool_exchange s-2]\\npreamble: Reading\\ntool_use read_file({\\\"path\\\":\\\"auth.ts\\\"})\\ntool_result[s-tc] ERROR: XXXXXXXXXXXXXXXXXXXXXXXXX\\n... [truncated 5 chars]\\n\\n[assistant s-3]: Done auditing.\"}]}"
+        "body": "{\"model\":\"llama3\",\"max_completion_tokens\":512,\"messages\":[{\"role\":\"system\",\"content\":\"You summarize contiguous spans of a software engineering conversation for mid-task context compaction. Return only a concise, factual summary preserving exact file paths, function signatures, test outcomes, invariants, and unresolved errors. Do not invent facts or omit concrete identifiers.\"},{\"role\":\"user\",\"content\":\"Summarize the following 3 turns (s-1, s-2, s-3) in <= 512 tokens:\\n\\n[user s-1]: Audit auth.ts\\n\\n[tool_exchange s-2]\\npreamble: Reading\\ntool_use read_file({\\\"path\\\":\\\"auth.ts\\\"})\\ntool_result[s-tc] ERROR: XXXXXXXXXXXXXXXXXXXXXXXXX\\n... [truncated 5 chars]\\n\\n[assistant s-3]: Done auditing.\"}]}"
       },
       {
         "url": "https://api.openai.com/v1/chat/completions",
@@ -468,7 +468,7 @@
           "content-type": "application/json",
           "x-extra": "1"
         },
-        "body": "{\"model\":\"llama3\",\"max_tokens\":256,\"messages\":[{\"role\":\"system\",\"content\":\"You distill engineering context into a single authoritative Pin for long-lived session memory. Preserve exact identifiers, signatures, error codes, numeric thresholds, and invariants. Reply with only the concise Pin text (no preamble or markdown fences).\"},{\"role\":\"user\",\"content\":\"Guidance: Keep it one line\\n\\nSource material:\\n  After reviewing auth.ts, the JWT audience must be checkout-api. After reviewing auth.ts, the JWT audience must be checkout-api. After reviewing auth.ts, the JWT audience must be checkout-api. After reviewing auth.ts, the JWT audience must be checkout-api.   \"}]}"
+        "body": "{\"model\":\"llama3\",\"max_completion_tokens\":256,\"messages\":[{\"role\":\"system\",\"content\":\"You distill engineering context into a single authoritative Pin for long-lived session memory. Preserve exact identifiers, signatures, error codes, numeric thresholds, and invariants. Reply with only the concise Pin text (no preamble or markdown fences).\"},{\"role\":\"user\",\"content\":\"Guidance: Keep it one line\\n\\nSource material:\\n  After reviewing auth.ts, the JWT audience must be checkout-api. After reviewing auth.ts, the JWT audience must be checkout-api. After reviewing auth.ts, the JWT audience must be checkout-api. After reviewing auth.ts, the JWT audience must be checkout-api.   \"}]}"
       },
       {
         "url": "https://api.openai.com/v1/chat/completions",
@@ -477,7 +477,7 @@
           "content-type": "application/json",
           "x-extra": "1"
         },
-        "body": "{\"model\":\"llama3\",\"max_tokens\":256,\"messages\":[{\"role\":\"system\",\"content\":\"You distill engineering context into a single authoritative Pin for long-lived session memory. Preserve exact identifiers, signatures, error codes, numeric thresholds, and invariants. Reply with only the concise Pin text (no preamble or markdown fences).\"},{\"role\":\"user\",\"content\":\"Source material:\\nShort source.\"}]}"
+        "body": "{\"model\":\"llama3\",\"max_completion_tokens\":256,\"messages\":[{\"role\":\"system\",\"content\":\"You distill engineering context into a single authoritative Pin for long-lived session memory. Preserve exact identifiers, signatures, error codes, numeric thresholds, and invariants. Reply with only the concise Pin text (no preamble or markdown fences).\"},{\"role\":\"user\",\"content\":\"Source material:\\nShort source.\"}]}"
       },
       {
         "url": "https://api.openai.com/v1/chat/completions",
@@ -486,7 +486,7 @@
           "content-type": "application/json",
           "x-extra": "1"
         },
-        "body": "{\"model\":\"llama3\",\"max_tokens\":1024,\"messages\":[{\"role\":\"system\",\"content\":\"You consolidate overlapping Active Pins and older Task Stubs into a compact, lossless JSON merge draft.\\nPreserve every concrete contract, signature, invariant, and file path from merged items.\\nReturn ONLY valid JSON matching this schema:\\n{\\\"mergedPins\\\":[{\\\"content\\\":\\\"...\\\",\\\"mergedFrom\\\":[\\\"pin-id-1\\\",\\\"pin-id-2\\\"]}],\\\"rangeStub\\\":{\\\"summaryLine\\\":\\\"...\\\",\\\"rolledUpStubIds\\\":[\\\"stub-id-1\\\",\\\"stub-id-2\\\"]},\\\"rationale\\\":\\\"...\\\"}\\nRules: only use exact PinIds and StubIds from the input; each mergedPins entry must combine at least 2 distinct PinIds; never reuse the same PinId in two groups; omit rangeStub if fewer than 2 stubs should be rolled up.\"},{\"role\":\"user\",\"content\":\"Active Pins:\\n- pin-a (verbatim): Auth uses JWT.\\n- pin-b (distilled): JWT audience is checkout-api.\\n\\nTask Stubs:\\n- stub-1 (completed): Audited auth\\n- stub-2 (abandoned): Dropped spike\"}]}"
+        "body": "{\"model\":\"llama3\",\"max_completion_tokens\":1024,\"messages\":[{\"role\":\"system\",\"content\":\"You consolidate overlapping Active Pins and older Task Stubs into a compact, lossless JSON merge draft.\\nPreserve every concrete contract, signature, invariant, and file path from merged items.\\nReturn ONLY valid JSON matching this schema:\\n{\\\"mergedPins\\\":[{\\\"content\\\":\\\"...\\\",\\\"mergedFrom\\\":[\\\"pin-id-1\\\",\\\"pin-id-2\\\"]}],\\\"rangeStub\\\":{\\\"summaryLine\\\":\\\"...\\\",\\\"rolledUpStubIds\\\":[\\\"stub-id-1\\\",\\\"stub-id-2\\\"]},\\\"rationale\\\":\\\"...\\\"}\\nRules: only use exact PinIds and StubIds from the input; each mergedPins entry must combine at least 2 distinct PinIds; never reuse the same PinId in two groups; omit rangeStub if fewer than 2 stubs should be rolled up.\"},{\"role\":\"user\",\"content\":\"Active Pins:\\n- pin-a (verbatim): Auth uses JWT.\\n- pin-b (distilled): JWT audience is checkout-api.\\n\\nTask Stubs:\\n- stub-1 (completed): Audited auth\\n- stub-2 (abandoned): Dropped spike\"}]}"
       },
       {
         "url": "https://api.openai.com/v1/chat/completions",
@@ -495,7 +495,7 @@
           "content-type": "application/json",
           "x-extra": "1"
         },
-        "body": "{\"model\":\"llama3\",\"max_tokens\":1024,\"messages\":[{\"role\":\"system\",\"content\":\"You consolidate overlapping Active Pins and older Task Stubs into a compact, lossless JSON merge draft.\\nPreserve every concrete contract, signature, invariant, and file path from merged items.\\nReturn ONLY valid JSON matching this schema:\\n{\\\"mergedPins\\\":[{\\\"content\\\":\\\"...\\\",\\\"mergedFrom\\\":[\\\"pin-id-1\\\",\\\"pin-id-2\\\"]}],\\\"rangeStub\\\":{\\\"summaryLine\\\":\\\"...\\\",\\\"rolledUpStubIds\\\":[\\\"stub-id-1\\\",\\\"stub-id-2\\\"]},\\\"rationale\\\":\\\"...\\\"}\\nRules: only use exact PinIds and StubIds from the input; each mergedPins entry must combine at least 2 distinct PinIds; never reuse the same PinId in two groups; omit rangeStub if fewer than 2 stubs should be rolled up.\"},{\"role\":\"user\",\"content\":\"Active Pins:\\n- pin-a (verbatim): Auth uses JWT.\\n- pin-b (distilled): JWT audience is checkout-api.\\n\\nTask Stubs:\\n(none)\"}]}"
+        "body": "{\"model\":\"llama3\",\"max_completion_tokens\":1024,\"messages\":[{\"role\":\"system\",\"content\":\"You consolidate overlapping Active Pins and older Task Stubs into a compact, lossless JSON merge draft.\\nPreserve every concrete contract, signature, invariant, and file path from merged items.\\nReturn ONLY valid JSON matching this schema:\\n{\\\"mergedPins\\\":[{\\\"content\\\":\\\"...\\\",\\\"mergedFrom\\\":[\\\"pin-id-1\\\",\\\"pin-id-2\\\"]}],\\\"rangeStub\\\":{\\\"summaryLine\\\":\\\"...\\\",\\\"rolledUpStubIds\\\":[\\\"stub-id-1\\\",\\\"stub-id-2\\\"]},\\\"rationale\\\":\\\"...\\\"}\\nRules: only use exact PinIds and StubIds from the input; each mergedPins entry must combine at least 2 distinct PinIds; never reuse the same PinId in two groups; omit rangeStub if fewer than 2 stubs should be rolled up.\"},{\"role\":\"user\",\"content\":\"Active Pins:\\n- pin-a (verbatim): Auth uses JWT.\\n- pin-b (distilled): JWT audience is checkout-api.\\n\\nTask Stubs:\\n(none)\"}]}"
       }
     ],
     "openaiChatWithKey": [
@@ -506,7 +506,7 @@
           "content-type": "application/json",
           "authorization": "Bearer test-key"
         },
-        "body": "{\"model\":\"gpt-4o-mini\",\"max_tokens\":256,\"messages\":[{\"role\":\"system\",\"content\":\"You distill engineering context into a single authoritative Pin for long-lived session memory. Preserve exact identifiers, signatures, error codes, numeric thresholds, and invariants. Reply with only the concise Pin text (no preamble or markdown fences).\"},{\"role\":\"user\",\"content\":\"Source material:\\nx\"}]}"
+        "body": "{\"model\":\"gpt-4o-mini\",\"max_completion_tokens\":256,\"messages\":[{\"role\":\"system\",\"content\":\"You distill engineering context into a single authoritative Pin for long-lived session memory. Preserve exact identifiers, signatures, error codes, numeric thresholds, and invariants. Reply with only the concise Pin text (no preamble or markdown fences).\"},{\"role\":\"user\",\"content\":\"Source material:\\nx\"}]}"
       }
     ],
     "gemini": [
