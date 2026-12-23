@@ -751,3 +751,103 @@ describe("CanonicalSessionState fold() & event sequence invariants", () => {
     ).toThrow(new InvariantViolationError('Duplicate RestoreId "rest-1".'));
   });
 });
+
+describe("R1-04: foldAll replays in linear time without touching its input", () => {
+  function turnLog(turns: number): CanonicalEvent[] {
+    const base = (seq: number) => ({
+      eventId: asEventId(`ev-${seq}`),
+      seq,
+      timestamp: 1_000 + seq,
+      schemaVersion: CAIRN_SCHEMA_VERSION,
+    });
+    const events: CanonicalEvent[] = [
+      {
+        ...base(1),
+        type: "SessionOpened",
+        sessionId: SESSION,
+        approvalMode: "strict",
+        coldCacheMode: "advisory",
+        budget: DEFAULT_BUDGET_CONFIG,
+      },
+      { ...base(2), type: "TaskStarted", taskId: TASK_1 },
+    ];
+    for (let i = 0; i < turns; i += 1) {
+      const seq = events.length + 1;
+      events.push({
+        ...base(seq),
+        type: "TurnRecorded",
+        taskId: TASK_1,
+        turnGroup: {
+          kind: "user_turn",
+          turnId: asTurnId(`u${i}`),
+          content: [{ kind: "text", text: `turn ${i}` }],
+          timestamp: 1_000 + seq,
+        },
+      });
+    }
+    return events;
+  }
+
+  function fastestFoldMs(events: readonly CanonicalEvent[]): number {
+    let best = Number.POSITIVE_INFINITY;
+    for (let run = 0; run < 3; run += 1) {
+      const started = performance.now();
+      foldAll(events);
+      best = Math.min(best, performance.now() - started);
+    }
+    return best;
+  }
+
+  test("4x the turns costs well under the 16x a quadratic replay pays", () => {
+    const small = turnLog(3_000);
+    const large = turnLog(12_000);
+    fastestFoldMs(small); // warm up
+    const ratio = fastestFoldMs(large) / Math.max(fastestFoldMs(small), 0.5);
+    expect(ratio).toBeLessThan(8);
+    expect(foldAll(large).tasks.get(TASK_1)?.turnIds).toHaveLength(12_000);
+  });
+
+  test("foldAll leaves its initial state untouched, also when an event throws part-way", () => {
+    const events = turnLog(3);
+    const base = foldAll(events.slice(0, 3));
+    const turnsBefore = [...base.turns.keys()];
+    const turnIdsBefore = [...(base.tasks.get(TASK_1)?.turnIds ?? [])];
+    const taskBefore = base.tasks.get(TASK_1);
+
+    const next = foldAll(events.slice(3), base);
+    expect(next.turns.size).toBe(3);
+    expect([...base.turns.keys()]).toEqual(turnsBefore);
+    expect(base.tasks.get(TASK_1)).toBe(taskBefore);
+    expect(base.tasks.get(TASK_1)?.turnIds).toEqual(turnIdsBefore);
+
+    // A duplicate turn id fails on the second event: the first must not leak into `base`.
+    const duplicate = events[3] as CanonicalEvent;
+    expect(() =>
+      foldAll([duplicate, { ...duplicate, seq: 5 } as CanonicalEvent], base),
+    ).toThrow(InvariantViolationError);
+    expect([...base.turns.keys()]).toEqual(turnsBefore);
+    expect(base.tasks.get(TASK_1)?.turnIds).toEqual(turnIdsBefore);
+    expect(base.lastSeq).toBe(3);
+  });
+
+  test("fold stays immutable: each step returns new collections", () => {
+    const events = turnLog(2);
+    const before = foldAll(events.slice(0, 3));
+    const after = fold(before, events[3] as CanonicalEvent);
+    expect(after.turns).not.toBe(before.turns);
+    expect(before.turns.size).toBe(1);
+    expect(after.turns.size).toBe(2);
+    expect(before.tasks.get(TASK_1)?.turnIds).toHaveLength(1);
+  });
+
+  test("states from two foldAll calls on one base never share mutable collections", () => {
+    const events = turnLog(4);
+    const base = foldAll(events.slice(0, 4));
+    const a = foldAll(events.slice(4, 5), base);
+    const b = foldAll(events.slice(4), base);
+    expect(a.turns.size).toBe(3);
+    expect(b.turns.size).toBe(4);
+    expect(a.tasks.get(TASK_1)?.turnIds).toHaveLength(3);
+    expect(base.turns.size).toBe(2);
+  });
+});
