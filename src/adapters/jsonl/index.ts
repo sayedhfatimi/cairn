@@ -46,7 +46,11 @@ export interface JsonlSessionStoreOptions {
    * false (strict).
    */
   readonly recoverTruncatedTail?: boolean;
-  /** Maximum retries waiting for an advisory `.lock` file before failing (default 50). */
+  /**
+   * Maximum retries waiting for an advisory `.lock` file before failing (default 50). A
+   * `loadEvents` read that must wait for the lock gets a fifth of these (rounded up), then
+   * returns its unlocked read instead of failing.
+   */
   readonly lockMaxRetries?: number;
   /** Delay between lock acquisition retries in ms (default 10). */
   readonly lockRetryDelayMs?: number;
@@ -195,6 +199,13 @@ type ReclaimOutcome = "retry-now" | "wait";
  * of `lockStaleMs`, so the pause never ages the guard into looking abandoned).
  */
 const RECLAIM_SETTLE_MS = 50;
+
+/**
+ * A reader's share of `lockMaxRetries`: a held lock (e.g. a crashed writer's, not yet
+ * stale) delays a `loadEvents` read by a fifth of a writer's wait, after which the read
+ * falls back to its unlocked text.
+ */
+const READER_LOCK_RETRY_DIVISOR = 5;
 
 /** One `acquireFileLock` call's view of the `.reclaim` guard, shared by its attempts. */
 interface ReclaimContext {
@@ -560,9 +571,11 @@ export class JsonlSessionStore implements SessionStore {
     }
   }
 
+  /** `fn` under the advisory lock; `maxRetries` defaults to `lockMaxRetries` (writers). */
   private async withFileLock<T>(
     filePath: string,
     fn: () => Promise<T>,
+    maxRetries: number = this.lockMaxRetries,
   ): Promise<T> {
     const lockPath = fitFileName(
       `${filePath}${LOCK_FILE_SUFFIX}`,
@@ -571,7 +584,7 @@ export class JsonlSessionStore implements SessionStore {
     await mkdir(this.directory, { recursive: true });
 
     const lockToken = `${process.pid}-${Date.now()}-${randomToken()}`;
-    await this.acquireFileLock(lockPath, lockToken);
+    await this.acquireFileLock(lockPath, lockToken, maxRetries);
 
     try {
       return await fn();
@@ -581,7 +594,7 @@ export class JsonlSessionStore implements SessionStore {
   }
 
   /**
-   * Tries to create the lock file `lockMaxRetries + 1` times, `lockRetryDelayMs` apart.
+   * Tries to create the lock file `maxRetries + 1` times, `lockRetryDelayMs` apart.
    * A contended lock that is stale (`lockStaleMs`) is reclaimed and retried at once, as is
    * one that vanished between attempts; otherwise the attempt waits, including while
    * another process holds a fresh `.reclaim` guard. Throws on timeout.
@@ -589,6 +602,7 @@ export class JsonlSessionStore implements SessionStore {
   private async acquireFileLock(
     lockPath: string,
     lockToken: string,
+    maxRetries: number,
   ): Promise<void> {
     const staleEnabled =
       Number.isFinite(this.lockStaleMs) && this.lockStaleMs > 0;
@@ -604,7 +618,7 @@ export class JsonlSessionStore implements SessionStore {
     };
 
     try {
-      for (let attempt = 0; attempt <= this.lockMaxRetries; attempt += 1) {
+      for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
         if (await tryCreateLockFile(lockPath, lockToken)) {
           return;
         }
@@ -614,7 +628,7 @@ export class JsonlSessionStore implements SessionStore {
         ) {
           continue;
         }
-        if (attempt < this.lockMaxRetries) {
+        if (attempt < maxRetries) {
           await delay(this.lockRetryDelayMs);
         }
       }
@@ -802,8 +816,9 @@ export class JsonlSessionStore implements SessionStore {
     // boundary inside a multi-event append; the read is then not settled (below), so the
     // file is read again under the advisory lock, which the appender holds until its whole
     // batch is written. That read is judged as any other (a partial tail still there is
-    // crash debris: strict throws, recovery drops it). If the lock cannot be taken, the
-    // first read is judged instead, never a lock error.
+    // crash debris: strict throws, recovery drops it). A reader waits for the lock only a
+    // fifth of a writer's retries; if it cannot take the lock by then, the first read is
+    // judged instead, never a lock error.
     const filePath = this.sessionFilePath(sessionId);
     let read: { readonly text: string | undefined } = {
       text: await readSessionText(filePath),
@@ -815,10 +830,14 @@ export class JsonlSessionStore implements SessionStore {
     ) {
       let locked = false;
       try {
-        read = await this.withFileLock(filePath, async () => {
-          locked = true;
-          return { text: await readSessionText(filePath) };
-        });
+        read = await this.withFileLock(
+          filePath,
+          async () => {
+            locked = true;
+            return { text: await readSessionText(filePath) };
+          },
+          Math.ceil(this.lockMaxRetries / READER_LOCK_RETRY_DIVISOR),
+        );
       } catch (err) {
         if (locked) {
           throw err;
