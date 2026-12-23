@@ -894,13 +894,22 @@ export class JsonlSessionStore implements SessionStore {
     return undefined;
   }
 
-  /** Records the clean file now at `filePath` as holding `eventCount` events. */
+  /**
+   * Records the clean file now at `filePath` as holding `eventCount` events. With
+   * `expectedSize`, only when the file is exactly that size: anything else means another
+   * process wrote meanwhile (e.g. it reclaimed the lock while this one stalled after its
+   * write), so the file is forgotten and the next append re-reads it.
+   */
   private async rememberCleanFile(
     filePath: string,
     eventCount: number,
+    expectedSize?: number,
   ): Promise<void> {
     const now = await statOrUndefined(filePath);
-    if (now === undefined) {
+    if (
+      now === undefined ||
+      (expectedSize !== undefined && now.size !== expectedSize)
+    ) {
       this.cleanFiles.delete(filePath);
       return;
     }
@@ -965,8 +974,13 @@ export class JsonlSessionStore implements SessionStore {
         ...events.map((e) => JSON.stringify(e)),
       ];
       this.cleanFiles.delete(filePath);
-      await writeFileAtomic(filePath, `${cleanLines.join("\n")}\n`);
-      await this.rememberCleanFile(filePath, actualSeq + events.length);
+      const content = `${cleanLines.join("\n")}\n`;
+      await writeFileAtomic(filePath, content);
+      await this.rememberCleanFile(
+        filePath,
+        actualSeq + events.length,
+        Buffer.byteLength(content, "utf8"),
+      );
       return;
     }
 
@@ -992,7 +1006,15 @@ export class JsonlSessionStore implements SessionStore {
     eventCount: number,
   ): Promise<void> {
     this.cleanFiles.delete(filePath);
-    await appendFile(filePath, `${lines.join("\n")}\n`, "utf8");
-    await this.rememberCleanFile(filePath, eventCount);
+    const sizeBefore = (await statOrUndefined(filePath))?.size ?? 0;
+    const text = `${lines.join("\n")}\n`;
+    await appendFile(filePath, text, "utf8");
+    // Remembered only if the file grew by exactly our bytes: a peer's write in between
+    // (before our append or before this stat) leaves it a different size.
+    await this.rememberCleanFile(
+      filePath,
+      eventCount,
+      sizeBefore + Buffer.byteLength(text, "utf8"),
+    );
   }
 }
