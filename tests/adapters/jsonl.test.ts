@@ -282,3 +282,59 @@ describe("R3-06: long session ids keep every derived file name within 255 bytes"
     }
   });
 });
+
+describe("R3-07: a crash while the first append writes the header", () => {
+  test("recovery mode treats a lone unterminated, unparseable header as an empty file", async () => {
+    const dir = await makeTempDir();
+    const id = "torn-header";
+    const sessionId = asSessionId(id);
+    const file = join(dir, `${id}.jsonl`);
+    await writeFile(file, '{"cairnFormatVersion":1,"sessi', "utf8");
+
+    const strict = new JsonlSessionStore({ directory: dir });
+    await expect(strict.loadEvents(sessionId)).rejects.toThrow(
+      "Corrupt JSONL header",
+    );
+
+    const recovering = new JsonlSessionStore({
+      directory: dir,
+      recoverTruncatedTail: true,
+    });
+    expect(await recovering.loadEvents(sessionId)).toEqual([]);
+    await recovering.appendEvents(sessionId, 0, [storeEvent(1, id)]);
+    expect((await strict.loadEvents(sessionId)).map((e) => e.seq)).toEqual([1]);
+
+    // A session opens on a torn header too.
+    const other = asSessionId("torn-open");
+    await writeFile(join(dir, "torn-open.jsonl"), '{"cairnForm', "utf8");
+    const session = await ContextSession.open({
+      sessionId: other,
+      store: recovering,
+      provider: new MockProviderAdapter(),
+      summarizer: new DeterministicSummarizer(),
+      clock: new ManualClock(1_000),
+      idGenerator: createSequentialIdGenerator(),
+    });
+    await session.updatePlan("Recovered", "R3-07");
+    expect((await strict.loadEvents(other)).length).toBe(session.state.lastSeq);
+  });
+
+  test("recovery mode still rejects a terminated corrupt header or a wrong one", async () => {
+    const dir = await makeTempDir();
+    const recovering = new JsonlSessionStore({
+      directory: dir,
+      recoverTruncatedTail: true,
+    });
+    await writeFile(join(dir, "nl.jsonl"), '{"cairnFormatVersion":1,"se\n');
+    await expect(recovering.loadEvents(asSessionId("nl"))).rejects.toThrow(
+      "Corrupt JSONL header",
+    );
+    await writeFile(
+      join(dir, "wrong.jsonl"),
+      '{"cairnFormatVersion":1,"sessionId":"other"}',
+    );
+    await expect(recovering.loadEvents(asSessionId("wrong"))).rejects.toThrow(
+      "Invalid JSONL header",
+    );
+  });
+});
