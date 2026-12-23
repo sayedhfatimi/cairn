@@ -40,8 +40,10 @@ export interface JsonlSessionHeader {
 export interface JsonlSessionStoreOptions {
   readonly directory: string;
   /**
-   * When true, ignores a single partially flushed/unparseable final line (e.g. after a mid-write crash)
-   * while still throwing on mid-file corruption or invalid headers. Defaults to false (strict).
+   * When true, ignores a single partially flushed/unparseable final line (e.g. after a mid-write crash),
+   * including a file whose only line is an unterminated, unparseable header (a crash during the
+   * first append), while still throwing on mid-file corruption or invalid headers. Defaults to
+   * false (strict).
    */
   readonly recoverTruncatedTail?: boolean;
   /** Maximum retries waiting for an advisory `.lock` file before failing (default 50). */
@@ -687,6 +689,22 @@ export class JsonlSessionStore implements SessionStore {
         hasHeader: false,
         events: [],
         hadTruncatedTail: false,
+        endsWithNewline,
+      };
+    }
+
+    if (
+      this.recoverTruncatedTail &&
+      lines.length === 1 &&
+      endsWithPartialLine(raw)
+    ) {
+      // A crash while the first append wrote the header: the only line is unterminated
+      // and unparseable, so no event was ever stored. Read it as empty; the next append
+      // rewrites the file cleanly.
+      return {
+        hasHeader: false,
+        events: [],
+        hadTruncatedTail: true,
         endsWithNewline,
       };
     }
