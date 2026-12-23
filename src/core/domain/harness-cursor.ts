@@ -23,6 +23,12 @@ export interface HarnessCursorBase {
   readonly nudgedMsgIndex?: number;
   /** Exact deterministic Zone 4 pressure nudge text re-applied at `nudgedMsgIndex`. */
   readonly nudgedMessage?: string;
+  /**
+   * Version of the host-message converter that wrote the recorded turns. Absent means the
+   * host's original converter. When it differs from the running converter, the host
+   * adopts the recorded turns as they are (no withdrawal) and writes the new version.
+   */
+  readonly converterVersion?: number;
 }
 
 export function isNonNegativeInt(value: unknown): value is number {

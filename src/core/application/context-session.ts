@@ -1061,6 +1061,26 @@ export class ContextSession<TWireRequest = unknown> {
     return this.recordTurn(assistantTurn, usageTelemetry);
   }
 
+  /**
+   * Withdraws recorded turns of the active task (a host revert retracted them) by
+   * committing one `TurnsWithdrawn` event. The turns leave the task's working material,
+   * archive, restore and masks, but stay in `state.turns` (marked `withdrawn`) so their
+   * ids are never recorded again.
+   *
+   * Rejects (nothing persisted) when `turnIds` is not a non-empty list of unique,
+   * non-empty ids, when no task is active, or when the fold refuses the event: a turn is
+   * unknown, belongs to another task, is already withdrawn, or was replaced by a Stage-2
+   * compaction summary. Runs in the operation queue like `recordTurn`.
+   */
+  async withdrawTurns(turnIds: readonly TurnId[]): Promise<void> {
+    const ids: unknown = Array.isArray(turnIds) ? [...turnIds] : turnIds;
+    return this.enqueue(() => this.withdrawTurnsUnlocked(ids));
+  }
+
+  private async withdrawTurnsUnlocked(_turnIds: unknown): Promise<void> {
+    throw new InvariantViolationError("withdrawTurns is not implemented yet.");
+  }
+
   async pin(params: PinParams): Promise<PinId> {
     params = deepClone(params);
     return this.enqueue(async () => {

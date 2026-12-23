@@ -1321,6 +1321,7 @@
     "turn tool result content": "false/false/false",
     "turn tool result call id": "false/false/false",
     "turn tool uses empty": "false/false/false",
+    "turn withdrawn not true": "false/false/false",
     "pin id mismatch": "false/false/false",
     "pin kind": "false/false/false",
     "pin status": "false/false/false",

@@ -193,6 +193,20 @@ export interface SpanRestoredEvent extends BaseCanonicalEvent {
   readonly content: string;
 }
 
+/**
+ * Takes recorded turns of the active task back out of it (a host revert retracted them).
+ * Each turn stays in `state.turns` marked `withdrawn: true`, so its id is never recorded
+ * again, and leaves its task's `turnIds`, so compile, masking, archive and restore no
+ * longer see it. The fold refuses the event when `taskId` is not the active task, when
+ * `turnIds` is empty or repeats an id, or when a turn is unknown, belongs to another
+ * task, is already withdrawn, or was replaced by a `CompactionRecorded` summary.
+ */
+export interface TurnsWithdrawnEvent extends BaseCanonicalEvent {
+  readonly type: "TurnsWithdrawn";
+  readonly taskId: TaskId;
+  readonly turnIds: readonly TurnId[];
+}
+
 export interface TaskClosedEvent extends BaseCanonicalEvent {
   readonly type: "TaskClosed";
   readonly taskId: TaskId;
@@ -281,4 +295,5 @@ export type CanonicalEvent =
   | HandoffIngestedEvent
   | RequestPreparedTelemetryEvent
   | BudgetUpdatedEvent
-  | PolicyUpdatedEvent;
+  | PolicyUpdatedEvent
+  | TurnsWithdrawnEvent;
