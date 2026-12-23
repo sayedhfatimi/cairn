@@ -831,3 +831,134 @@ describe("R2-06: a PlanMirror write is best-effort after the commit", () => {
     ).toBe(false);
   });
 });
+
+describe("R2-07: caller-owned payloads are copied into events", () => {
+  class PausingStore extends InMemorySessionStore {
+    beforeNextAppend: (() => void) | undefined;
+    override async appendEvents(
+      ...args: Parameters<InMemorySessionStore["appendEvents"]>
+    ): Promise<void> {
+      const hook = this.beforeNextAppend;
+      this.beforeNextAppend = undefined;
+      hook?.();
+      await new Promise((wake) => setTimeout(wake, 5));
+      return super.appendEvents(...args);
+    }
+  }
+
+  test("a host mutating its turn group, usage telemetry or pin excerptRange mid-append leaves live state equal to replay", async () => {
+    const store = new PausingStore();
+    const provider = new MockProviderAdapter();
+    const summarizer = new DeterministicSummarizer();
+    const clock = new ManualClock(1_000);
+    const sessionId = asSessionId("sess-r2-07");
+    const session = await ContextSession.open({
+      sessionId,
+      store,
+      provider,
+      summarizer,
+      clock,
+      idGenerator: createSequentialIdGenerator(),
+      controllerMode: "autonomous",
+    });
+
+    const message = {
+      kind: "user_turn" as const,
+      turnId: asTurnId("u1"),
+      content: [{ kind: "text" as const, text: "original" }],
+      timestamp: clock.advance(10),
+    };
+    const usage = { inputTokens: 10, outputTokens: 5 };
+    store.beforeNextAppend = () => {
+      message.content[0] = { kind: "text", text: "mutated after recordTurn" };
+      usage.inputTokens = 999;
+    };
+    await session.recordTurn(message, usage);
+
+    const tool = {
+      kind: "tool_exchange" as const,
+      turnId: asTurnId("t1"),
+      toolUses: [
+        {
+          kind: "tool_use" as const,
+          toolCallId: asToolCallId("c1"),
+          name: "edit",
+          input: { path: "a.ts" },
+        },
+      ],
+      toolResults: [
+        {
+          kind: "tool_result" as const,
+          toolCallId: asToolCallId("c1"),
+          content: "ok",
+        },
+      ],
+      timestamp: clock.advance(10),
+    };
+    store.beforeNextAppend = () => {
+      (tool.toolUses[0]?.input as { path: string }).path = "b.ts";
+    };
+    await session.recordTurn(tool);
+
+    const range = { start: 0, end: 4 };
+    store.beforeNextAppend = () => {
+      range.end = 99;
+    };
+    const pinId = await session.pin({
+      kind: "verbatim",
+      content: "pinned",
+      provenance: { sourceTurnId: asTurnId("u1"), excerptRange: range },
+    });
+    range.end = 4;
+    store.beforeNextAppend = () => {
+      range.start = 7;
+    };
+    const proposalId = await session.proposePin({
+      kind: "verbatim",
+      content: "proposed",
+      provenance: { excerptRange: range },
+    });
+    range.start = 0;
+    store.beforeNextAppend = () => {
+      range.end = 42;
+    };
+    const newPinId = await session.supersedePin(pinId, {
+      kind: "verbatim",
+      content: "superseded",
+      provenance: { excerptRange: range },
+    });
+
+    expect(session.state.turns.get(asTurnId("u1"))?.turnGroup).toMatchObject({
+      content: [{ kind: "text", text: "original" }],
+    });
+    expect(session.state.turns.get(asTurnId("u1"))?.usageTelemetry).toEqual({
+      inputTokens: 10,
+      outputTokens: 5,
+    });
+    expect(session.state.pins.get(pinId)?.provenance.excerptRange).toEqual({
+      start: 0,
+      end: 4,
+    });
+
+    const resumed = await ContextSession.resume({
+      sessionId,
+      store,
+      provider,
+      summarizer,
+      clock,
+      idGenerator: createSequentialIdGenerator(100),
+    });
+    expect([...resumed.state.turns.values()]).toEqual([
+      ...session.state.turns.values(),
+    ]);
+    expect([...resumed.state.pins.values()]).toEqual([
+      ...session.state.pins.values(),
+    ]);
+    expect(resumed.state.proposals.get(proposalId)).toEqual(
+      session.state.proposals.get(proposalId),
+    );
+    expect(resumed.state.pins.get(newPinId)).toEqual(
+      session.state.pins.get(newPinId),
+    );
+  });
+});
