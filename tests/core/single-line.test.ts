@@ -166,3 +166,15 @@ describe("owner question C: provisional proposal content renders on one line", (
     expect(rendered[0]?.split("\n")).toHaveLength(1);
   });
 });
+
+describe("toSingleLine runs in linear time", () => {
+  test("a long run of spaces with no line break after it is fast", () => {
+    const text = `a${" ".repeat(200_000)}b`;
+    const started = performance.now();
+    expect(toSingleLine(text)).toBe(text);
+    expect(toSingleLine(`${text}\n${text}`)).toBe(
+      `a${" ".repeat(200_000)}b a${" ".repeat(200_000)}b`,
+    );
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+});
