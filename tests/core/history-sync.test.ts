@@ -690,3 +690,156 @@ describe("ContextSession.withdrawTurns", () => {
     );
   });
 });
+
+// ---------------------------------------------------------------------------------------
+// Review round 1
+
+describe("turnGroupsEquivalent normalises converter differences", () => {
+  test("isError: false equals an absent isError", () => {
+    const withFlag: AtomicTurnGroup = {
+      ...tool("a", "c1", "out"),
+      toolResults: [
+        {
+          kind: "tool_result",
+          toolCallId: asToolCallId("c1"),
+          content: "out",
+          isError: false,
+        },
+      ],
+    } as AtomicTurnGroup;
+    expect(turnGroupsEquivalent(withFlag, tool("b", "c1", "out"))).toBe(true);
+    const failed: AtomicTurnGroup = {
+      ...withFlag,
+      toolResults: [
+        {
+          kind: "tool_result",
+          toolCallId: asToolCallId("c1"),
+          content: "out",
+          isError: true,
+        },
+      ],
+    } as AtomicTurnGroup;
+    expect(turnGroupsEquivalent(failed, tool("b", "c1", "out"))).toBe(false);
+  });
+
+  test("empty providerMetadata equals absent providerMetadata", () => {
+    expect(
+      turnGroupsEquivalent(tool("a", "c1", "out", {}), tool("b", "c1", "out")),
+    ).toBe(true);
+    expect(
+      turnGroupsEquivalent(
+        tool("a", "c1", "out", { sig: "x" }),
+        tool("b", "c1", "out"),
+      ),
+    ).toBe(false);
+  });
+
+  test("an empty assistantPreamble equals an absent one", () => {
+    const { assistantPreamble: _p, ...bare } = tool("a", "c1", "out") as {
+      assistantPreamble?: unknown;
+    } & AtomicTurnGroup;
+    const empty = { ...bare, assistantPreamble: [] } as AtomicTurnGroup;
+    const absent = bare as AtomicTurnGroup;
+    expect(turnGroupsEquivalent(empty, absent)).toBe(true);
+    expect(turnGroupsEquivalent(tool("b", "c1", "out"), absent)).toBe(false);
+  });
+});
+
+describe("reconcileRecordedTurns with a no-index recorded turn still in the host list", () => {
+  const u1 = user("u1", "question");
+  const a1 = assistant("a1", "partial");
+  const closeFinal = assistant("close-final", "final");
+  const u2 = user("u2", "next");
+
+  test("the no-index turn matches its candidate and keeps the sides aligned", () => {
+    expect(
+      reconcileRecordedTurns(
+        [rec(u1, 0), rec(a1, 1), rec(closeFinal), rec(u2, 3)],
+        [cand(u1, 0), cand(a1, 1), cand(closeFinal, 2), cand(u2, 3)],
+      ),
+    ).toEqual({
+      outcome: "matched",
+      matched: 4,
+      divergedAt: null,
+      withdrawable: [],
+    });
+  });
+
+  test("before the next turn exists the no-index turn is matched, not re-recorded", () => {
+    expect(
+      reconcileRecordedTurns(
+        [rec(u1, 0), rec(a1, 1), rec(closeFinal)],
+        [cand(u1, 0), cand(a1, 1), cand(closeFinal, 2)],
+      ),
+    ).toEqual({
+      outcome: "matched",
+      matched: 3,
+      divergedAt: null,
+      withdrawable: [],
+    });
+  });
+
+  test("a no-index turn is never withdrawable, matched or not", () => {
+    expect(
+      reconcileRecordedTurns(
+        [rec(u1, 0), rec(a1, 1), rec(closeFinal), rec(u2, 3)],
+        [cand(u1, 0), cand(user("x", "retyped"), 1)],
+      ),
+    ).toEqual({
+      outcome: "diverged",
+      matched: 1,
+      divergedAt: 1,
+      withdrawable: [asTurnId("a1"), asTurnId("u2")],
+    });
+    expect(
+      reconcileRecordedTurns(
+        [rec(u1, 0), rec(closeFinal), rec(u2, 3)],
+        [cand(u1, 0), cand(closeFinal, 2), cand(user("x", "retyped"), 3)],
+      ),
+    ).toEqual({
+      outcome: "diverged",
+      matched: 2,
+      divergedAt: 2,
+      withdrawable: [asTurnId("u2")],
+    });
+  });
+
+  test("only no-index turns left over is not shorter", () => {
+    expect(
+      reconcileRecordedTurns([rec(u1, 0), rec(closeFinal)], [cand(u1, 0)]),
+    ).toEqual({
+      outcome: "matched",
+      matched: 1,
+      divergedAt: null,
+      withdrawable: [],
+    });
+  });
+
+  test("recorded turn groups are compared consistently on repeated calls", () => {
+    const recorded = [rec(u1, 0), rec(a1, 1)];
+    const first = reconcileRecordedTurns(recorded, [cand(u1, 0), cand(a1, 1)]);
+    const second = reconcileRecordedTurns(recorded, [
+      cand(u1, 0),
+      cand(assistant("z", "other"), 1),
+    ]);
+    expect(first.outcome).toBe("matched");
+    expect(second.outcome).toBe("diverged");
+  });
+});
+
+describe("withdrawing a whole task", () => {
+  test("closing it gives a stub whose archive restores nothing, like an empty task", async () => {
+    const { session, sessionId } = await openSession();
+    await session.recordTurn(user("u1", "hi"));
+    const withdrawnTask = session.state.activeTaskId as TaskId;
+    await session.withdrawTurns([asTurnId("u1")]);
+    await session.closeTask({ outcome: "abandoned", stubLine: "gone" });
+    const emptyTask = await session.startTask("empty");
+    await session.closeTask({ outcome: "abandoned", stubLine: "empty" });
+    for (const taskId of [withdrawnTask, emptyTask]) {
+      expect(() =>
+        session.readArchive(makeArchiveRef(sessionId, taskId)),
+      ).toThrow(`Archived task "${taskId}" has no recorded turns to restore.`);
+    }
+  });
+});
