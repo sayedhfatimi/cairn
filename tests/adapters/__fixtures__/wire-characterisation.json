@@ -245,17 +245,14 @@
     },
     "gemini": {
       "model": "gemini-3-pro",
-      "systemInstruction": {
-        "parts": [
-          { "text": "Edge prompt." },
-          { "text": "[Living Plan rev 2]\nPlan" },
-          { "text": "" }
-        ]
-      },
+      "systemInstruction": { "parts": [{ "text": "Edge prompt." }] },
       "contents": [
         {
           "role": "user",
           "parts": [
+            {
+              "text": "<cairn_session_context>\n\n[Living Plan rev 2]\nPlan\n\n</cairn_session_context>"
+            },
             { "text": "Question" },
             {
               "functionResponse": {
@@ -354,17 +351,14 @@
     },
     "geminiNoFallback": {
       "model": "gemini-2.0-flash",
-      "systemInstruction": {
-        "parts": [
-          { "text": "Edge prompt." },
-          { "text": "[Living Plan rev 2]\nPlan" },
-          { "text": "" }
-        ]
-      },
+      "systemInstruction": { "parts": [{ "text": "Edge prompt." }] },
       "contents": [
         {
           "role": "user",
           "parts": [
+            {
+              "text": "<cairn_session_context>\n\n[Living Plan rev 2]\nPlan\n\n</cairn_session_context>"
+            },
             { "text": "Question" },
             {
               "functionResponse": {
@@ -462,15 +456,16 @@
     },
     "geminiCustomFallback": {
       "model": "gemini-3-pro",
-      "systemInstruction": {
-        "parts": [
-          { "text": "Edge prompt." },
-          { "text": "[Living Plan rev 2]\nPlan" },
-          { "text": "" }
-        ]
-      },
+      "systemInstruction": { "parts": [{ "text": "Edge prompt." }] },
       "contents": [
-        { "role": "user", "parts": [{ "text": "[Session context resumed]" }] },
+        {
+          "role": "user",
+          "parts": [
+            {
+              "text": "<cairn_session_context>\n\n[Living Plan rev 2]\nPlan\n\n</cairn_session_context>"
+            }
+          ]
+        },
         {
           "role": "model",
           "parts": [

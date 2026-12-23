@@ -4,12 +4,6 @@
     "parts": [
       {
         "text": "You are a careful TypeScript engineer.\n\nPrefer pure functions.\nNever truncate tool output."
-      },
-      {
-        "text": "[Living Plan rev 2]\n1. Ship adapters\n2. Verify caching"
-      },
-      {
-        "text": "## Active Pins\n[Pin pin-human (verbatim)]: JWT audience must equal checkout-api.\n[Pin pin-model (distilled, MODEL)]: Retry budget is 3 attempts with jitter.\n\n## Lessons\n[Lesson lesson-1]: tool_result blocks must precede trailing text.\n\n## Completed & Archived Tasks\n[Task Stub stub-1 (completed)]: Audited auth.ts (archive: cairn://sess-g/task-1)\n[Task Stub stub-2 (abandoned, MODEL)]: Dropped retry spike (archive: cairn://sess-g/task-2, cairn://sess-g/task-2/t-9)"
       }
     ]
   },
@@ -49,6 +43,9 @@
     {
       "role": "user",
       "parts": [
+        {
+          "text": "<cairn_session_context>\n\n[Living Plan rev 2]\n1. Ship adapters\n2. Verify caching\n\n## Active Pins\n[Pin pin-human (verbatim)]: JWT audience must equal checkout-api.\n[Pin pin-model (distilled, MODEL)]: Retry budget is 3 attempts with jitter.\n\n## Lessons\n[Lesson lesson-1]: tool_result blocks must precede trailing text.\n\n## Completed & Archived Tasks\n[Task Stub stub-1 (completed)]: Audited auth.ts (archive: cairn://sess-g/task-1)\n[Task Stub stub-2 (abandoned, MODEL)]: Dropped retry spike (archive: cairn://sess-g/task-2, cairn://sess-g/task-2/t-9)\n\n</cairn_session_context>"
+        },
         {
           "text": "[Mid-Task Summary (derived, unpinned) compact-1]: Read config and found two flags."
         },
