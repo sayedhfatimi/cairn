@@ -1,6 +1,6 @@
 # Live Provider Verification (`@sayedhfatimi/cairn`)
 
-**Verified date:** 2026-12-20 (the `anthropic-thinking` and `openai-chat-reasoning` scenarios were added later and have not been run live yet)
+**Verified date:** 2026-12-20; the `anthropic-thinking` and `openai-chat-reasoning` scenarios on 2026-12-23
 **Harness script:** [scripts/live-verify.ts](../scripts/live-verify.ts)
 **Companion doc:** [10-Task Benchmarks & Findings](benchmarks.md)
 
@@ -22,7 +22,7 @@ Optional model overrides: `CAIRN_ANTHROPIC_MODEL`, `CAIRN_OPENAI_MODEL`, `CAIRN_
 
 Two more scenarios cover thinking and reasoning models:
 
-- **`anthropic-thinking`** (`ANTHROPIC_API_KEY`): adaptive thinking with `prefix_mismatch_behavior: "error"` (beta `thinking-binding-controls-2026-08-01`), so any thinking block replayed after a history edit fails with HTTP 400. Seven tool rounds with a Stage-1 mask after the third and a real Stage-2 compaction after the fifth. Every request must return HTTP 200 with no `input_transformations`; on each request that only appends to the previous one, the replayed thinking runs on unbroken (every round replayed before is replayed again, plus each new round whose reply thought) and cache reads grow; after each edit the replayed thinking drops, then builds up again. Overrides: `CAIRN_ANTHROPIC_THINKING_MODEL`, `CAIRN_ANTHROPIC_SUMMARIZER_MODEL`, `CAIRN_ANTHROPIC_THINKING_EFFORT` (default `high`).
+- **`anthropic-thinking`** (`ANTHROPIC_API_KEY`): adaptive thinking with `prefix_mismatch_behavior: "error"` (beta `thinking-binding-controls-2026-08-01`), so any thinking block replayed after a history edit fails with HTTP 400. Seven tool rounds with a Stage-1 mask after the third and a real Stage-2 compaction after the fifth; each question names its file only by a counting puzzle, so the model reasons before every `read_file` call (the reply where the scenario looks for thinking), and each run's system prompt carries a fresh run id, so a rerun starts with a cold cache. Every request must return HTTP 200 with no `input_transformations`; on each request that only appends to the previous one, the replayed thinking runs on unbroken (every round replayed before is replayed again, plus each new round whose reply thought) and cache reads grow; after each edit the replayed thinking drops, then builds up again. Overrides: `CAIRN_ANTHROPIC_THINKING_MODEL`, `CAIRN_ANTHROPIC_SUMMARIZER_MODEL`, `CAIRN_ANTHROPIC_THINKING_EFFORT` (default `high`).
 - **`openai-chat-reasoning`** (`OPENAI_API_KEY`): the 6-turn scenario below on OpenAI Chat Completions with a reasoning model (`CAIRN_OPENAI_REASONING_MODEL`); every request must carry `max_completion_tokens` and no `max_tokens`, and a reply cut off at the budget (`finish_reason: "length"`) fails the run.
 
 `CAIRN_LIVE_SCENARIOS` (comma-separated: `anthropic`, `anthropic-thinking`, `openai-responses`, `openai-chat`, `openai-chat-reasoning`, `gemini`) runs only the scenarios named; unset, every scenario whose key is set runs.
@@ -94,6 +94,43 @@ Two more scenarios cover thinking and reasoning models:
 | 5. Post-`closeTask` (Zone 4 pruned)                     |  200 | `183c0982be3d` | no (expected) |     4,317 |  **2,280** |         17 |
 | 6. Real LLM `consolidatePins` (`3→2` pins, `2→1` stubs) |  200 | `bf9840a7f8eb` | no (expected) |     4,285 |          0 |         18 |
 
+## Thinking and Reasoning Scenarios (2026-12-23)
+
+### Anthropic Messages, adaptive thinking, effort `high` (`claude-sonnet-5-6`, summarizer `claude-haiku-5-5`) — PASS (14/14 HTTP 200)
+
+| Request                                   | HTTP | Stop     | Tool rounds | With thinking | Cache Read | Cache Write | Output Tok | input_transformations |
+| ----------------------------------------- | ---: | -------- | ----------: | ------------: | ---------: | ----------: | ---------: | --------------------: |
+| round 1: question                         |  200 | tool_use |           0 |             0 |          0 |       8,462 |        132 |                     0 |
+| round 1: after tool result 1              |  200 | end_turn |           1 |             1 |      8,462 |       1,425 |         46 |                     0 |
+| round 2: question                         |  200 | tool_use |           1 |             1 |      9,887 |         102 |         99 |                     0 |
+| round 2: after tool result 1              |  200 | end_turn |           2 |             2 |      9,989 |       1,392 |         37 |                     0 |
+| round 3: question                         |  200 | tool_use |           2 |             2 |     11,381 |         103 |         95 |                     0 |
+| round 3: after tool result 1              |  200 | end_turn |           3 |             3 |     11,484 |       1,388 |         37 |                     0 |
+| round 4: question (after Stage-1 mask)    |  200 | tool_use |           3 |             1 |      8,462 |         781 |        103 |                     0 |
+| round 4: after tool result 1              |  200 | end_turn |           4 |             2 |      9,243 |       1,396 |         37 |                     0 |
+| round 5: question                         |  200 | tool_use |           4 |             2 |     10,639 |         103 |         96 |                     0 |
+| round 5: after tool result 1              |  200 | end_turn |           5 |             3 |     10,742 |       1,389 |         37 |                     0 |
+| round 6: question (after Stage-2, 1 span) |  200 | tool_use |           1 |             0 |      8,326 |       2,265 |        102 |                     0 |
+| round 6: after tool result 1              |  200 | end_turn |           2 |             1 |     10,591 |       1,395 |         48 |                     0 |
+| round 7: question                         |  200 | tool_use |           2 |             1 |     11,986 |         103 |         98 |                     0 |
+| round 7: after tool result 1              |  200 | end_turn |           3 |             2 |     12,089 |       1,391 |         37 |                     0 |
+
+- With `prefix_mismatch_behavior: "error"`, no request was rejected and none carried `input_transformations`: every replayed thinking block matched its history. Every round thought before its tool call; on append-only requests the replayed thinking grew by one round each time and cache reads grew; after the Stage-1 mask and after Stage-2 compaction the replayed thinking dropped to the rounds after the edit, then built up again.
+- Earlier attempts the same day, before the scenario's question was changed, failed without any HTTP error: when the question named the file outright, adaptive thinking skipped it (no thinking at `high`, one round at `max`), and a rerun within the cache lifetime read the previous run's cache, so the cache-growth check failed.
+
+### OpenAI Chat Completions, reasoning model (`gpt-5.4-mini`) — PASS (6/6 HTTP 200)
+
+| Turn                                                    | HTTP | Prefix FP      |  Same Prefix? | Input Tok | Cache Read | Cache Write | Output Tok |
+| ------------------------------------------------------- | ---: | -------------- | ------------: | --------: | ---------: | ----------: | ---------: |
+| 1. Baseline (cache seed)                                |  200 | `9ead2c4f8d4a` |           yes |     4,191 |          0 |           0 |         12 |
+| 2. Tool exchange + mid-task Pin                         |  200 | `9ead2c4f8d4a` |           yes |     4,922 |  **4,096** |           0 |          9 |
+| 3. Stage-1 mask + archive restore                       |  200 | `9ead2c4f8d4a` |           yes |     4,392 |  **4,096** |           0 |         13 |
+| 4. Real LLM Stage-2 compact (`2` spans)                 |  200 | `9ead2c4f8d4a` |           yes |     4,468 |  **4,096** |           0 |          8 |
+| 5. Post-`closeTask` (Zone 4 pruned)                     |  200 | `ea9fe9637d51` | no (expected) |     4,298 |  **2,560** |           0 |         11 |
+| 6. Real LLM `consolidatePins` (`3→2` pins, `2→1` stubs) |  200 | `c83a0892955c` | no (expected) |     4,281 |  **2,560** |           0 |         15 |
+
+- Every request carried `max_completion_tokens` and no `max_tokens`, and no reply was cut off at the budget.
+
 ## Live Engineering Findings
 
 1. **Anthropic dual-breakpoint isolation works across both `closeTask` and `consolidatePins`:** Placing `cache_control: { type: "ephemeral" }` breakpoints at Zone 2 and Zone 3 allowed both Turn 5 (`closeTask`) and Turn 6 (`consolidatePins`) to rewrite Zone 3 (`1,952` / `1,993` tokens on `claude-sonnet-5-5`) without invalidating Zones 1–2 (`6,522` tokens read directly from cache), while mid-task Stage-2 compaction stayed **100% cache-hit (`8,291 / 8,291`)**.
@@ -103,5 +140,4 @@ Two more scenarios cover thinking and reasoning models:
 
 ## Scope & What Was Not Tested Live
 
-- The `anthropic-thinking` and `openai-chat-reasoning` scenarios (see "Reproducing Locally") have not been run live yet: no results for them are recorded in this document.
 - Streaming SSE chunk reassembly (wire adapters provide pure outbound `serialize()` and pure inbound `parseResponse()` over complete response payloads; HTTP transport and streaming remain the responsibility of the host harness).
