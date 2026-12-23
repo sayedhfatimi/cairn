@@ -16,6 +16,9 @@ import { canonicalStringify } from "./canonical-json.js";
  * current candidate both are consumed (a match); otherwise only the recorded turn is
  * skipped. It is never withdrawable either way.
  *
+ * Callers leave withdrawn turns out of `recorded`: a withdrawn id in `withdrawable` would
+ * make `ContextSession.withdrawTurns` reject the whole call.
+ *
  * `turnGroup` must not be mutated after it is passed in: its comparable form is cached
  * per object (recorded turn groups in a session state are immutable).
  */
@@ -62,6 +65,12 @@ export interface ReconcileResult {
    * active task's (`ContextSession.withdrawTurns`).
    */
   readonly withdrawable: readonly TurnId[];
+  /**
+   * True when the last candidate is a tool exchange with an unanswered tool use (a tool
+   * call whose result has not arrived) and was therefore left out of the comparison. The
+   * caller must not record it yet.
+   */
+  readonly pendingTail: boolean;
 }
 
 /**
@@ -133,12 +142,14 @@ function isUnansweredToolExchange(group: AtomicTurnGroup): boolean {
  * - Each candidate is paired with the next recorded turn. A recorded turn without a
  *   `msgIndex` that is not equivalent to the candidate is skipped (the candidate is then
  *   paired with the following recorded turn); when it is equivalent, both are consumed as
- *   a match. Such a turn is never withdrawable.
+ *   a match. Such a turn is never withdrawable. When it and a later indexed recorded
+ *   turn both equal the same candidate (an old log holding a duplicated close reply),
+ *   the no-index turn wins and the indexed duplicate shows up as a divergence.
  * - A last candidate that is a tool exchange with an unanswered tool use (a tool call
  *   whose result has not arrived) is "not yet recorded": it is left out of the
  *   comparison, so it is never a divergence (an earlier unanswered exchange is compared
- *   as usual). The caller must not record it either: it is still counted in
- *   `candidates`, so "record from `matched` on" stops before it. A revert whose new tail
+ *   as usual), and `pendingTail` is true. The caller must not record it either: it is
+ *   still counted in `candidates`, so "record from `matched` on" stops before it. A revert whose new tail
  *   is such a call therefore reports `"shorter"` (or `"matched"`) until the result
  *   arrives, and diverges then.
  *
@@ -154,10 +165,11 @@ export function reconcileRecordedTurns(
   candidates: readonly ReconcileCandidate[],
 ): ReconcileResult {
   const last = candidates[candidates.length - 1];
-  const candidateCount =
-    last !== undefined && isUnansweredToolExchange(last.turnGroup)
-      ? candidates.length - 1
-      : candidates.length;
+  const pendingTail =
+    last !== undefined && isUnansweredToolExchange(last.turnGroup);
+  const candidateCount = pendingTail
+    ? candidates.length - 1
+    : candidates.length;
   let r = 0;
   let c = 0;
   while (r < recorded.length && c < candidateCount) {
@@ -180,6 +192,7 @@ export function reconcileRecordedTurns(
       matched: c,
       divergedAt: c,
       withdrawable: indexedTurnIds(recorded.slice(r)),
+      pendingTail,
     };
   }
   return {
@@ -188,6 +201,7 @@ export function reconcileRecordedTurns(
     matched: c,
     divergedAt: null,
     withdrawable: [],
+    pendingTail,
   };
 }
 

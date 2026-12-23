@@ -301,6 +301,7 @@ describe("history sync contract (phase 2, plugin history sync)", () => {
           readonly matched: number;
           readonly divergedAt: number | null;
           readonly withdrawable: readonly TurnId[];
+          readonly pendingTail: boolean;
         }
       >
     >(true);
