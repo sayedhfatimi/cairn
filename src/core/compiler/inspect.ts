@@ -25,6 +25,7 @@ import {
   collectCompactedTurnIds,
   collectStage1Masks,
   isWithdrawnTurn,
+  liveRestoredSpans,
   renderMaskedTurnText,
   uncompactedTurnIds,
 } from "./working-view.js";
@@ -64,6 +65,7 @@ export interface SessionInspection {
   /** Stage-1 mask batches with at least one target on a turn that is not withdrawn. */
   readonly maskBatchCount: number;
   readonly compactionCount: number;
+  /** Restored spans none of whose turns is withdrawn (see `withdrawTurns`). */
   readonly restoredSpanCount: number;
   readonly lastRequestAt: number | null;
   readonly lastPrefixFingerprint: string | null;
@@ -141,10 +143,8 @@ function estimateActiveTaskTokens(
     const text = renderMaskedTurnText(recorded.turnGroup, masks, turnId);
     activeTaskEstimatedTokens += estimateTokensFromChars(text);
   }
-  for (const span of state.restoredSpans) {
-    if (span.taskId === activeTask.taskId) {
-      activeTaskEstimatedTokens += estimateTokensFromChars(span.content);
-    }
+  for (const span of liveRestoredSpans(state, activeTask.taskId)) {
+    activeTaskEstimatedTokens += estimateTokensFromChars(span.content);
   }
   return activeTaskEstimatedTokens;
 }
@@ -197,7 +197,7 @@ export function inspectSession(
       batch.targets.some((target) => !isWithdrawnTurn(state, target.turnId)),
     ).length,
     compactionCount: state.compactions.length,
-    restoredSpanCount: state.restoredSpans.length,
+    restoredSpanCount: liveRestoredSpans(state).length,
     lastRequestAt: state.lastRequestAt,
     lastPrefixFingerprint: state.lastPrefixFingerprint,
     lastModelId: state.lastModelId,

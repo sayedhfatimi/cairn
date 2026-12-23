@@ -102,6 +102,31 @@ export function isWithdrawnTurn(
   return state.turns.get(turnId)?.withdrawn === true;
 }
 
+/**
+ * True when a restored span still counts as working material: none of its `turnIds` is
+ * withdrawn. A span's content is one string, so a span holding any withdrawn turn is
+ * skipped whole (not rendered, counted, used as a compaction barrier or inspected); it
+ * stays in `state.restoredSpans`, and the turns that remain can be restored again.
+ */
+export function isLiveRestoredSpan(
+  state: CanonicalSessionState,
+  span: RestoredSpan,
+): boolean {
+  return !span.turnIds.some((turnId) => isWithdrawnTurn(state, turnId));
+}
+
+/** The live restored spans (see `isLiveRestoredSpan`) of `taskId`, or of every task. */
+export function liveRestoredSpans(
+  state: CanonicalSessionState,
+  taskId?: TaskId,
+): RestoredSpan[] {
+  return state.restoredSpans.filter(
+    (span) =>
+      (taskId === undefined || span.taskId === taskId) &&
+      isLiveRestoredSpan(state, span),
+  );
+}
+
 /** True when `toolCallId`'s output in `turnId` already carries a Stage-1 mask. */
 export function hasToolMask(
   masks: Stage1Masks,

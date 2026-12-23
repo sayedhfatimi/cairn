@@ -6,6 +6,7 @@ import {
   MockProviderAdapter,
 } from "../../src/adapters/memory/index.js";
 import { ContextSession } from "../../src/core/application/context-session.js";
+import { planStage2CompactionSpans } from "../../src/core/compiler/compaction.js";
 import {
   reconcileRecordedTurns,
   turnGroupsEquivalent,
@@ -33,7 +34,10 @@ import {
   fold,
   foldAll,
 } from "../../src/core/domain/state.js";
-import type { AtomicTurnGroup } from "../../src/core/domain/types.js";
+import type {
+  AtomicTurnGroup,
+  HarnessHeader,
+} from "../../src/core/domain/types.js";
 import { createSequentialIdGenerator } from "../../src/core/ports/runtime.js";
 import {
   apply,
@@ -824,6 +828,93 @@ describe("reconcileRecordedTurns with a no-index recorded turn still in the host
     ]);
     expect(first.outcome).toBe("matched");
     expect(second.outcome).toBe("diverged");
+  });
+});
+
+const HEADER: HarnessHeader = { systemPrompt: "You are a test harness." };
+
+async function preparedText(session: ContextSession<unknown>): Promise<string> {
+  const prepared = await session.prepareRequest(HEADER);
+  expect(prepared.status).toBe("ready");
+  if (prepared.status !== "ready") return "";
+  return JSON.stringify(prepared.projection);
+}
+
+describe("withdrawn turns leave the request", () => {
+  test("a withdrawn turn is absent from the compiled request", async () => {
+    const { session } = await openSession();
+    await session.recordTurn(user("u1", "hi"));
+    await session.recordTurn(assistant("a1", "SECRET"));
+    expect(await preparedText(session)).toContain("SECRET");
+    await session.withdrawTurns([asTurnId("a1")]);
+    const text = await preparedText(session);
+    expect(text).not.toContain("SECRET");
+    expect(text).toContain("hi");
+  });
+
+  test("a restored span holding a withdrawn turn is not rendered, counted or inspected", async () => {
+    const { session, sessionId } = await openSession();
+    await session.recordTurn(user("u1", "hi"));
+    await session.recordTurn(assistant("a1", "SECRET"));
+    const taskId = session.state.activeTaskId as TaskId;
+    await session.restore(makeArchiveRef(sessionId, taskId, asTurnId("a1")));
+    // A span restoring a turn that stays is unaffected.
+    await session.restore(makeArchiveRef(sessionId, taskId, asTurnId("u1")));
+    expect(session.inspect().restoredSpanCount).toBe(2);
+    const estimateBefore = session.inspect().activeTaskEstimatedTokens;
+
+    await session.withdrawTurns([asTurnId("a1")]);
+
+    const text = await preparedText(session);
+    expect(text).not.toContain("SECRET");
+    expect(text).toContain("hi");
+    const inspection = session.inspect();
+    expect(inspection.restoredSpanCount).toBe(1);
+    expect(inspection.activeTaskEstimatedTokens).toBeLessThan(estimateBefore);
+    // The span stays in state; it is skipped, not removed.
+    expect(session.state.restoredSpans).toHaveLength(2);
+  });
+
+  test("a whole-task restore that includes a withdrawn turn is skipped as one string", async () => {
+    const { session, sessionId } = await openSession();
+    await session.recordTurn(user("u1", "KEEP"));
+    await session.recordTurn(assistant("a1", "SECRET"));
+    const taskId = session.state.activeTaskId as TaskId;
+    await session.restore(makeArchiveRef(sessionId, taskId));
+    await session.recordTurn(user("u2", "after"));
+    await session.withdrawTurns([asTurnId("a1")]);
+    const text = await preparedText(session);
+    expect(text).not.toContain("SECRET");
+    // The span is one string, so the surviving turn's restored copy goes too; the
+    // recorded turn itself is still there once.
+    expect(text.split("KEEP")).toHaveLength(2);
+    expect(session.inspect().restoredSpanCount).toBe(0);
+  });
+
+  test("planStage2CompactionSpans leaves withdrawn turns out and ignores a skipped span as a barrier", async () => {
+    const { session, sessionId } = await openSession();
+    await session.recordTurn(user("u1", "one"));
+    await session.recordTurn(user("u2", "two"));
+    await session.recordTurn(assistant("a1", "SECRET"));
+    const taskId = session.state.activeTaskId as TaskId;
+    await session.restore(makeArchiveRef(sessionId, taskId, asTurnId("a1")));
+    await session.recordTurn(user("u3", "three"));
+    await session.recordTurn(user("u4", "four"));
+    const keepNone = (state: CanonicalSessionState): CanonicalSessionState => ({
+      ...state,
+      budget: { ...state.budget, compactionKeepRecentTurns: 0 },
+    });
+    const before = planStage2CompactionSpans(keepNone(session.state));
+    expect(before.map((span) => span.turnIds)).toEqual([
+      [asTurnId("u1"), asTurnId("u2"), asTurnId("a1")],
+      [asTurnId("u3"), asTurnId("u4")],
+    ]);
+
+    await session.withdrawTurns([asTurnId("a1")]);
+    const after = planStage2CompactionSpans(keepNone(session.state));
+    expect(after.map((span) => span.turnIds)).toEqual([
+      [asTurnId("u1"), asTurnId("u2"), asTurnId("u3"), asTurnId("u4")],
+    ]);
   });
 });
 

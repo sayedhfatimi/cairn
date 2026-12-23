@@ -28,6 +28,7 @@ import {
   compactionSummaryEntry,
   hasToolMask,
   inPlacePinEntry,
+  liveRestoredSpans,
   provisionalProposalEntry,
   renderMaskedTurnText,
   restoredSpanEntry,
@@ -97,8 +98,7 @@ export function collectCompilationCountTexts(
       texts.push(renderWorkingEntryText(compactionSummaryEntry(compaction)));
     }
 
-    for (const restored of state.restoredSpans) {
-      if (restored.taskId !== activeTaskId) continue;
+    for (const restored of liveRestoredSpans(state, activeTaskId)) {
       texts.push(renderWorkingEntryText(restoredSpanEntry(restored)));
     }
 

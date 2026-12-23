@@ -58,6 +58,7 @@ import {
   compactionSummaryEntry,
   inPlacePinEntry,
   isActiveInPlacePin,
+  liveRestoredSpans,
   provisionalProposalEntry,
   restoredSpanEntry,
   type Stage1Masks,
@@ -225,8 +226,7 @@ function collectActiveTaskEntries(
     }
   }
 
-  for (const restored of state.restoredSpans) {
-    if (restored.taskId !== activeTaskId) continue;
+  for (const restored of liveRestoredSpans(state, activeTaskId)) {
     entries.push({
       sortSeq: restored.createdSeq,
       entry: restoredSpanEntry(restored),
