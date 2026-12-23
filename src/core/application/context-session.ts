@@ -920,11 +920,15 @@ export class ContextSession<TWireRequest = unknown> {
     turnGroup: AtomicTurnGroup,
     usageTelemetry?: UsageTelemetry,
   ): Promise<void> {
-    return this.enqueue(() =>
-      this.recordTurnUnlocked(turnGroup, usageTelemetry),
-    );
+    // Copied at the call: the host may keep mutating its objects while this waits in the
+    // queue or on the store, and the copy is what gets validated, folded and stored.
+    const group = deepClone(turnGroup);
+    const usage =
+      usageTelemetry !== undefined ? deepClone(usageTelemetry) : undefined;
+    return this.enqueue(() => this.recordTurnUnlocked(group, usage));
   }
 
+  /** `turnGroup` and `usageTelemetry` are the session's own copies (see `recordTurn`). */
   private async recordTurnUnlocked(
     turnGroup: AtomicTurnGroup,
     usageTelemetry?: UsageTelemetry,
@@ -935,11 +939,8 @@ export class ContextSession<TWireRequest = unknown> {
       ...this.nextEventBase(),
       type: "TurnRecorded",
       taskId,
-      // Copies: the host may keep mutating its objects while the store is still writing.
-      turnGroup: deepClone(turnGroup),
-      ...(usageTelemetry !== undefined
-        ? { usageTelemetry: deepClone(usageTelemetry) }
-        : {}),
+      turnGroup,
+      ...(usageTelemetry !== undefined ? { usageTelemetry } : {}),
     };
     await this.commitEventsUnlocked([event]);
   }
@@ -1084,8 +1085,11 @@ export class ContextSession<TWireRequest = unknown> {
 
   async approveProposal(
     proposalId: ProposalId,
-    edits?: ApproveProposalEdits,
+    callerEdits?: ApproveProposalEdits,
   ): Promise<void> {
+    // Copied at the call, so the counted lesson text and the stored artifact agree.
+    const edits =
+      callerEdits !== undefined ? deepClone(callerEdits) : undefined;
     return this.enqueue(async () => {
       const proposal = requirePendingProposal(this.currentState, proposalId);
       const lessonTokenCount =

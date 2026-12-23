@@ -962,3 +962,79 @@ describe("R2-07: caller-owned payloads are copied into events", () => {
     );
   });
 });
+
+describe("R2-07: copies are taken when the call is made", () => {
+  test("a turn group mutated while recordTurn starts a task is stored as it was validated", async () => {
+    class PausingStore extends InMemorySessionStore {
+      beforeNextAppend: (() => void) | undefined;
+      override async appendEvents(
+        ...args: Parameters<InMemorySessionStore["appendEvents"]>
+      ): Promise<void> {
+        const hook = this.beforeNextAppend;
+        this.beforeNextAppend = undefined;
+        hook?.();
+        await new Promise((wake) => setTimeout(wake, 5));
+        return super.appendEvents(...args);
+      }
+    }
+    const store = new PausingStore();
+    const sessionId = asSessionId("sess-r2-07-task");
+    const session = await ContextSession.open({
+      sessionId,
+      store,
+      provider: new MockProviderAdapter(),
+      summarizer: new DeterministicSummarizer(),
+      clock: new ManualClock(1_000),
+      idGenerator: createSequentialIdGenerator(),
+      startInitialTask: false,
+    });
+    const group = {
+      kind: "user_turn" as const,
+      turnId: asTurnId("u1"),
+      content: [{ kind: "text" as const, text: "valid" }],
+      timestamp: 2_000,
+    };
+    store.beforeNextAppend = () => {
+      // During the TaskStarted append that recordTurn makes first.
+      (group as { turnId: string }).turnId = "  ";
+      group.timestamp = Number.NaN;
+    };
+    await session.recordTurn(group);
+    const stored = (await store.loadEvents(sessionId)).find(
+      (e) => e.type === "TurnRecorded",
+    );
+    expect(stored).toMatchObject({
+      turnGroup: { turnId: "u1", timestamp: 2_000 },
+    });
+    expect(session.state.turns.has(asTurnId("u1"))).toBe(true);
+  });
+
+  test("approveProposal counts and stores the same lesson edits", async () => {
+    let release: () => void = () => undefined;
+    const provider = new MockProviderAdapter({
+      countTokens: async (text) => {
+        await new Promise<void>((wake) => {
+          release = wake;
+        });
+        return Math.ceil(text.length / 4);
+      },
+    });
+    const session = await ContextSession.open({
+      sessionId: asSessionId("sess-r2-07-edits"),
+      store: new InMemorySessionStore(),
+      provider,
+      summarizer: new DeterministicSummarizer(),
+      clock: new ManualClock(1_000),
+      idGenerator: createSequentialIdGenerator(),
+    });
+    const proposalId = await session.proposeLesson("original lesson");
+    const edits = { editedContent: "short" };
+    const approval = session.approveProposal(proposalId, edits);
+    await new Promise((wake) => setTimeout(wake, 5));
+    edits.editedContent = "L".repeat(4_000);
+    release();
+    await approval;
+    const lesson = [...session.state.lessons.values()][0];
+    expect(lesson).toMatchObject({ content: "short", tokenCount: 2 });
+  });
+});
