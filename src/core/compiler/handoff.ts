@@ -1,6 +1,7 @@
 import { deepClone } from "../domain/clone.js";
 import type { HandoffBundle } from "../domain/entities.js";
 import {
+  assertFallbackTaskId,
   assertPinKind,
   assertStubArchiveRef,
 } from "../domain/entry-validation.js";
@@ -235,6 +236,7 @@ export function planHandoffIngest(
     );
   }
   assertValidHandoffBundle(bundle);
+  assertFallbackTaskId(options.fallbackTaskId);
 
   const { idGenerator, now, includePlanProposal = false } = options;
   const sourceTaskId =

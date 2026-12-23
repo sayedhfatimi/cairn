@@ -1,6 +1,6 @@
 import { PIN_KINDS, type PinKind, type TaskCloseOutcome } from "./entities.js";
 import { InvariantViolationError } from "./errors.js";
-import { asToolCallId, asTurnId } from "./ids.js";
+import { asSessionId, asToolCallId, asTurnId } from "./ids.js";
 import {
   APPROVAL_MODES,
   type ApprovalMode,
@@ -80,6 +80,23 @@ export function assertProvenanceInput(
   }
 }
 
+/** Each id in a caller-supplied id list must be a non-empty string. */
+export function assertIdList(ids: unknown, label: string): void {
+  if (!Array.isArray(ids)) {
+    throw new InvariantViolationError(`${label} must be an array.`);
+  }
+  for (const id of ids) {
+    assertNonBlankString(id, `${label} entry`);
+  }
+}
+
+/** A task id a planner falls back to, when given, must be a non-empty string. */
+export function assertFallbackTaskId(taskId: unknown): void {
+  if (taskId !== undefined) {
+    assertNonBlankString(taskId, "fallbackTaskId");
+  }
+}
+
 /** An ArchiveRef a stub will carry must be a non-empty string. */
 export function assertStubArchiveRef(ref: unknown): void {
   assertNonBlankString(ref, "Stub archiveRef");
@@ -106,6 +123,11 @@ function assertCanonicalSegment(
       `${label} must not have leading or trailing whitespace: "${value}".`,
     );
   }
+}
+
+/** A new session's id must be a valid ArchiveRef segment (its ArchiveRefs start with it). */
+export function assertSessionIdSegment(sessionId: unknown): void {
+  assertCanonicalSegment(sessionId, asSessionId, "SessionId");
 }
 
 /** Checks the ids a turn group brings in: its turn id and every tool-call id. */

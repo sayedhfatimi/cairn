@@ -50,9 +50,11 @@ import type { HandoffBundle, PinProvenance } from "../domain/entities.js";
 import {
   assertApprovalMode,
   assertColdCacheMode,
+  assertIdList,
   assertPinKind,
   assertProvenanceInput,
   assertRecordableTurnGroup,
+  assertSessionIdSegment,
 } from "../domain/entry-validation.js";
 import { InvariantViolationError } from "../domain/errors.js";
 import type { BaseCanonicalEvent, CanonicalEvent } from "../domain/events.js";
@@ -316,6 +318,7 @@ export class ContextSession<TWireRequest = unknown> {
     };
     const approvalMode = options.approvalMode ?? "strict";
     const coldCacheMode = options.coldCacheMode ?? "advisory";
+    assertSessionIdSegment(options.sessionId);
     assertApprovalMode(approvalMode);
     assertColdCacheMode(coldCacheMode);
     const now = clock.now();
@@ -854,6 +857,9 @@ export class ContextSession<TWireRequest = unknown> {
   ): Promise<ProposalId> {
     return this.enqueue(async () => {
       assertProvenanceInput(options?.provenance);
+      if (options?.replacesLessonIds !== undefined) {
+        assertIdList(options.replacesLessonIds, "replacesLessonIds");
+      }
       const proposalId = asProposalId(this.idGenerator.next("prop"));
       const createdTaskId = this.currentSourceTaskId();
 
