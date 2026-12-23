@@ -134,6 +134,48 @@ export function createInitialState(): CanonicalSessionState {
   };
 }
 
+/**
+ * How a fold step copies a collection before changing it. `fold` copies every time, so
+ * each step returns new collections and leaves its input untouched. `foldAll` copies a
+ * collection the first time it changes and then changes that working copy in place, so a
+ * full replay costs O(events) instead of O(events²); the caller's state is never written.
+ */
+interface FoldWriter {
+  /** A map the step may change: a copy of `source`, or `source` itself if it is a working copy. */
+  map<K, V>(source: ReadonlyMap<K, V>): Map<K, V>;
+  /** `source` with `items` appended: a new array, or `source` itself if it is a working copy. */
+  append<T>(source: readonly T[], ...items: readonly T[]): readonly T[];
+}
+
+const COPYING_WRITER: FoldWriter = {
+  map: (source) => new Map(source),
+  append: (source, ...items) => [...source, ...items],
+};
+
+/** A writer whose copies belong to one `foldAll` call and are changed in place after that. */
+function createWorkingCopyWriter(): FoldWriter {
+  const workingCopies = new WeakSet<object>();
+  return {
+    map<K, V>(source: ReadonlyMap<K, V>): Map<K, V> {
+      if (workingCopies.has(source)) {
+        return source as Map<K, V>;
+      }
+      const copy = new Map(source);
+      workingCopies.add(copy);
+      return copy;
+    },
+    append<T>(source: readonly T[], ...items: readonly T[]): readonly T[] {
+      if (workingCopies.has(source)) {
+        (source as T[]).push(...items);
+        return source;
+      }
+      const copy = [...source, ...items];
+      workingCopies.add(copy);
+      return copy;
+    },
+  };
+}
+
 function validateProposalPayload(payload: ProposalPayload): void {
   if (payload.kind === "pin" || payload.kind === "lesson") {
     assertNonEmptyString(payload.content, `Proposal ${payload.kind} content`);
@@ -237,6 +279,7 @@ function newProposal(
 
 function applyLessonAddition(
   state: CanonicalSessionState,
+  w: FoldWriter,
   params: Pick<
     LessonAddedEvent,
     | "lessonId"
@@ -266,7 +309,7 @@ function applyLessonAddition(
     params.replacesLessonIds,
   );
 
-  const nextLessons = new Map(state.lessons);
+  const nextLessons = w.map(state.lessons);
   if (params.replacesLessonIds !== undefined) {
     for (const oldId of params.replacesLessonIds) {
       const existing = nextLessons.get(oldId);
@@ -344,6 +387,7 @@ function assertModelOwnsPin(
 function foldPinSuperseded(
   state: CanonicalSessionState,
   event: PinSupersededEvent,
+  w: FoldWriter,
 ): CanonicalSessionState {
   const actor = resolveActor(event.actor);
   assertActorPermitted(
@@ -378,7 +422,7 @@ function foldPinSuperseded(
     `PinSuperseded("${event.newPinId}")`,
   );
 
-  const nextPins = new Map(state.pins);
+  const nextPins = w.map(state.pins);
   nextPins.set(event.oldPinId, {
     ...oldPin,
     status: "superseded",
@@ -422,6 +466,7 @@ interface ApprovedProposal<TKind extends ProposalKind> {
 
 function applyApprovedPin(
   state: CanonicalSessionState,
+  w: FoldWriter,
   {
     event,
     proposal,
@@ -441,7 +486,7 @@ function applyApprovedPin(
     proposal.createdTaskId,
     `ProposalResolved("${event.proposalId}")`,
   );
-  const nextPins = new Map(state.pins);
+  const nextPins = w.map(state.pins);
   nextPins.set(
     artifact.pinId,
     newActivePin(
@@ -468,6 +513,7 @@ function applyApprovedPin(
 
 function applyApprovedLesson(
   state: CanonicalSessionState,
+  w: FoldWriter,
   {
     event,
     proposal,
@@ -479,7 +525,7 @@ function applyApprovedLesson(
   const content = artifact.editedContent ?? payload.content;
   const replacesLessonIds =
     artifact.replacesLessonIds ?? payload.replacesLessonIds;
-  const nextLessons = applyLessonAddition(state, {
+  const nextLessons = applyLessonAddition(state, w, {
     lessonId: artifact.lessonId,
     content,
     tokenCount: artifact.tokenCount,
@@ -503,6 +549,7 @@ function applyApprovedLesson(
 
 function applyApprovedPlan(
   state: CanonicalSessionState,
+  w: FoldWriter,
   {
     event,
     proposal,
@@ -531,13 +578,14 @@ function applyApprovedPlan(
     ...state,
     proposals: nextProposals,
     livingPlan: nextPlan,
-    planHistory: [...state.planHistory, nextPlan],
+    planHistory: w.append(state.planHistory, nextPlan),
   };
 }
 
 function foldProposalResolved(
   state: CanonicalSessionState,
   event: ProposalResolvedEvent,
+  w: FoldWriter,
 ): CanonicalSessionState {
   const proposal = state.proposals.get(event.proposalId);
   if (proposal === undefined) {
@@ -551,7 +599,7 @@ function foldProposalResolved(
     );
   }
 
-  const nextProposals = new Map(state.proposals);
+  const nextProposals = w.map(state.proposals);
   nextProposals.set(event.proposalId, {
     ...proposal,
     status: event.decision,
@@ -579,7 +627,7 @@ function foldProposalResolved(
   }
 
   if (artifact.kind === "pin" && proposal.payload.kind === "pin") {
-    return applyApprovedPin(state, {
+    return applyApprovedPin(state, w, {
       event,
       proposal,
       payload: proposal.payload,
@@ -588,7 +636,7 @@ function foldProposalResolved(
     });
   }
   if (artifact.kind === "lesson" && proposal.payload.kind === "lesson") {
-    return applyApprovedLesson(state, {
+    return applyApprovedLesson(state, w, {
       event,
       proposal,
       payload: proposal.payload,
@@ -597,7 +645,7 @@ function foldProposalResolved(
     });
   }
   if (artifact.kind === "plan" && proposal.payload.kind === "plan") {
-    return applyApprovedPlan(state, {
+    return applyApprovedPlan(state, w, {
       event,
       proposal,
       payload: proposal.payload,
@@ -614,6 +662,7 @@ function foldProposalResolved(
 function foldTaskClosed(
   state: CanonicalSessionState,
   event: TaskClosedEvent,
+  w: FoldWriter,
 ): CanonicalSessionState {
   const actor = resolveActor(event.actor);
   assertActorPermitted(
@@ -635,7 +684,7 @@ function foldTaskClosed(
   }
   assertNonEmptyString(event.stubLine, "Task stubLine");
 
-  const nextTasks = new Map(state.tasks);
+  const nextTasks = w.map(state.tasks);
   nextTasks.set(event.taskId, {
     ...activeTask,
     status: event.outcome,
@@ -645,7 +694,7 @@ function foldTaskClosed(
   });
 
   // Promote active in-place pins created during the closing task into Zone 3 (consolidated)
-  const nextPins = new Map(state.pins);
+  const nextPins = w.map(state.pins);
   for (const [pinId, pin] of nextPins) {
     if (
       pin.status === "active" &&
@@ -659,7 +708,7 @@ function foldTaskClosed(
     }
   }
 
-  const nextStubs = new Map(state.stubs);
+  const nextStubs = w.map(state.stubs);
   nextStubs.set(event.stubId, {
     stubId: event.stubId,
     taskId: event.taskId,
@@ -724,9 +773,10 @@ function mergeConsolidatedPins(
   state: CanonicalSessionState,
   event: ConsolidationCommittedEvent,
   sourceSet: ReadonlySet<PinId>,
+  w: FoldWriter,
 ): ReadonlyMap<PinId, Pin> {
   const mergedTargetForSource = new Map<PinId, PinId>();
-  const nextPins = new Map(state.pins);
+  const nextPins = w.map(state.pins);
 
   for (const spec of event.mergedPins) {
     if (nextPins.has(spec.pinId)) {
@@ -783,8 +833,15 @@ function mergeConsolidatedPins(
 function rollUpStubs(
   stubs: ReadonlyMap<StubId, TaskStub>,
   event: ConsolidationCommittedEvent,
+  w: FoldWriter,
 ): ReadonlyMap<StubId, TaskStub> {
-  const nextStubs = new Map(stubs);
+  if (
+    event.rolledUpStubIds === undefined ||
+    event.rolledUpStubIds.length === 0
+  ) {
+    return stubs;
+  }
+  const nextStubs = w.map(stubs);
   if (event.rolledUpStubIds !== undefined && event.rolledUpStubIds.length > 0) {
     if (event.rangeStub === undefined) {
       throw new InvariantViolationError(
@@ -838,10 +895,11 @@ function rollUpStubs(
 function foldConsolidationCommitted(
   state: CanonicalSessionState,
   event: ConsolidationCommittedEvent,
+  w: FoldWriter,
 ): CanonicalSessionState {
   const sourceSet = assertConsolidationSources(state, event);
-  const nextPins = mergeConsolidatedPins(state, event, sourceSet);
-  const nextStubs = rollUpStubs(state.stubs, event);
+  const nextPins = mergeConsolidatedPins(state, event, sourceSet, w);
+  const nextStubs = rollUpStubs(state.stubs, event, w);
   return {
     ...state,
     pins: nextPins,
@@ -852,6 +910,7 @@ function foldConsolidationCommitted(
 function foldHandoffIngested(
   state: CanonicalSessionState,
   event: HandoffIngestedEvent,
+  w: FoldWriter,
 ): CanonicalSessionState {
   if (state.stubs.has(event.stub.stubId)) {
     throw new InvariantViolationError(
@@ -860,7 +919,7 @@ function foldHandoffIngested(
   }
   assertNonEmptyString(event.stub.summaryLine, "Handoff stub summaryLine");
 
-  const nextStubs = new Map(state.stubs);
+  const nextStubs = w.map(state.stubs);
   nextStubs.set(event.stub.stubId, {
     stubId: event.stub.stubId,
     outcome: "handoff",
@@ -871,7 +930,7 @@ function foldHandoffIngested(
     createdSeq: event.seq,
   });
 
-  const nextProposals = new Map(state.proposals);
+  const nextProposals = w.map(state.proposals);
   for (const prop of event.proposals) {
     if (nextProposals.has(prop.proposalId)) {
       throw new InvariantViolationError(
@@ -945,6 +1004,7 @@ function foldSessionOpened(
 function foldTaskStarted(
   state: CanonicalSessionState,
   event: TaskStartedEvent,
+  w: FoldWriter,
 ): CanonicalSessionState {
   if (state.activeTaskId !== null) {
     throw new InvariantViolationError(
@@ -954,7 +1014,7 @@ function foldTaskStarted(
   if (state.tasks.has(event.taskId)) {
     throw new InvariantViolationError(`Duplicate TaskId "${event.taskId}".`);
   }
-  const nextTasks = new Map(state.tasks);
+  const nextTasks = w.map(state.tasks);
   nextTasks.set(event.taskId, {
     taskId: event.taskId,
     ...(event.title !== undefined ? { title: event.title } : {}),
@@ -967,13 +1027,14 @@ function foldTaskStarted(
     ...state,
     activeTaskId: event.taskId,
     tasks: nextTasks,
-    taskOrder: [...state.taskOrder, event.taskId],
+    taskOrder: w.append(state.taskOrder, event.taskId),
   };
 }
 
 function foldTurnRecorded(
   state: CanonicalSessionState,
   event: TurnRecordedEvent,
+  w: FoldWriter,
 ): CanonicalSessionState {
   if (state.activeTaskId !== event.taskId) {
     throw new InvariantViolationError(
@@ -991,7 +1052,7 @@ function foldTurnRecorded(
     );
   }
 
-  const nextTurns = new Map(state.turns);
+  const nextTurns = w.map(state.turns);
   nextTurns.set(event.turnGroup.turnId, {
     taskId: event.taskId,
     seq: event.seq,
@@ -1001,10 +1062,10 @@ function foldTurnRecorded(
       : {}),
   });
 
-  const nextTasks = new Map(state.tasks);
+  const nextTasks = w.map(state.tasks);
   nextTasks.set(event.taskId, {
     ...activeTask,
-    turnIds: [...activeTask.turnIds, event.turnGroup.turnId],
+    turnIds: w.append(activeTask.turnIds, event.turnGroup.turnId),
   });
 
   return {
@@ -1017,6 +1078,7 @@ function foldTurnRecorded(
 function foldPlanUpdated(
   state: CanonicalSessionState,
   event: PlanUpdatedEvent,
+  w: FoldWriter,
 ): CanonicalSessionState {
   assertNonEmptyString(event.content, "Living Plan content");
   assertNonEmptyString(event.reason, "Living Plan reason");
@@ -1024,13 +1086,14 @@ function foldPlanUpdated(
   return {
     ...state,
     livingPlan: nextPlan,
-    planHistory: [...state.planHistory, nextPlan],
+    planHistory: w.append(state.planHistory, nextPlan),
   };
 }
 
 function foldPinCreated(
   state: CanonicalSessionState,
   event: PinCreatedEvent,
+  w: FoldWriter,
 ): CanonicalSessionState {
   const actor = resolveActor(event.actor);
   assertActorPermitted(
@@ -1048,7 +1111,7 @@ function foldPinCreated(
     event.createdTaskId,
     `PinCreated("${event.pinId}")`,
   );
-  const nextPins = new Map(state.pins);
+  const nextPins = w.map(state.pins);
   nextPins.set(
     event.pinId,
     newActivePin(
@@ -1073,6 +1136,7 @@ function foldPinCreated(
 function foldPinUnpinned(
   state: CanonicalSessionState,
   event: PinUnpinnedEvent,
+  w: FoldWriter,
 ): CanonicalSessionState {
   const actor = resolveActor(event.actor);
   assertActorPermitted(
@@ -1096,7 +1160,7 @@ function foldPinUnpinned(
     existing,
     `Autonomous actor cannot unpin human-authored pin "${event.pinId}". Human action is required.`,
   );
-  const nextPins = new Map(state.pins);
+  const nextPins = w.map(state.pins);
   nextPins.set(event.pinId, {
     ...existing,
     status: "unpinned",
@@ -1110,8 +1174,9 @@ function foldPinUnpinned(
 function foldLessonAdded(
   state: CanonicalSessionState,
   event: LessonAddedEvent,
+  w: FoldWriter,
 ): CanonicalSessionState {
-  const nextLessons = applyLessonAddition(state, event);
+  const nextLessons = applyLessonAddition(state, w, event);
   return {
     ...state,
     lessons: nextLessons,
@@ -1121,6 +1186,7 @@ function foldLessonAdded(
 function foldProposalCreated(
   state: CanonicalSessionState,
   event: ProposalCreatedEvent,
+  w: FoldWriter,
 ): CanonicalSessionState {
   if (state.proposals.has(event.proposalId)) {
     throw new InvariantViolationError(
@@ -1128,7 +1194,7 @@ function foldProposalCreated(
     );
   }
   validateProposalPayload(event.payload);
-  const nextProposals = new Map(state.proposals);
+  const nextProposals = w.map(state.proposals);
   nextProposals.set(event.proposalId, newProposal(event, event));
   return {
     ...state,
@@ -1139,6 +1205,7 @@ function foldProposalCreated(
 function foldMaskBatchApplied(
   state: CanonicalSessionState,
   event: MaskBatchAppliedEvent,
+  w: FoldWriter,
 ): CanonicalSessionState {
   if (state.activeTaskId !== event.taskId) {
     throw new InvariantViolationError(
@@ -1198,22 +1265,20 @@ function foldMaskBatchApplied(
   }
   return {
     ...state,
-    maskBatches: [
-      ...state.maskBatches,
-      {
-        batchId: event.batchId,
-        taskId: event.taskId,
-        targets: deepClone(event.targets),
-        createdAt: event.timestamp,
-        createdSeq: event.seq,
-      },
-    ],
+    maskBatches: w.append(state.maskBatches, {
+      batchId: event.batchId,
+      taskId: event.taskId,
+      targets: deepClone(event.targets),
+      createdAt: event.timestamp,
+      createdSeq: event.seq,
+    }),
   };
 }
 
 function foldCompactionRecorded(
   state: CanonicalSessionState,
   event: CompactionRecordedEvent,
+  w: FoldWriter,
 ): CanonicalSessionState {
   if (state.activeTaskId !== event.taskId) {
     throw new InvariantViolationError(
@@ -1255,25 +1320,23 @@ function foldCompactionRecorded(
   }
   return {
     ...state,
-    compactions: [
-      ...state.compactions,
-      {
-        compactionId: event.compactionId,
-        taskId: event.taskId,
-        replacedTurnIds: [...event.replacedTurnIds],
-        summaryText: event.summaryText,
-        epistemicStatus: "derived",
-        provenanceTurnIds: [...event.provenanceTurnIds],
-        createdAt: event.timestamp,
-        createdSeq: event.seq,
-      },
-    ],
+    compactions: w.append(state.compactions, {
+      compactionId: event.compactionId,
+      taskId: event.taskId,
+      replacedTurnIds: [...event.replacedTurnIds],
+      summaryText: event.summaryText,
+      epistemicStatus: "derived",
+      provenanceTurnIds: [...event.provenanceTurnIds],
+      createdAt: event.timestamp,
+      createdSeq: event.seq,
+    }),
   };
 }
 
 function foldSpanRestored(
   state: CanonicalSessionState,
   event: SpanRestoredEvent,
+  w: FoldWriter,
 ): CanonicalSessionState {
   if (state.activeTaskId !== event.taskId) {
     throw new InvariantViolationError(
@@ -1288,19 +1351,16 @@ function foldSpanRestored(
   assertNonEmptyString(event.content, "Restored span content");
   return {
     ...state,
-    restoredSpans: [
-      ...state.restoredSpans,
-      {
-        restoreId: event.restoreId,
-        taskId: event.taskId,
-        archiveRef: event.archiveRef,
-        sourceTaskId: event.sourceTaskId,
-        turnIds: [...event.turnIds],
-        content: event.content,
-        createdAt: event.timestamp,
-        createdSeq: event.seq,
-      },
-    ],
+    restoredSpans: w.append(state.restoredSpans, {
+      restoreId: event.restoreId,
+      taskId: event.taskId,
+      archiveRef: event.archiveRef,
+      sourceTaskId: event.sourceTaskId,
+      turnIds: [...event.turnIds],
+      content: event.content,
+      createdAt: event.timestamp,
+      createdSeq: event.seq,
+    }),
   };
 }
 
@@ -1356,6 +1416,14 @@ export function fold(
   state: CanonicalSessionState,
   event: CanonicalEvent,
 ): CanonicalSessionState {
+  return foldWith(state, event, COPYING_WRITER);
+}
+
+function foldWith(
+  state: CanonicalSessionState,
+  event: CanonicalEvent,
+  w: FoldWriter,
+): CanonicalSessionState {
   if (event.schemaVersion !== CAIRN_SCHEMA_VERSION) {
     throw new InvariantViolationError(
       `Unsupported event schemaVersion ${String(event.schemaVersion)} (expected ${CAIRN_SCHEMA_VERSION}).`,
@@ -1372,13 +1440,14 @@ export function fold(
   }
 
   // Handlers never touch the sequence cursor; every accepted event advances it here, once.
-  const nextState = applyEvent(state, event);
+  const nextState = applyEvent(state, event, w);
   return { ...nextState, lastSeq: event.seq, lastEventId: event.eventId };
 }
 
 function applyEvent(
   state: CanonicalSessionState,
   event: CanonicalEvent,
+  w: FoldWriter,
 ): CanonicalSessionState {
   if (!state.opened) {
     if (event.type !== "SessionOpened") {
@@ -1395,35 +1464,35 @@ function applyEvent(
         "SessionOpened cannot appear more than once in a session stream.",
       );
     case "TaskStarted":
-      return foldTaskStarted(state, event);
+      return foldTaskStarted(state, event, w);
     case "TurnRecorded":
-      return foldTurnRecorded(state, event);
+      return foldTurnRecorded(state, event, w);
     case "PlanUpdated":
-      return foldPlanUpdated(state, event);
+      return foldPlanUpdated(state, event, w);
     case "PinCreated":
-      return foldPinCreated(state, event);
+      return foldPinCreated(state, event, w);
     case "PinSuperseded":
-      return foldPinSuperseded(state, event);
+      return foldPinSuperseded(state, event, w);
     case "PinUnpinned":
-      return foldPinUnpinned(state, event);
+      return foldPinUnpinned(state, event, w);
     case "LessonAdded":
-      return foldLessonAdded(state, event);
+      return foldLessonAdded(state, event, w);
     case "ProposalCreated":
-      return foldProposalCreated(state, event);
+      return foldProposalCreated(state, event, w);
     case "ProposalResolved":
-      return foldProposalResolved(state, event);
+      return foldProposalResolved(state, event, w);
     case "MaskBatchApplied":
-      return foldMaskBatchApplied(state, event);
+      return foldMaskBatchApplied(state, event, w);
     case "CompactionRecorded":
-      return foldCompactionRecorded(state, event);
+      return foldCompactionRecorded(state, event, w);
     case "SpanRestored":
-      return foldSpanRestored(state, event);
+      return foldSpanRestored(state, event, w);
     case "TaskClosed":
-      return foldTaskClosed(state, event);
+      return foldTaskClosed(state, event, w);
     case "ConsolidationCommitted":
-      return foldConsolidationCommitted(state, event);
+      return foldConsolidationCommitted(state, event, w);
     case "HandoffIngested":
-      return foldHandoffIngested(state, event);
+      return foldHandoffIngested(state, event, w);
     case "RequestPreparedTelemetry":
       return foldRequestPreparedTelemetry(state, event);
     case "BudgetUpdated":
@@ -1443,9 +1512,12 @@ export function foldAll(
   events: readonly CanonicalEvent[],
   initialState: CanonicalSessionState = createInitialState(),
 ): CanonicalSessionState {
+  // Working copies are made on first change, so `initialState` (a live session state or
+  // a snapshot base) is never written, even when an event throws part-way.
+  const w = createWorkingCopyWriter();
   let current = initialState;
   for (const event of events) {
-    current = fold(current, event);
+    current = foldWith(current, event, w);
   }
   return current;
 }
