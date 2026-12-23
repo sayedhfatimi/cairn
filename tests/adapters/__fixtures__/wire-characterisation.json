@@ -80,7 +80,12 @@
         {
           "role": "user",
           "content": [
-            { "type": "tool_result", "tool_use_id": "e-u4", "content": "four" }
+            {
+              "type": "tool_result",
+              "tool_use_id": "e-u4",
+              "content": "four",
+              "cache_control": { "type": "ephemeral" }
+            }
           ]
         }
       ]

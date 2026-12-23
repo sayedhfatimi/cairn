@@ -149,7 +149,10 @@
         },
         {
           "type": "text",
-          "text": "Keep it small."
+          "text": "Keep it small.",
+          "cache_control": {
+            "type": "ephemeral"
+          }
         }
       ]
     }
