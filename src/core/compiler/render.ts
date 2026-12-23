@@ -22,8 +22,8 @@ const LINE_BREAK_RUN = /[ \t]*(?:[\r\n\u2028\u2029][ \t]*)+/g;
  * U+2029 PARAGRAPH SEPARATOR), together with the spaces and tabs around it, becomes one
  * space. Nothing else changes (the ends are not trimmed), so text without a line break
  * comes back byte-identical. Core renders model-written text through it (every task
- * stub line, model-authored pin content) so a newline in it can't forge another line in
- * the zones, such as a human-authority pin.
+ * stub line, model-authored pin content, provisional proposal content) so a newline in
+ * it can't forge another line in the zones, such as a human-authority pin.
  */
 export function toSingleLine(text: string): string {
   return text.replace(LINE_BREAK_RUN, " ");
@@ -106,7 +106,8 @@ export function renderWorkingEntryText(entry: WorkingMaterialEntry): string {
       return `[Pinned (${entry.pinKind}${authorityTag}) ${entry.pinId}]: ${renderedPinContent(entry.content, entry.authority)}`;
     }
     case "provisional_proposal":
-      return `${entry.marker} [${entry.proposalKind} ${entry.proposalId}]: ${entry.content}`;
+      // Proposals are model-written: on one line, like model-authored pins.
+      return `${entry.marker} [${entry.proposalKind} ${entry.proposalId}]: ${toSingleLine(entry.content)}`;
     case "pending_input":
       return entry.content.map((b) => b.text).join("\n");
   }
