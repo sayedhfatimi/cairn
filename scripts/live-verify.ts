@@ -739,6 +739,15 @@ async function callAnthropicThinking(
   };
 }
 
+/** How many integers in 1..`limit` are divisible by `a` or by `b` but not by both. */
+function eitherNotBothCount(limit: number, a: number, b: number): number {
+  let count = 0;
+  for (let i = 1; i <= limit; i += 1) {
+    if ((i % a === 0) !== (i % b === 0)) count += 1;
+  }
+  return count;
+}
+
 /** One tool round as the request carries it: its first tool_use id, and whether its thinking went back. */
 interface WireToolRound {
   readonly id: string;
@@ -804,7 +813,7 @@ async function runAnthropicThinkingScenario(params: {
       ...buildSubstantialHeader(),
       // The run id makes every run's prefix new, so a rerun within the cache lifetime
       // starts cold and the cache-growth checks measure this run alone.
-      systemPrompt: `You are an engineering assistant verifying cairn context projections. Before answering a question, call read_file exactly once on the file it names; after the result arrives, answer in one short sentence using what the file says. (Verification run ${crypto.randomUUID()}.)`,
+      systemPrompt: `You are an engineering assistant verifying cairn context projections. Each question describes which file to read without naming it: work out the file first, then call read_file exactly once on it; after the result arrives, answer in one short sentence using what the file says. (Verification run ${crypto.randomUUID()}.)`,
     };
     const session = await ContextSession.open({
       sessionId,
@@ -950,7 +959,11 @@ async function runAnthropicThinkingScenario(params: {
     };
 
     const toolRound = async (n: number): Promise<void> => {
-      const question = `Read src/limits-${n}.ts and tell me LIMIT_${n} multiplied by ${n + 2}.`;
+      // The file is named only by a counting puzzle, so the model has to reason before
+      // its read_file call: that call's reply is where the scenario looks for thinking.
+      const range = 100 * n + 17;
+      const k = eitherNotBothCount(range, 3, 7);
+      const question = `Read src/limits-K.ts, where K is how many integers from 1 to ${range} are divisible by 3 or by 7 but not by both. Then tell me LIMIT_K multiplied by K.`;
       // The question is recorded before it is sent, so the next request only appends.
       await session.recordTurn({
         kind: "user_turn",
@@ -974,7 +987,7 @@ async function runAnthropicThinkingScenario(params: {
           reply.parsed.toolUses.map((use) => ({
             kind: "tool_result" as const,
             toolCallId: use.toolCallId,
-            content: `// src/limits-${n}.ts\nexport const LIMIT_${n} = ${n * 7};\n${"// padding line so Stage-1 masking has output to reclaim\n".repeat(60)}`,
+            content: `// src/limits-${k}.ts\nexport const LIMIT_${k} = ${n * 7};\n${"// padding line so Stage-1 masking has output to reclaim\n".repeat(60)}`,
           })),
         );
         await session.recordResponse(exchange);
