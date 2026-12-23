@@ -11,6 +11,7 @@ import {
   collectStage1Masks,
   compactionAnchorSeq,
   isActiveInPlacePin,
+  liveRestoredSpans,
   uncompactedTurnIds,
 } from "./working-view.js";
 
@@ -49,10 +50,8 @@ export function planStage2CompactionSpans(
       pinnedTurnIds.add(pin.provenance.sourceTurnId);
     }
   }
-  for (const restored of state.restoredSpans) {
-    if (restored.taskId === activeTaskId) {
-      barrierSeqs.push(restored.createdSeq);
-    }
+  for (const restored of liveRestoredSpans(state, activeTaskId)) {
+    barrierSeqs.push(restored.createdSeq);
   }
   for (const compaction of state.compactions) {
     if (compaction.taskId !== activeTaskId) continue;

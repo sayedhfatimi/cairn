@@ -1067,6 +1067,15 @@ export class ContextSession<TWireRequest = unknown> {
    * archive, restore and masks, but stay in `state.turns` (marked `withdrawn`) so their
    * ids are never recorded again.
    *
+   * A restored span (`restore`) whose `turnIds` include a withdrawn turn is skipped whole
+   * from then on: its content is one string and cannot be partly stripped, so it is no
+   * longer rendered, counted, used as a compaction barrier or inspected. It stays in
+   * `state.restoredSpans`; the turns that remain can be restored again.
+   *
+   * Withdrawing every turn of a task and then closing it gives a stub whose ArchiveRef
+   * restores nothing ("has no recorded turns to restore"), the same as closing a task
+   * that recorded no turns.
+   *
    * Rejects (nothing persisted) when `turnIds` is not a non-empty list of unique,
    * non-empty ids, when no task is active, or when the fold refuses the event: a turn is
    * unknown, belongs to another task, is already withdrawn, or was replaced by a Stage-2
