@@ -2,6 +2,54 @@
 
 All notable changes to `@sayedhfatimi/cairn` are documented in this file.
 
+## 0.10.0 (2026-12-23)
+
+Review sweep, phase 1. **Downgrade note:** a log that contains a late in-place pin approval (see Core) can't be replayed by cairn 0.9.4 or earlier.
+
+### Adapters: Anthropic (`@sayedhfatimi/cairn/adapters/anthropic`)
+
+- **Changed (wire): a rolling `cache_control` breakpoint on the last message**, so each tool round reads the earlier Zone 4 turns from the cache instead of only Zones 1–3.
+- **Changed (wire): thinking blocks are kept and replayed.** They are persisted as `providerMetadata.anthropicThinking`, replayed append-only, and dropped from any turn a history edit (masking, compaction, restore) touches, so a request never carries a thinking block the API would reject. **Use one adapter instance per session**: an instance shared across sessions, or a fresh one mid-session, can't tell which thinking blocks are still valid.
+
+### Adapters: Gemini (`@sayedhfatimi/cairn/adapters/gemini`)
+
+- **Changed (wire): Zones 2–3 moved from `systemInstruction` into a leading user block wrapped in `<cairn_session_context>`.** `systemInstruction` now carries Zone 1 only, so it stays byte-stable across tasks.
+
+### Adapters: OpenAI Chat (`@sayedhfatimi/cairn/adapters/openai-chat`)
+
+- **Changed (wire): sends `max_completion_tokens` instead of `max_tokens`.** For a compatible server that still needs the old field, set `maxTokensParameter: "max_tokens"`.
+
+### Adapters: all providers
+
+- `UsageTelemetry` input tokens now include cache reads and writes, and output tokens include thinking/reasoning tokens.
+
+### Adapters: summarizers (`@sayedhfatimi/cairn/adapters/summarizers`)
+
+- Default request timeout of 120 s.
+- A truncated or empty reply now throws instead of being stored as a summary, pin or merge draft.
+- Roomier output budgets (compaction 2048, pin distillation 1024, consolidation 4096 tokens). The length asked for in the prompt is unchanged.
+- Anthropic models that accept `output_config.effort` without a beta header get `effort: "low"` by default (option `effort`, `false` to omit it).
+- `LlmCompleteFn` may return `{ text, stopReason }` as well as a string, so a custom transport can report truncation.
+
+### Adapters: JSONL (`@sayedhfatimi/cairn/adapters/jsonl`)
+
+- Session ids too long for a file name keep working; an existing `<id>.jsonl` is never renamed.
+- A log whose header line was truncated recovers instead of failing to open.
+- Faster appends.
+
+### Core (`@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core`)
+
+- **Fix: unknown enum values in old logs map to their defaults on replay**, so snapshots work again for sessions that had stored one. Validation is stricter at the entry points only; logs that replayed before still replay.
+- **New: `toSingleLine`** collapses line breaks in stub lines, model-authored pins and provisional proposals.
+- A Stage-2 compaction that fails only because the threshold was crossed now returns the request with a `CompactionFailedAdvisory` instead of throwing.
+- PlanMirror writes are best-effort and retried; a failure surfaces as `PlanMirrorWriteFailedAdvisory`.
+- Handles returned by `switchProvider` share one session.
+- Governance callbacks run outside the op queue.
+- New `StaleConsolidationError` when a consolidation draft no longer matches the pins and stubs it was built from.
+- A pin approved late goes in place under the task that is active when it is approved.
+- Call-time arguments are copied before they are stored.
+- Ports marked `@deprecated` where a replacement exists.
+
 ## 0.9.4 (2026-12-22)
 
 ### Adapters (`@sayedhfatimi/cairn/adapters/jsonl`)
