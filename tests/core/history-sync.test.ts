@@ -1162,6 +1162,15 @@ describe("reconcileRecordedTurns options", () => {
         DRIFT,
       ),
     ).toEqual(result("diverged", 0, 0, ["u1"]));
+    // The immediately next recorded turn must itself have an index: a no-index turn
+    // between the prompt and its reply blocks the fold.
+    expect(
+      reconcileRecordedTurns(
+        [rec(u1, 0), rec(closeFinal), rec(a1, 1)],
+        [cand(user("x", "rewritten"), 0), cand(a1, 1)],
+        DRIFT,
+      ),
+    ).toEqual(result("diverged", 0, 0, ["u1", "a1"]));
     // A pending tail is never the next pair of a drift.
     const pending = tool("tp", "c9", null);
     const viaPending = reconcileRecordedTurns(
@@ -1172,6 +1181,31 @@ describe("reconcileRecordedTurns options", () => {
     expect(viaPending.outcome).toBe("diverged");
     expect(viaPending.divergedAt).toBe(0);
     expect(viaPending.pendingTail).toBe(true);
+  });
+
+  test("drift: a fold followed by a no-index recorded turn matched opportunistically", () => {
+    const closeFinal = assistant("close-final", "closing");
+    expect(
+      reconcileRecordedTurns(
+        [rec(u1, 0), rec(a1, 1), rec(closeFinal)],
+        [cand(user("x", "rewritten"), 0), cand(a1, 1), cand(closeFinal, 2)],
+        DRIFT,
+      ),
+    ).toEqual(result("matched", 3, null, []));
+  });
+
+  test("drift: a fold whose next candidate precedes a pending tail", () => {
+    expect(
+      reconcileRecordedTurns(
+        [rec(u1, 0), rec(a1, 1)],
+        [
+          cand(user("x", "rewritten"), 0),
+          cand(a1, 1),
+          cand(tool("tp", "c9", null), 2),
+        ],
+        DRIFT,
+      ),
+    ).toEqual({ ...result("matched", 2, null, []), pendingTail: true });
   });
 
   test("looseShape: a multi-part reply equals the same text as one joined block", () => {
