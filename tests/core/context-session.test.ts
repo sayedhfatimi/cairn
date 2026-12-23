@@ -1408,4 +1408,50 @@ describe("R2-07 (review F1/T1): call-time copies for every session method", () =
     expect(payloads.map((p) => p?.kind)).toContain("plan");
     expect(payloads.find((p) => p?.kind === "pin")?.content).toBe("handed pin");
   });
+  test("addLesson and proposePlanUpdate store their objects as passed", async () => {
+    const { session, hold } = await heldSession();
+    const old = await session.addLesson("old lesson");
+    const release = hold();
+    const lessonOptions = {
+      replacesLessonIds: [old],
+      provenance: { sourceTurnId: asTurnId("u-orig") },
+    };
+    const planProvenance = { sourceTurnId: asTurnId("u-orig") };
+    const adding = session.addLesson("new lesson", lessonOptions);
+    const proposing = session.proposePlanUpdate("plan", "why", planProvenance);
+    lessonOptions.replacesLessonIds = [];
+    lessonOptions.provenance.sourceTurnId = asTurnId("u-mut");
+    planProvenance.sourceTurnId = asTurnId("u-mut");
+    await release();
+    const lessonId = await adding;
+    const proposalId = await proposing;
+    expect(session.state.lessons.get(old)?.status).toBe("replaced");
+    expect(session.state.lessons.get(lessonId)?.provenance).toEqual({
+      sourceTurnId: asTurnId("u-orig"),
+    });
+    expect(session.state.proposals.get(proposalId)?.provenance).toMatchObject({
+      sourceTurnId: asTurnId("u-orig"),
+    });
+  });
+
+  test("compactWorkingMaterial uses its options as passed", async () => {
+    const { session, clock, hold } = await heldSession();
+    await session.updateBudget({
+      compactionKeepRecentTurns: 0,
+      maskRecencyTurns: 0,
+    });
+    await session.recordTurn({
+      kind: "assistant_turn",
+      turnId: asTurnId("a1"),
+      content: [{ kind: "text", text: "P".repeat(400) }],
+      timestamp: clock.advance(10),
+    });
+    const release = hold();
+    const options = { runStage1: false, runStage2: false };
+    const compacting = session.compactWorkingMaterial(options);
+    options.runStage2 = true;
+    await release();
+    expect((await compacting).stage2SpansCompacted).toBe(0);
+    expect(session.state.compactions).toHaveLength(0);
+  });
 });
