@@ -575,42 +575,63 @@ export class ContextSession<TWireRequest = unknown> {
     return resolveSourceTaskId(this.currentState, SESSION_SOURCE_TASK_ID);
   }
 
+  /**
+   * Counts every text a pass needs (through the shared `TokenCache`) into a map owned by
+   * that pass, so LRU eviction by another session sharing the cache (or by this pass
+   * needing more texts than the cache holds) can't remove a count before it is read.
+   */
+  private async countForPass(
+    texts: Iterable<string>,
+    counts: Map<string, number> = new Map(),
+  ): Promise<Map<string, number>> {
+    for (const text of texts) {
+      if (counts.has(text)) continue;
+      counts.set(
+        text,
+        await this.tokenCache.count(this.tokenCacheKey, text, (t) =>
+          this.provider.countTokens(t),
+        ),
+      );
+    }
+    return counts;
+  }
+
+  /** Synchronous lookup over a pass's counts (the cache is only a fallback). */
+  private passLookup(
+    counts: ReadonlyMap<string, number>,
+  ): (text: string) => number {
+    const cacheLookup = this.tokenCache.createSyncLookup(this.tokenCacheKey);
+    return (text) => counts.get(text) ?? cacheLookup(text);
+  }
+
   private async primeForCompilation(
     harnessHeader: HarnessHeader,
     pendingInput?: readonly TextBlock[],
-  ): Promise<void> {
-    await this.tokenCache.prime(
-      this.tokenCacheKey,
+  ): Promise<ReadonlyMap<string, number>> {
+    return this.countForPass(
       collectCompilationCountTexts(
         this.currentState,
         harnessHeader,
         pendingInput,
       ),
-      (t) => this.provider.countTokens(t),
     );
   }
 
   private async primeForStage1Masking(
     maskableTurnClassifier?: MaskableTurnClassifier,
-  ): Promise<void> {
+  ): Promise<ReadonlyMap<string, number>> {
     const counts = collectStage1CountTexts(
       this.currentState,
       maskableTurnClassifier,
     );
-    if (counts === null) return;
+    if (counts === null) return new Map();
 
-    await this.tokenCache.prime(this.tokenCacheKey, counts.rawTexts, (t) =>
-      this.provider.countTokens(t),
-    );
+    const pass = await this.countForPass(counts.rawTexts);
+    if (counts.placeholderCount === 0) return pass;
 
-    if (counts.placeholderCount === 0) return;
-
-    await this.tokenCache.prime(
-      this.tokenCacheKey,
-      counts.placeholderTexts(
-        this.tokenCache.createSyncLookup(this.tokenCacheKey),
-      ),
-      (t) => this.provider.countTokens(t),
+    return this.countForPass(
+      counts.placeholderTexts(this.passLookup(pass)),
+      pass,
     );
   }
 
@@ -619,6 +640,7 @@ export class ContextSession<TWireRequest = unknown> {
     pendingInput: readonly TextBlock[] | undefined,
     now: number,
     acknowledgeColdCache: boolean,
+    counts: ReadonlyMap<string, number>,
   ): CompileProjectionResult {
     return compileProjection({
       state: this.currentState,
@@ -627,7 +649,7 @@ export class ContextSession<TWireRequest = unknown> {
       capabilities: this.provider.capabilities,
       modelId: this.provider.modelId,
       now,
-      countTokens: this.tokenCache.createSyncLookup(this.tokenCacheKey),
+      countTokens: this.passLookup(counts),
       acknowledgeColdCache,
     });
   }
@@ -642,12 +664,16 @@ export class ContextSession<TWireRequest = unknown> {
       const acknowledgeColdCache = options.acknowledgeColdCache ?? false;
       const autoCompact = options.autoCompact ?? true;
 
-      await this.primeForCompilation(harnessHeader, pendingInput);
+      const counts = await this.primeForCompilation(
+        harnessHeader,
+        pendingInput,
+      );
       let compiled = this.compileFromPrimedCache(
         harnessHeader,
         pendingInput,
         now,
         acknowledgeColdCache,
+        counts,
       );
 
       if (
@@ -738,12 +764,16 @@ export class ContextSession<TWireRequest = unknown> {
     });
     if (stage1.stage1MaskedCount > 0) {
       const now = this.clock.now();
-      await this.primeForCompilation(harnessHeader, pendingInput);
+      const counts = await this.primeForCompilation(
+        harnessHeader,
+        pendingInput,
+      );
       compiled = this.compileFromPrimedCache(
         harnessHeader,
         pendingInput,
         now,
         acknowledgeColdCache,
+        counts,
       );
     }
 
@@ -776,12 +806,16 @@ export class ContextSession<TWireRequest = unknown> {
       }
       if (stage2.stage2SpansCompacted > 0) {
         const now = this.clock.now();
-        await this.primeForCompilation(harnessHeader, pendingInput);
+        const counts = await this.primeForCompilation(
+          harnessHeader,
+          pendingInput,
+        );
         compiled = this.compileFromPrimedCache(
           harnessHeader,
           pendingInput,
           now,
           acknowledgeColdCache,
+          counts,
         );
       }
     }
@@ -1144,10 +1178,10 @@ export class ContextSession<TWireRequest = unknown> {
     const effectiveClassifier =
       options?.maskableTurnClassifier ?? this.maskableTurnClassifier;
     if (runStage1) {
-      await this.primeForStage1Masking(effectiveClassifier);
+      const counts = await this.primeForStage1Masking(effectiveClassifier);
       const maskPlan = planStage1MaskBatch({
         state: this.currentState,
-        countTokens: this.tokenCache.createSyncLookup(this.tokenCacheKey),
+        countTokens: this.passLookup(counts),
         idGenerator: this.idGenerator,
         now: this.clock.now(),
         ...(options?.exemptToolNames !== undefined
