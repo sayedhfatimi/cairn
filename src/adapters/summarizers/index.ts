@@ -26,6 +26,7 @@ import {
   stripTrailingSlash,
 } from "./http.js";
 import {
+  assertReplyNotTruncated,
   type LlmCompletionRequest,
   LlmSummarizer,
   type SummarizerBudgetOptions,
@@ -109,7 +110,8 @@ interface FetchSummarizerSpec<TResponse> {
 /**
  * An LlmSummarizer whose `complete` POSTs to a vendor API with `fetch` (resolved and the
  * base URL normalised when the summarizer is created) and returns the reply's text blocks
- * joined by newlines and trimmed.
+ * joined by newlines and trimmed, with the reply's stop reason. A reply cut off at the
+ * output limit throws ("<label> summarizer reply was truncated …").
  */
 function createFetchSummarizer<TResponse>(
   options: BaseFetchSummarizerOptions,
@@ -139,10 +141,19 @@ function createFetchSummarizer<TResponse>(
       const parsed = spec.parseResponse(body as TResponse, {
         turnId: asTurnId(SUMMARIZER_TURN_ID),
       });
-      return parsed.textBlocks
-        .map((b) => b.text)
-        .join("\n")
-        .trim();
+      assertReplyNotTruncated(
+        parsed.stopReason,
+        `${spec.providerLabel} summarizer`,
+      );
+      return {
+        text: parsed.textBlocks
+          .map((b) => b.text)
+          .join("\n")
+          .trim(),
+        ...(parsed.stopReason !== undefined
+          ? { stopReason: parsed.stopReason }
+          : {}),
+      };
     },
   });
 }

@@ -535,21 +535,38 @@ const CONSOLIDATE_INPUT: ConsolidationDraftInput = {
   taskStubs: SUMMARY_STUBS,
 };
 
+/** A rejected operation as `{ error: message }`, so the golden pins the error text too. */
+async function settled<T>(op: Promise<T>): Promise<T | { error: string }> {
+  try {
+    return await op;
+  } catch (err) {
+    return { error: (err as Error).message };
+  }
+}
+
 async function runAllOps(summarizer: SummarizationPort): Promise<unknown> {
   return {
-    compactSpan: await summarizer.compactSpan(COMPACT_INPUT),
-    compactSpanNoTarget: await summarizer.compactSpan({
-      turns: COMPACT_INPUT.turns,
-      turnIds: COMPACT_INPUT.turnIds,
-    }),
-    distillPin: await summarizer.distillPin(DISTILL_INPUT),
-    distillPinNoGuidance: await summarizer.distillPin({
-      sourceText: "Short source.",
-    }),
-    draftConsolidation: await summarizer.draftConsolidation(CONSOLIDATE_INPUT),
-    draftConsolidationPinsOnly: await summarizer.draftConsolidation({
-      activePins: SUMMARY_PINS,
-    }),
+    compactSpan: await settled(summarizer.compactSpan(COMPACT_INPUT)),
+    compactSpanNoTarget: await settled(
+      summarizer.compactSpan({
+        turns: COMPACT_INPUT.turns,
+        turnIds: COMPACT_INPUT.turnIds,
+      }),
+    ),
+    distillPin: await settled(summarizer.distillPin(DISTILL_INPUT)),
+    distillPinNoGuidance: await settled(
+      summarizer.distillPin({
+        sourceText: "Short source.",
+      }),
+    ),
+    draftConsolidation: await settled(
+      summarizer.draftConsolidation(CONSOLIDATE_INPUT),
+    ),
+    draftConsolidationPinsOnly: await settled(
+      summarizer.draftConsolidation({
+        activePins: SUMMARY_PINS,
+      }),
+    ),
   };
 }
 

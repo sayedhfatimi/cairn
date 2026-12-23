@@ -253,10 +253,10 @@
   ],
   "summarizer.llm.fallbacks": {
     "compactSpan": {
-      "summary": "[Compacted 3 turns (s-1, s-2, s-3)]"
+      "error": "Summarizer returned an empty compaction summary for 3 turns (s-1, s-2, s-3)."
     },
     "compactSpanNoTarget": {
-      "summary": "[Compacted 3 turns (s-1, s-2, s-3)]"
+      "error": "Summarizer returned an empty compaction summary for 3 turns (s-1, s-2, s-3)."
     },
     "distillPin": {
       "content": "After reviewing auth.ts, the JWT audience must be checkout-api. After reviewing auth.ts, the JWT audience must be checkout-api. After reviewing auth.ts, the JWT audience must be checkout-api. After reviewing auth.ts, the JWT audience must be checkout-api."
