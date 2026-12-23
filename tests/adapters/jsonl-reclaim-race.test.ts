@@ -592,3 +592,80 @@ describe("JsonlSessionStore append record vs a peer before our write (R3-08 revi
     ).toEqual(["hdr", 1, 2, 2]);
   });
 });
+
+describe("JsonlSessionStore lock budgets: readers wait less, writers keep the full budget", () => {
+  const PEER_LOCK = JSON.stringify({
+    pid: 1,
+    token: "writer-token",
+    createdAt: 1,
+  });
+
+  /** A session file plus a peer's fresh lock that is never released; counts lock attempts. */
+  async function heldLockDir(tail: string): Promise<{
+    dir: string;
+    attempts: () => number;
+  }> {
+    const dir = await real.mkdtemp(join(tmpdir(), "cairn-lock-budget-"));
+    tempDirs.push(dir);
+    const file = join(dir, "s.jsonl");
+    const lockPath = `${file}.lock`;
+    await real.writeFile(
+      file,
+      `${JSON.stringify({ cairnFormatVersion: 1, sessionId: "s" })}\n${JSON.stringify(fakeEvent(1))}\n${tail}`,
+      "utf8",
+    );
+    await real.writeFile(lockPath, PEER_LOCK, "utf8");
+    let count = 0;
+    hook = async (op, path, phase) => {
+      if (phase === "before" && op === "open:wx" && path === lockPath) {
+        count += 1;
+      }
+    };
+    return { dir, attempts: () => count };
+  }
+
+  test("appendEvents and saveSnapshot make lockMaxRetries + 1 attempts before timing out", async () => {
+    const { dir, attempts } = await heldLockDir("");
+    const store = new JsonlSessionStore({
+      directory: dir,
+      lockMaxRetries: 10,
+      lockRetryDelayMs: 1,
+    });
+    await expect(
+      store.appendEvents(asSessionId("s"), 1, [fakeEvent(2)]),
+    ).rejects.toThrow("Timed out acquiring JSONL advisory lock");
+    expect(attempts()).toBe(11);
+    await expect(
+      store.saveSnapshot({ sessionId: "s", seq: 1 } as never),
+    ).rejects.toThrow("Timed out acquiring JSONL advisory lock");
+    expect(attempts()).toBe(22);
+  });
+
+  test.each([
+    [0.5, 1],
+    [0, 1],
+    [-1, 0],
+    [-3, 0],
+  ])(
+    "a reader never makes more lock attempts than a writer (lockMaxRetries %p: %p)",
+    async (lockMaxRetries, expected) => {
+      const { dir, attempts } = await heldLockDir(
+        JSON.stringify(fakeEvent(2)).slice(0, 10),
+      );
+      const options = { directory: dir, lockMaxRetries, lockRetryDelayMs: 1 };
+      const reader = new JsonlSessionStore({
+        ...options,
+        recoverTruncatedTail: true,
+      });
+      expect(
+        (await reader.loadEvents(asSessionId("s"))).map((e) => e.seq),
+      ).toEqual([1]);
+      expect(attempts()).toBe(expected);
+      const writer = new JsonlSessionStore(options);
+      await expect(
+        writer.appendEvents(asSessionId("s"), 1, [fakeEvent(2)]),
+      ).rejects.toThrow("Timed out acquiring JSONL advisory lock");
+      expect(attempts()).toBe(expected * 2);
+    },
+  );
+});
