@@ -205,3 +205,44 @@ describe("Verification Criterion 2: Prefix-cache stability", () => {
     expect(task3Turn2.projection.prefixFingerprint).toBe(fpTask3);
   });
 });
+
+describe("R2-09: Zone 3 changes mid-task (spec property 2)", () => {
+  test("a mid-task addLesson rewrites Zone 3 once: an accepted, deliberate cache miss", async () => {
+    const clock = new ManualClock(1_000);
+    const session = await ContextSession.open({
+      sessionId: asSessionId("prefix-lesson"),
+      store: new InMemorySessionStore(),
+      provider: new MockProviderAdapter(),
+      summarizer: new DeterministicSummarizer(),
+      clock,
+      idGenerator: createSequentialIdGenerator(),
+    });
+    await session.recordTurn({
+      kind: "user_turn",
+      turnId: asTurnId("u1"),
+      content: [{ kind: "text", text: "working" }],
+      timestamp: clock.advance(10),
+    });
+    const before = await session.prepareRequest(HEADER);
+    await session.addLesson("The CI runner has no network access.");
+    const after = await session.prepareRequest(HEADER);
+    const later = await session.prepareRequest(HEADER);
+    if (
+      before.status !== "ready" ||
+      after.status !== "ready" ||
+      later.status !== "ready"
+    ) {
+      throw new Error("expected ready requests");
+    }
+    expect(after.projection.prefixFingerprint).not.toBe(
+      before.projection.prefixFingerprint,
+    );
+    expect(
+      after.projection.zone3Survivors?.activeLessons.map((l) => l.content),
+    ).toEqual(["The CI runner has no network access."]);
+    // One miss only: the next request reuses the new prefix.
+    expect(later.projection.prefixFingerprint).toBe(
+      after.projection.prefixFingerprint,
+    );
+  });
+});
