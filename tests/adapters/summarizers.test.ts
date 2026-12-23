@@ -506,3 +506,118 @@ describe("R3-10: fetch summarizers default to a finite timeout", () => {
     expect(seen).toEqual([undefined]);
   });
 });
+
+describe("R3-03: summarizers reject empty or truncated replies", () => {
+  const COMPACT = {
+    turns: [
+      {
+        kind: "user_turn" as const,
+        turnId: asTurnId("t1"),
+        content: [{ kind: "text" as const, text: "Audit auth.ts" }],
+        timestamp: 1,
+      },
+    ],
+    turnIds: [asTurnId("t1")],
+  };
+  const replying =
+    (body: unknown): FetchLike =>
+    async () => ({ ok: true, status: 200, json: async () => body });
+
+  test("a thinking-only Anthropic reply cut off at max_tokens fails compactSpan instead of committing a placeholder", async () => {
+    const s = createAnthropicSummarizer({
+      modelId: "claude-sonnet-5-5",
+      apiKey: "k",
+      fetch: replying({
+        stop_reason: "max_tokens",
+        content: [{ type: "thinking", thinking: "", signature: "SIG" }],
+      }),
+    });
+    await expect(s.compactSpan(COMPACT)).rejects.toThrow(
+      "Anthropic summarizer reply was truncated (stop reason max_tokens)",
+    );
+  });
+
+  test("a summary cut off at the output limit is rejected for every fetch factory", async () => {
+    const cases: readonly [string, LlmSummarizer][] = [
+      [
+        "Anthropic summarizer reply was truncated (stop reason max_tokens)",
+        createAnthropicSummarizer({
+          modelId: "m",
+          apiKey: "k",
+          fetch: replying({
+            stop_reason: "max_tokens",
+            content: [{ type: "text", text: "Audited auth.ts and the" }],
+          }),
+        }),
+      ],
+      [
+        "OpenAI Responses summarizer reply was truncated (stop reason incomplete)",
+        createOpenAIResponsesSummarizer({
+          modelId: "m",
+          apiKey: "k",
+          fetch: replying({
+            status: "incomplete",
+            output: [
+              {
+                type: "message",
+                content: [{ type: "output_text", text: "Audited auth.ts" }],
+              },
+            ],
+          }),
+        }),
+      ],
+      [
+        "OpenAI Chat summarizer reply was truncated (stop reason length)",
+        createOpenAIChatSummarizer({
+          modelId: "m",
+          fetch: replying({
+            choices: [
+              {
+                finish_reason: "length",
+                message: { content: "Audited auth.ts" },
+              },
+            ],
+          }),
+        }),
+      ],
+      [
+        "Gemini summarizer reply was truncated (stop reason MAX_TOKENS)",
+        createGeminiSummarizer({
+          modelId: "m",
+          apiKey: "k",
+          fetch: replying({
+            candidates: [
+              {
+                finishReason: "MAX_TOKENS",
+                content: { parts: [{ text: "Audited auth.ts" }] },
+              },
+            ],
+          }),
+        }),
+      ],
+    ];
+    for (const [message, s] of cases) {
+      await expect(s.compactSpan(COMPACT)).rejects.toThrow(message);
+      await expect(s.distillPin({ sourceText: "src" })).rejects.toThrow(
+        message,
+      );
+    }
+  });
+
+  test("a custom complete may return the stop reason; empty compaction output throws", async () => {
+    const truncated = new LlmSummarizer({
+      complete: async () => ({ text: "partial", stopReason: "length" }),
+    });
+    await expect(truncated.compactSpan(COMPACT)).rejects.toThrow(
+      "Summarizer reply was truncated (stop reason length)",
+    );
+    const empty = new LlmSummarizer({ complete: async () => "  " });
+    await expect(empty.compactSpan(COMPACT)).rejects.toThrow(
+      "Summarizer returned an empty compaction summary",
+    );
+    const fine = new LlmSummarizer({
+      complete: async () => ({ text: " ok ", stopReason: "end_turn" }),
+    });
+    expect((await fine.compactSpan(COMPACT)).summary).toBe("ok");
+  });
+});

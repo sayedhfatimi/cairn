@@ -46,7 +46,43 @@ export interface LlmCompletionRequest {
   readonly maxTokens: number;
 }
 
-export type LlmCompleteFn = (request: LlmCompletionRequest) => Promise<string>;
+/**
+ * Runs one completion. Return the reply text, or the text with the provider's stop reason
+ * so a reply cut off at the output limit is rejected rather than accepted as complete
+ * (recognised truncation reasons: `max_tokens`, `model_context_window_exceeded`, `length`,
+ * `incomplete`, `MAX_TOKENS`).
+ */
+export type LlmCompleteFn = (
+  request: LlmCompletionRequest,
+) => Promise<string | { readonly text: string; readonly stopReason?: string }>;
+
+/**
+ * Stop reasons meaning the reply hit an output or context limit: Anthropic (`max_tokens`,
+ * `model_context_window_exceeded`), OpenAI Chat (`length`), OpenAI Responses (`incomplete`)
+ * and Gemini (`MAX_TOKENS`).
+ */
+const TRUNCATED_STOP_REASONS: ReadonlySet<string> = new Set([
+  "max_tokens",
+  "model_context_window_exceeded",
+  "length",
+  "incomplete",
+  "MAX_TOKENS",
+]);
+
+/**
+ * Throws when `stopReason` says the reply was cut off. `label` prefixes the message
+ * (e.g. "Anthropic summarizer"); the default is "Summarizer".
+ */
+export function assertReplyNotTruncated(
+  stopReason: string | undefined,
+  label = "Summarizer",
+): void {
+  if (stopReason !== undefined && TRUNCATED_STOP_REASONS.has(stopReason)) {
+    throw new Error(
+      `${label} reply was truncated (stop reason ${stopReason}); raise the output budget or use a model that spends fewer tokens thinking.`,
+    );
+  }
+}
 
 /** Output-token and input-size budgets shared by every LLM-backed summarizer. */
 export interface SummarizerBudgetOptions {
@@ -119,6 +155,16 @@ export class LlmSummarizer implements SummarizationPort {
     this.maxTurnChars = options.maxTurnChars ?? DEFAULT_MAX_TURN_CHARS;
   }
 
+  /** Runs `complete` and returns the reply text, throwing when it was truncated. */
+  private async completeText(request: LlmCompletionRequest): Promise<string> {
+    const reply = await this.complete(request);
+    if (typeof reply === "string") {
+      return reply;
+    }
+    assertReplyNotTruncated(reply.stopReason);
+    return reply.text;
+  }
+
   async compactSpan(input: CompactSpanInput): Promise<CompactSpanResult> {
     const formatted = input.turns
       .map((t) => formatTurnForSummary(t, this.maxTurnChars))
@@ -131,7 +177,7 @@ export class LlmSummarizer implements SummarizationPort {
           )
         : this.maxCompactOutputTokens;
 
-    const raw = await this.complete({
+    const raw = await this.completeText({
       systemPrompt: COMPACT_SYSTEM_PROMPT,
       userPrompt: [
         `Summarize the following ${input.turns.length} turns (${input.turnIds.join(", ")}) in <= ${targetTokens} tokens:`,
@@ -142,16 +188,18 @@ export class LlmSummarizer implements SummarizationPort {
     });
 
     const summary = stripOuterCodeFences(raw);
-    return {
-      summary:
-        summary.length > 0
-          ? summary
-          : `[Compacted ${input.turnIds.length} turns (${input.turnIds.join(", ")})]`,
-    };
+    if (summary.length === 0) {
+      // An empty summary would replace working material with nothing: fail so the
+      // compaction is skipped and the turns stay in place.
+      throw new Error(
+        `Summarizer returned an empty compaction summary for ${input.turnIds.length} turns (${input.turnIds.join(", ")}).`,
+      );
+    }
+    return { summary };
   }
 
   async distillPin(input: DistillPinInput): Promise<DistillPinResult> {
-    const raw = await this.complete({
+    const raw = await this.completeText({
       systemPrompt: DISTILL_SYSTEM_PROMPT,
       userPrompt: [
         ...(input.guidance !== undefined && input.guidance.trim().length > 0
@@ -186,7 +234,7 @@ export class LlmSummarizer implements SummarizationPort {
       (s) => `- ${s.stubId} (${s.outcome}): ${s.summaryLine}`,
     );
 
-    const raw = await this.complete({
+    const raw = await this.completeText({
       systemPrompt: CONSOLIDATE_SYSTEM_PROMPT,
       userPrompt: [
         "Active Pins:",
