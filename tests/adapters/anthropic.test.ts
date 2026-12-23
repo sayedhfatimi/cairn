@@ -796,3 +796,232 @@ describe("R3-01 review: thinking is replayed for every round newer than the last
     expect(signatures(shared.serialize(projection(history)))).toEqual([]);
   });
 });
+
+describe("R3-01 review 2: a round never gets back thinking an earlier request dropped", () => {
+  type Wire = ReturnType<AnthropicMessagesAdapter["serialize"]>;
+  type Entry = Record<string, unknown>;
+
+  const user = (id: string, text = id): Entry => ({
+    kind: "turn_group",
+    turnId: asTurnId(id),
+    turnGroup: {
+      kind: "user_turn",
+      turnId: asTurnId(id),
+      content: [{ kind: "text", text }],
+      timestamp: 1,
+    },
+  });
+  const assistant = (id: string): Entry => ({
+    kind: "turn_group",
+    turnId: asTurnId(id),
+    turnGroup: {
+      kind: "assistant_turn",
+      turnId: asTurnId(id),
+      content: [{ kind: "text", text: id }],
+      timestamp: 1,
+    },
+  });
+  const projection = (entries: readonly Entry[], plan = "P") =>
+    ({
+      schemaVersion: 1,
+      zone1Header: HEADER,
+      zone2LivingPlan: { revision: 1, content: plan },
+      zone3Survivors: null,
+      primaryCacheBreakpoint: { afterZone: 2 },
+      zone4WorkingMaterial: entries,
+      prefixFingerprint: "sha256:r3-01-review-2",
+    }) as never;
+
+  /** A tool round; with `think`, its reply carried one thinking block `S<n>`. */
+  function round(n: number, think = true, result = `result ${n}`): Entry {
+    const parsed = parseAnthropicResponse(
+      {
+        stop_reason: "tool_use",
+        content: [
+          ...(think
+            ? [{ type: "thinking", thinking: "", signature: `S${n}` }]
+            : []),
+          { type: "tool_use", id: `c${n}`, name: "read_file", input: {} },
+        ],
+      },
+      { turnId: asTurnId(`x${n}`), timestamp: 2 },
+    );
+    return {
+      kind: "turn_group",
+      turnId: asTurnId(`x${n}`),
+      turnGroup: parsed.toToolExchange([
+        {
+          kind: "tool_result",
+          toolCallId: asToolCallId(`c${n}`),
+          content: result,
+        },
+      ]),
+    };
+  }
+
+  const signatures = (request: Wire): string[] =>
+    request.messages.flatMap((m) =>
+      m.content.flatMap((b) =>
+        b.type === "thinking" ? [(b as { signature: string }).signature] : [],
+      ),
+    );
+
+  test("a shorter request in between (another session's first turn) does not reset what was dropped", () => {
+    const adapter = new AnthropicMessagesAdapter({ modelId: "m" });
+    const u1 = user("u1", "Audit the repo");
+    adapter.serialize(projection([u1]));
+    adapter.serialize(projection([u1, round(1)]));
+    adapter.serialize(projection([u1, round(1), round(2)]));
+    adapter.serialize(projection([u1, round(1), round(2), round(3)]));
+    const masked = adapter.serialize(
+      projection([u1, round(1), round(2, true, "[masked]"), round(3)]),
+    );
+    expect(signatures(masked)).toEqual(["S1", "S2"]);
+    adapter.serialize(projection([u1])); // same harness, same first prompt
+    const next = adapter.serialize(
+      projection([
+        u1,
+        round(1),
+        round(2, true, "[masked]"),
+        round(3),
+        round(4),
+      ]),
+    );
+    expect(signatures(next)).toEqual(["S1", "S2", "S4"]);
+  });
+
+  test("history first sent on a fresh instance keeps its early rounds without thinking", () => {
+    const adapter = new AnthropicMessagesAdapter({ modelId: "m" });
+    const u1 = user("u1", "Audit the repo");
+    expect(
+      signatures(adapter.serialize(projection([u1, round(1), round(2)]))),
+    ).toEqual([]);
+    expect(
+      signatures(
+        adapter.serialize(projection([u1, round(1), round(2), round(3)])),
+      ),
+    ).toEqual(["S3"]);
+    adapter.serialize(projection([u1]));
+    expect(
+      signatures(
+        adapter.serialize(
+          projection([u1, round(1), round(2), round(3), round(4)]),
+        ),
+      ),
+    ).toEqual(["S3", "S4"]);
+  });
+
+  test("fuzz: every thinking block is sent only after the exact prefix that produced it", () => {
+    type Msg = Wire["messages"][number];
+    const strip = (m: Msg): string =>
+      JSON.stringify(
+        {
+          role: m.role,
+          content: m.content.filter((b) => b.type !== "thinking"),
+        },
+        (k, v) => (k === "cache_control" ? undefined : v),
+      );
+    const headOf = (r: Wire): string =>
+      JSON.stringify([r.system, r.tools], (k, v) =>
+        k === "cache_control" ? undefined : v,
+      );
+    const thinkingSeq = (msgs: readonly Msg[]): string[] =>
+      msgs.flatMap((m) =>
+        m.content.flatMap((b) =>
+          b.type === "thinking" ? [(b as { signature: string }).signature] : [],
+        ),
+      );
+
+    let seed = 7;
+    const rnd = (): number => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed / 2_147_483_648;
+    };
+    let invalid = 0;
+    let checked = 0;
+    for (let run = 0; run < 200; run += 1) {
+      const adapter = new AnthropicMessagesAdapter({ modelId: "m" });
+      const entries: Entry[] = [user("u0")];
+      let plan = "P";
+      let n = 0;
+      // Where each signature was produced: the request's head, messages and thinking.
+      const produced = new Map<
+        string,
+        { head: string; before: string[]; chain: string[] }
+      >();
+      for (let step = 0; step < 25; step += 1) {
+        const request = adapter.serialize(projection(entries, plan)) as Wire;
+        request.messages.forEach((m, i) => {
+          for (const b of m.content) {
+            if (b.type !== "thinking") continue;
+            checked += 1;
+            const origin = produced.get((b as { signature: string }).signature);
+            const before = request.messages.slice(0, i);
+            const chain = thinkingSeq(before);
+            const prefixOk =
+              origin !== undefined &&
+              origin.head === headOf(request) &&
+              JSON.stringify(before.map(strip)) ===
+                JSON.stringify(origin.before);
+            // Earlier blocks may be a dropped leading run, never a gap in the middle.
+            const chainOk =
+              origin !== undefined &&
+              JSON.stringify(
+                origin.chain.slice(origin.chain.length - chain.length),
+              ) === JSON.stringify(chain);
+            if (!prefixOk || !chainOk) invalid += 1;
+          }
+        });
+        const r = rnd();
+        if (r < 0.55) {
+          n += 1;
+          const think = rnd() < 0.7;
+          if (think) {
+            produced.set(`S${n}`, {
+              head: headOf(request),
+              before: request.messages.map(strip),
+              chain: thinkingSeq(request.messages),
+            });
+          }
+          entries.push(round(n, think, `r${n}`));
+        } else if (r < 0.65) {
+          entries.push(assistant(`a${step}`), user(`u${step}`));
+        } else if (r < 0.75) {
+          // Mask an earlier round's result (its thinking metadata stays).
+          const idx = entries.findIndex(
+            (e, k) =>
+              k > 0 &&
+              (e.turnGroup as { kind?: string } | undefined)?.kind ===
+                "tool_exchange" &&
+              rnd() < 0.3,
+          );
+          const target = entries[idx];
+          if (idx > 0 && target !== undefined) {
+            const group = target.turnGroup as {
+              toolResults: readonly Record<string, unknown>[];
+            };
+            entries[idx] = {
+              ...target,
+              turnGroup: {
+                ...group,
+                toolResults: group.toolResults.map((x) => ({
+                  ...x,
+                  content: "[masked]",
+                })),
+              },
+            };
+          }
+        } else if (r < 0.8) {
+          plan = `${plan}!`;
+        } else if (r < 0.9) {
+          // Another session on the same adapter serialises its first turn.
+          adapter.serialize(projection(entries.slice(0, 1), plan));
+        } else {
+          entries.push(user(`v${step}`));
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(500);
+    expect(invalid).toBe(0);
+  });
+});

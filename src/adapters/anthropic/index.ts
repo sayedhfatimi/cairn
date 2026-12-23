@@ -768,11 +768,21 @@ export class AnthropicMessagesAdapter
       sentWithThinking.add(index);
     }
 
-    this.previousRequest = {
-      head,
-      messageKeys,
-      withThinking: sentWithThinking,
-    };
+    // A strict prefix of the previous request (a rollback, or another session's shorter
+    // history on a shared adapter) does not replace it: the longer request stays the
+    // reference, so a round it sent without thinking never counts as new afterwards.
+    const strictPrefix =
+      previous !== undefined &&
+      previous.head === head &&
+      firstDifference === messageKeys.length &&
+      messageKeys.length < previous.messageKeys.length;
+    if (!strictPrefix) {
+      this.previousRequest = {
+        head,
+        messageKeys,
+        withThinking: sentWithThinking,
+      };
+    }
     return out;
   }
 
