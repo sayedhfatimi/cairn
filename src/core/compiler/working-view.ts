@@ -64,7 +64,10 @@ export interface Stage1Masks {
   readonly userTurnMasks: ReadonlyMap<TurnId, MaskTarget>;
 }
 
-/** Collects the Stage-1 mask targets of `taskId`'s batches, in batch order. */
+/**
+ * Collects the Stage-1 mask targets of `taskId`'s batches, in batch order, skipping
+ * targets on withdrawn turns.
+ */
 export function collectStage1Masks(
   state: CanonicalSessionState,
   taskId: TaskId,
@@ -74,6 +77,7 @@ export function collectStage1Masks(
   for (const batch of state.maskBatches) {
     if (batch.taskId !== taskId) continue;
     for (const target of batch.targets) {
+      if (isWithdrawnTurn(state, target.turnId)) continue;
       if (target.targetKind === "user_turn") {
         userTurnMasks.set(target.turnId, target);
         continue;
@@ -88,6 +92,14 @@ export function collectStage1Masks(
     }
   }
   return { toolMasks, userTurnMasks };
+}
+
+/** True when `turnId` was recorded and later withdrawn (`TurnsWithdrawn`). */
+export function isWithdrawnTurn(
+  state: CanonicalSessionState,
+  turnId: TurnId,
+): boolean {
+  return state.turns.get(turnId)?.withdrawn === true;
 }
 
 /** True when `toolCallId`'s output in `turnId` already carries a Stage-1 mask. */

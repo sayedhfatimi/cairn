@@ -1077,8 +1077,37 @@ export class ContextSession<TWireRequest = unknown> {
     return this.enqueue(() => this.withdrawTurnsUnlocked(ids));
   }
 
-  private async withdrawTurnsUnlocked(_turnIds: unknown): Promise<void> {
-    throw new InvariantViolationError("withdrawTurns is not implemented yet.");
+  /** `turnIds` is the session's own copy (see `withdrawTurns`). */
+  private async withdrawTurnsUnlocked(turnIds: unknown): Promise<void> {
+    assertIdList(turnIds, "turnIds");
+    const ids = turnIds as readonly TurnId[];
+    if (ids.length === 0) {
+      throw new InvariantViolationError(
+        "turnIds must list at least one turn id.",
+      );
+    }
+    const seen = new Set<TurnId>();
+    for (const id of ids) {
+      if (seen.has(id)) {
+        throw new InvariantViolationError(
+          `turnIds lists "${id}" more than once.`,
+        );
+      }
+      seen.add(id);
+    }
+    const taskId = this.currentState.activeTaskId;
+    if (taskId === null) {
+      throw new InvariantViolationError(
+        "Cannot withdraw turns: no task is active.",
+      );
+    }
+    const event: CanonicalEvent = {
+      ...this.nextEventBase(),
+      type: "TurnsWithdrawn",
+      taskId,
+      turnIds: ids,
+    };
+    await this.commitEventsUnlocked([event]);
   }
 
   async pin(params: PinParams): Promise<PinId> {
