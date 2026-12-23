@@ -14,6 +14,10 @@ import { runIdSequenceScript } from "./__fixtures__/id-sequence-script.js";
  * byte, against a fixture written by the base code (`54a93c4`, cairn 0.9.0).
  * One deliberate change since: cairn 0.9.3 made `supersedePin` keep the caller's
  * `provenance.excerptRange`, so the script's `PinSuperseded` event now carries it.
+ * Another since (owner, 2026-12-23, review R2-03): automatic Stage 2 now runs only when it
+ * can bring Zone 4 under `compactionThreshold`, so the script uses a threshold of 300 and
+ * longer tool-exchange preambles to keep both automatic Stage-2 passes below (seq 15,
+ * 33–34); only those texts and the threshold changed in the fixtures.
  *
  * Set `CAIRN_UPDATE_ID_SEQUENCE=1` to rewrite the fixture (only for a deliberate behaviour
  * change; then run `biome format --write` on it so only the changed lines differ).

@@ -40,7 +40,10 @@ function toolExchange(n: number, body: string) {
   return {
     kind: "tool_exchange" as const,
     turnId: asTurnId(`x-${n}`),
-    assistantPreamble: [{ kind: "text" as const, text: `Reading ${n}` }],
+    assistantPreamble: [
+      // Long enough that automatic Stage 2 can bring Zone 4 under the threshold.
+      { kind: "text" as const, text: `Reading ${n}. ${"Notes. ".repeat(40)}` },
+    ],
     toolUses: [
       {
         kind: "tool_use" as const,
@@ -115,7 +118,7 @@ export async function runIdSequenceScript(): Promise<IdSequenceRun> {
       maskRecencyTurns: 1,
       minMaskTargetTokens: 10,
       minReclaimTokens: 10,
-      compactionThreshold: 50,
+      compactionThreshold: 300,
       compactionKeepRecentTurns: 1,
       zone4NudgeThreshold: 10,
     },

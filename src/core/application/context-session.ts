@@ -40,6 +40,7 @@ import {
   planStage1MaskBatch,
   type Stage1MaskSkipReason,
 } from "../compiler/masking.js";
+import { renderTurnGroupText } from "../compiler/render.js";
 import {
   resolveSourceTaskId,
   SESSION_SOURCE_TASK_ID,
@@ -858,9 +859,12 @@ export class ContextSession<TWireRequest = unknown> {
       );
     }
 
+    // Threshold-only relief runs Stage 2 only when it can get Zone 4 under the threshold;
+    // an overflowing request compacts whatever it can.
     const stillNeedsStage2 =
       (this.needsThresholdRelief(compiled) &&
-        stage1.stage1SkipReason !== "cache_write_unamortized") ||
+        stage1.stage1SkipReason !== "cache_write_unamortized" &&
+        (await this.stage2CanReachThreshold(compiled))) ||
       isWorkingMaterialOverflow(compiled);
 
     if (stillNeedsStage2) {
@@ -904,16 +908,38 @@ export class ContextSession<TWireRequest = unknown> {
 
   /**
    * Threshold relief is due when Zone 4's recorded working material passes
-   * `compactionThreshold`; pending input is left out because relief can't compact it, so
-   * a large message sent as pending input doesn't compact earlier turns. Zone 4 still
-   * counts entries relief keeps (in-place pins, the most recent turns), so once such a
-   * message is recorded as a turn, relief runs even if it can't get under the threshold.
+   * `compactionThreshold`; pending input is left out because relief can't compact it.
+   * Stage 2 then runs only if it can get under the threshold (`stage2CanReachThreshold`),
+   * so a large message, pending or recorded, never compacts the small turns before it.
    */
   private needsThresholdRelief(compiled: CompileProjectionResult): boolean {
     return (
       compiled.status === "ready" &&
       compiled.telemetry.zoneTokens.zone4WorkingMaterial >
         this.currentState.budget.compactionThreshold
+    );
+  }
+
+  /**
+   * True when summarising every span Stage 2 would compact gets Zone 4's working material
+   * under `compactionThreshold` (the best case: the summaries themselves cost a little).
+   * Entries Stage 2 keeps (in-place pins, the most recent turns, pinned turns, restored
+   * spans) count in full.
+   */
+  private async stage2CanReachThreshold(
+    compiled: CompileProjectionResult,
+  ): Promise<boolean> {
+    const spanTexts = planStage2CompactionSpans(this.currentState).flatMap(
+      (span) => span.turns.map(renderTurnGroupText),
+    );
+    const counts = await this.countForPass(spanTexts);
+    const compactable = spanTexts.reduce(
+      (sum, text) => sum + (counts.get(text) ?? 0),
+      0,
+    );
+    return (
+      compiled.telemetry.zoneTokens.zone4WorkingMaterial - compactable <
+      this.currentState.budget.compactionThreshold
     );
   }
 
