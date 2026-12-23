@@ -9,6 +9,9 @@ import { runIdSequenceScript } from "./__fixtures__/id-sequence-script.js";
  * order), and the events the cold-cache resumed copy appends (its telemetry, the turns of
  * its continuation and their `MaskBatchApplied`). Fixtures written by the base code (`54a93c4`, cairn 0.9.0).
  *
+ * One deliberate change since (owner, 2026-12-23, review R2-03): the script's threshold and
+ * tool-exchange preambles grew (see id-sequence.test.ts), which changes only those texts.
+ *
  * Set `CAIRN_UPDATE_ID_SEQUENCE_GUARDS=1` to rewrite the fixtures (only ever against the base).
  */
 const UPDATE = process.env.CAIRN_UPDATE_ID_SEQUENCE_GUARDS === "1";

@@ -261,6 +261,55 @@ describe("R2-03: relief runs only when compaction can help", () => {
     expect(session.state.maskBatches).toHaveLength(0);
   });
 
+  test("Stage 2 is skipped when compacting every eligible span still leaves Zone 4 over the threshold", async () => {
+    const { session, clock, summarizer } = await proseSession({
+      compactionThreshold: 1_000,
+    });
+    // Three short turns, then one huge recent turn Stage 2 keeps (compactionKeepRecentTurns: 1).
+    await recordProse(session, clock, 3, 20);
+    await session.recordTurn({
+      kind: "assistant_turn",
+      turnId: asTurnId("big"),
+      content: [{ kind: "text", text: "B".repeat(8_000) }],
+      timestamp: clock.advance(10),
+    });
+    const prepared = await session.prepareRequest(HEADER);
+    expect(prepared.status).toBe("ready");
+    expect(summarizer.calls.filter((c) => c.op === "compactSpan")).toEqual([]);
+  });
+
+  test("a large paste recorded as a turn does not compact the small turns before it either", async () => {
+    const clock = new ManualClock(1_000);
+    const summarizer = new DeterministicSummarizer();
+    const session = await ContextSession.open({
+      sessionId: asSessionId("sess-paste-recorded"),
+      store: new InMemorySessionStore(),
+      provider: new MockProviderAdapter({ maxContextWindow: 200_000 }),
+      summarizer,
+      clock,
+      idGenerator: createSequentialIdGenerator(),
+    });
+    const short = ["Use bun, not npm.", "OK, bun it is.", "Run the tests."];
+    for (const [i, text] of short.entries()) {
+      await session.recordTurn({
+        kind: i % 2 === 0 ? "user_turn" : "assistant_turn",
+        turnId: asTurnId(`s${i}`),
+        content: [{ kind: "text", text }],
+        timestamp: clock.advance(10),
+      });
+    }
+    await session.recordTurn({
+      kind: "user_turn",
+      turnId: asTurnId("paste"),
+      content: [{ kind: "text", text: "L".repeat(225_000) }],
+      timestamp: clock.advance(10),
+    });
+    const prepared = await session.prepareRequest(HEADER);
+    expect(prepared.status).toBe("ready");
+    expect(summarizer.calls.filter((c) => c.op === "compactSpan")).toEqual([]);
+    expect(session.state.compactions).toHaveLength(0);
+  });
+
   test("Stage 2 still runs when compacting the eligible spans gets Zone 4 under the threshold", async () => {
     const { session, clock, summarizer } = await proseSession({
       compactionThreshold: 1_000,
