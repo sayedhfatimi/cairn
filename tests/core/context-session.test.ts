@@ -785,9 +785,9 @@ describe("R2-06: a PlanMirror write is best-effort after the commit", () => {
     await session.updatePlan("Plan 2", "scope grew");
     const proposalId = await session.proposePlanUpdate("Plan 3", "approved");
     await session.approveProposal(proposalId);
-    // Three revisions, plus a retry of the failed one at the start of each later
-    // operation (updatePlan, proposePlanUpdate, approveProposal).
-    expect(mirror.writes).toBe(6);
+    // Three revisions, plus retries of the failed one before later operations
+    // (updatePlan, proposePlanUpdate; approveProposal falls in the backoff gap).
+    expect(mirror.writes).toBe(5);
 
     const events = await store.loadEvents(asSessionId("sess-mirror-fail"));
     const planEvents = events.filter((e) => e.type === "PlanUpdated");
@@ -1206,45 +1206,56 @@ describe("R2-06: a failed PlanMirror write is retried on the next operation", ()
     return { session, clock };
   }
 
-  test("the next operation writes the committed plan; the failure is reported once", async () => {
+  async function op(session: ContextSession, clock: ManualClock, id: string) {
+    await session.recordTurn({
+      kind: "user_turn",
+      turnId: asTurnId(id),
+      content: [{ kind: "text", text: "op" }],
+      timestamp: clock.advance(10),
+    });
+  }
+  const failures = (r: { readonly advisories: readonly { kind: string }[] }) =>
+    r.advisories.filter((a) => a.kind === "PlanMirrorWriteFailedAdvisory")
+      .length;
+
+  test("the next operation writes the committed plan, and a resolved failure is not reported", async () => {
     const mirror = new FlakyMirror(1);
     const { session, clock } = await openWithMirror(mirror);
     await session.updatePlan("Plan 1", "start");
     expect(mirror.written).toEqual([]);
-    await session.recordTurn({
-      kind: "user_turn",
-      turnId: asTurnId("u1"),
-      content: [{ kind: "text", text: "next op" }],
-      timestamp: clock.advance(10),
-    });
+    await op(session, clock, "u1");
     expect(mirror.written).toEqual([1]);
-    const prepared = await session.prepareRequest(HEADER);
-    expect(
-      prepared.advisories.filter(
-        (a) => a.kind === "PlanMirrorWriteFailedAdvisory",
-      ),
-    ).toHaveLength(1);
+    expect(failures(await session.prepareRequest(HEADER))).toBe(0);
   });
 
-  test("a mirror that keeps failing is retried each operation but reported once", async () => {
-    const mirror = new FlakyMirror(100);
+  test("a failure still unresolved at the next prepareRequest is reported once", async () => {
+    const mirror = new FlakyMirror(2);
+    const { session } = await openWithMirror(mirror);
+    await session.updatePlan("Plan 1", "start");
+    // The retry at the start of this prepareRequest fails too.
+    expect(failures(await session.prepareRequest(HEADER))).toBe(1);
+    expect(failures(await session.prepareRequest(HEADER))).toBe(0);
+  });
+
+  test("a mirror that keeps failing is retried with doubling gaps and reported once", async () => {
+    const mirror = new FlakyMirror(1_000);
     const { session, clock } = await openWithMirror(mirror);
     await session.updatePlan("Plan 1", "start");
-    for (let i = 1; i <= 2; i += 1) {
-      await session.recordTurn({
-        kind: "user_turn",
-        turnId: asTurnId(`u${i}`),
-        content: [{ kind: "text", text: "op" }],
-        timestamp: clock.advance(10),
-      });
+    for (let i = 1; i <= 15; i += 1) {
+      await op(session, clock, `u${i}`);
     }
-    expect(mirror.attempts).toBe(3);
-    const first = await session.prepareRequest(HEADER);
-    const second = await session.prepareRequest(HEADER);
-    const count = (r: typeof first) =>
-      r.advisories.filter((a) => a.kind === "PlanMirrorWriteFailedAdvisory")
-        .length;
-    expect([count(first), count(second)]).toEqual([1, 0]);
+    // 1 write + retries before operations 1, 3, 7 and 15 (gaps 1, 2, 4, 8).
     expect(mirror.attempts).toBe(5);
+    expect(failures(await session.prepareRequest(HEADER))).toBe(1);
+  });
+
+  test("a new revision is written at once and resets the retry gap", async () => {
+    const mirror = new FlakyMirror(1_000);
+    const { session, clock } = await openWithMirror(mirror);
+    await session.updatePlan("Plan 1", "start");
+    await op(session, clock, "u1"); // retry, fails
+    mirror.failuresLeft = 0;
+    await session.updatePlan("Plan 2", "next"); // gap: no retry first, then write rev 2
+    expect(mirror.written).toEqual([2]);
   });
 });

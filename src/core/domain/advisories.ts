@@ -93,8 +93,8 @@ export interface CompactionFailedAdvisory {
 /**
  * A committed Living Plan revision the `PlanMirror` failed to write (open, `updatePlan`
  * or a plan approval). The operation itself succeeded; this is reported once per
- * revision, with the next `prepareRequest` result, and the write is retried at the start
- * of each later session operation until it succeeds.
+ * revision, with the next `prepareRequest` result unless a retry has written it by then.
+ * The write is retried before later operations (the next, then with doubling gaps).
  */
 export interface PlanMirrorWriteFailedAdvisory {
   readonly kind: "PlanMirrorWriteFailedAdvisory";

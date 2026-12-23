@@ -296,6 +296,10 @@ interface SharedSessionCore {
   pendingAdvisories: RequestAdvisory[];
   /** Living Plan revision whose PlanMirror write failed and is retried, if any. */
   mirrorFailedRevision: number | null;
+  /** Operations between mirror retries (doubles after each failed retry). */
+  mirrorRetryGap: number;
+  /** Operations left before the next mirror retry. */
+  mirrorRetryIn: number;
 }
 
 export class ContextSession<TWireRequest = unknown> {
@@ -373,6 +377,8 @@ export class ContextSession<TWireRequest = unknown> {
       lastSnapshotSeq,
       pendingAdvisories: [],
       mirrorFailedRevision: null,
+      mirrorRetryGap: 1,
+      mirrorRetryIn: 0,
     };
   }
 
@@ -523,35 +529,52 @@ export class ContextSession<TWireRequest = unknown> {
 
   /**
    * Writes the committed Living Plan to the PlanMirror, if any. Best-effort: the plan is
-   * already committed, so a failed write is reported once, with the next
-   * `prepareRequest` (`PlanMirrorWriteFailedAdvisory`), and retried at the start of each
-   * later operation until it succeeds, instead of rejecting the operation.
+   * already committed, so a failed write never rejects the operation. It is reported
+   * once per revision (`PlanMirrorWriteFailedAdvisory`, with the next `prepareRequest`,
+   * unless a retry succeeds first) and retried before later operations: the next one,
+   * then with doubling gaps (1, 2, 4, … operations) while it keeps failing.
    */
   private async mirrorPlanUnlocked(): Promise<void> {
     const plan = this.currentState.livingPlan;
     if (this.planMirror === undefined || plan === null) {
       return;
     }
+    const core = this.core;
     try {
       await this.planMirror.write(plan);
-      this.core.mirrorFailedRevision = null;
     } catch (error) {
-      if (this.core.mirrorFailedRevision !== plan.revision) {
+      if (core.mirrorFailedRevision === plan.revision) {
+        core.mirrorRetryGap *= 2; // a retry failed: back off
+      } else {
         const reason = error instanceof Error ? error.message : String(error);
-        this.core.pendingAdvisories.push({
+        core.pendingAdvisories.push({
           kind: "PlanMirrorWriteFailedAdvisory",
           revision: plan.revision,
           error: reason,
-          message: `Living Plan revision ${plan.revision} is committed but was not written to the PlanMirror (${reason}). It is retried with each later operation.`,
+          message: `Living Plan revision ${plan.revision} is committed but was not written to the PlanMirror (${reason}). The write is retried with later operations.`,
         });
+        core.mirrorRetryGap = 1;
       }
-      this.core.mirrorFailedRevision = plan.revision;
+      core.mirrorFailedRevision = plan.revision;
+      core.mirrorRetryIn = core.mirrorRetryGap;
+      return;
     }
+    // Written: earlier failures are resolved, so they are no longer reported.
+    core.mirrorFailedRevision = null;
+    core.pendingAdvisories = core.pendingAdvisories.filter(
+      (a) =>
+        a.kind !== "PlanMirrorWriteFailedAdvisory" ||
+        a.revision > plan.revision,
+    );
   }
 
-  /** Retries a failed PlanMirror write (the latest committed plan), if one is pending. */
+  /** Retries a failed PlanMirror write (the latest committed plan) when it is due. */
   private async retryMirrorUnlocked(): Promise<void> {
-    if (this.core.mirrorFailedRevision !== null) {
+    if (this.core.mirrorFailedRevision === null) {
+      return;
+    }
+    this.core.mirrorRetryIn -= 1;
+    if (this.core.mirrorRetryIn <= 0) {
       await this.mirrorPlanUnlocked();
     }
   }
