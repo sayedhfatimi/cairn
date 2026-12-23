@@ -1,5 +1,9 @@
 import { deepClone } from "../domain/clone.js";
 import type { HandoffBundle } from "../domain/entities.js";
+import {
+  assertPinKind,
+  assertStubArchiveRef,
+} from "../domain/entry-validation.js";
 import { InvariantViolationError } from "../domain/errors.js";
 import type {
   HandoffIngestedEvent,
@@ -138,6 +142,19 @@ function assertValidHandoffBundle(bundle: HandoffBundle): void {
     throw new InvariantViolationError(
       "HandoffBundle must contain activePins, activeLessons, and taskStubs arrays.",
     );
+  }
+  for (const pin of bundle.activePins) {
+    assertPinKind(pin.kind, "HandoffBundle pin kind");
+  }
+  for (const stub of bundle.taskStubs) {
+    if (!Array.isArray(stub.archiveRefs)) {
+      throw new InvariantViolationError(
+        "HandoffBundle taskStubs must each contain an archiveRefs array.",
+      );
+    }
+    for (const ref of stub.archiveRefs) {
+      assertStubArchiveRef(ref);
+    }
   }
 }
 
