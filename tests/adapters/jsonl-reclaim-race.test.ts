@@ -39,12 +39,15 @@ mock.module("node:fs/promises", () => ({
     hooked("rename", args[0], () => real.rename(...args)),
   unlink: (...args: Parameters<typeof real.unlink>) =>
     hooked("unlink", args[0], () => real.unlink(...args)),
+  appendFile: (...args: Parameters<typeof real.appendFile>) =>
+    hooked("appendFile", args[0], () => real.appendFile(...args)),
+  open: (...args: Parameters<typeof real.open>) =>
+    hooked(`open:${String(args[1])}`, args[0], () => real.open(...args)),
 }));
 
 const { JsonlSessionStore } = await import("../../src/adapters/jsonl/index.js");
-const { asSessionId, InvariantViolationError } = await import(
-  "../../src/core/index.js"
-);
+const { asSessionId, ConcurrencyConflictError, InvariantViolationError } =
+  await import("../../src/core/index.js");
 
 const tempDirs: string[] = [];
 const OLD = new Date(Date.now() - 3_600_000);
@@ -417,5 +420,32 @@ describe("JsonlSessionStore loadEvents against an in-flight append (tracker B14)
       ]);
     }
     expect(await real.readFile(lockPath, "utf8")).toBe(PEER_LOCK);
+  });
+});
+
+describe("JsonlSessionStore append record vs a peer during a stall (R3-08 review)", () => {
+  test("a peer's append landing between our write and our stat is never hidden by the remembered count", async () => {
+    const dir = await real.mkdtemp(join(tmpdir(), "cairn-append-stall-"));
+    tempDirs.push(dir);
+    const file = join(dir, "s.jsonl");
+    const store = new JsonlSessionStore({ directory: dir });
+    await store.appendEvents(asSessionId("s"), 0, [fakeEvent(1)]);
+    // While our second append is between its write and its stat (a stall of lockStaleMs
+    // or more), a peer reclaims the lock and appends event 3.
+    let fired = false;
+    hook = async (op, path, phase) => {
+      if (op === "appendFile" && path === file && phase === "after" && !fired) {
+        fired = true;
+        await real.appendFile(file, `${JSON.stringify(fakeEvent(3))}\n`);
+      }
+    };
+    await store.appendEvents(asSessionId("s"), 1, [fakeEvent(2)]);
+    hook = undefined;
+    await expect(
+      store.appendEvents(asSessionId("s"), 2, [fakeEvent(3)]),
+    ).rejects.toThrow(ConcurrencyConflictError);
+    expect(
+      (await store.loadEvents(asSessionId("s"))).map((e) => e.seq),
+    ).toEqual([1, 2, 3]);
   });
 });
