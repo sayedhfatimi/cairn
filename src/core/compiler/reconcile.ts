@@ -36,7 +36,8 @@ export interface ReconcileCandidate {
 /**
  * How the candidates relate to the recorded turns:
  * - `"matched"`: every compared recorded turn matched, in order; candidates from
- *   `matched` on (if any) are new and may be recorded.
+ *   `matched` on (if any) are new and may be recorded, except a last candidate that is
+ *   an unanswered tool call (see `reconcileRecordedTurns`), which is not recorded yet.
  * - `"shorter"`: every candidate matched and recorded turns are left over. Nothing new
  *   to record; the host does nothing (a cleared revert matches again later).
  * - `"diverged"`: the candidate at `divergedAt` differs from the recorded turn at the
@@ -95,7 +96,10 @@ function isUnansweredToolExchange(group: AtomicTurnGroup): boolean {
  * - A last candidate that is a tool exchange with an unanswered tool use (a tool call
  *   whose result has not arrived) is "not yet recorded": it is left out of the
  *   comparison, so it is never a divergence (an earlier unanswered exchange is compared
- *   as usual).
+ *   as usual). The caller must not record it either: it is still counted in
+ *   `candidates`, so "record from `matched` on" stops before it. A revert whose new tail
+ *   is such a call therefore reports `"shorter"` (or `"matched"`) until the result
+ *   arrives, and diverges then.
  *
  * Outcomes (see `ReconcileOutcome`): the first mismatching position gives `"diverged"`
  * (`matched` = `divergedAt` = that position, `withdrawable` = the compared recorded ids
