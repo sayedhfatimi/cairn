@@ -11,6 +11,27 @@ import { canonicalStringify } from "./canonical-json.js";
 // exact strings and `compileProjection` counts tokens over them, so their bytes are part
 // of the KV-cache prefix.
 
+/** Line breaks `toSingleLine` collapses: `\r\n`, `\n`, `\r`, U+2028, U+2029. */
+const LINE_BREAK_RUN = /[\r\n\u2028\u2029]+/g;
+
+/**
+ * `text` on one line: each run of line breaks (`\r\n`, `\n`, `\r`, U+2028 LINE SEPARATOR,
+ * U+2029 PARAGRAPH SEPARATOR) becomes one space, and the ends are trimmed. Core renders
+ * model-written text through it (every task stub line, model-authored pin content) so a
+ * newline in it can't forge another line in the zones, such as a human-authority pin.
+ */
+export function toSingleLine(text: string): string {
+  return text.replace(LINE_BREAK_RUN, " ").trim();
+}
+
+/** Pin content as rendered: model-authored content on one line, human content as written. */
+function renderedPinContent(
+  content: string,
+  authority: Pin["authority"],
+): string {
+  return authority === "model_autonomous" ? toSingleLine(content) : content;
+}
+
 /** Zone 1 text: system prompt, standing rules, canonical JSON of the tool definitions. */
 export function renderZone1Text(header: HarnessHeader): string {
   const parts: string[] = [header.systemPrompt];
@@ -32,7 +53,7 @@ export function renderZone2Text(plan: Zone2LivingPlan): string {
 
 export function renderPinLine(pin: Pin): string {
   const authorityTag = pin.authority === "model_autonomous" ? ", MODEL" : "";
-  return `[Pin ${pin.pinId} (${pin.kind}${authorityTag})]: ${pin.content}`;
+  return `[Pin ${pin.pinId} (${pin.kind}${authorityTag})]: ${renderedPinContent(pin.content, pin.authority)}`;
 }
 
 export function renderLessonLine(lesson: Lesson): string {
@@ -42,7 +63,7 @@ export function renderLessonLine(lesson: Lesson): string {
 export function renderStubLine(stub: TaskStub): string {
   const refs = stub.archiveRefs.join(", ");
   const authorityTag = stub.authority === "model_autonomous" ? ", MODEL" : "";
-  return `[Task Stub ${stub.stubId} (${stub.outcome}${authorityTag})]: ${stub.summaryLine} (archive: ${refs})`;
+  return `[Task Stub ${stub.stubId} (${stub.outcome}${authorityTag})]: ${toSingleLine(stub.summaryLine)} (archive: ${refs})`;
 }
 
 export function renderTurnGroupText(group: AtomicTurnGroup): string {
@@ -77,7 +98,7 @@ export function renderWorkingEntryText(entry: WorkingMaterialEntry): string {
     case "in_place_pin": {
       const authorityTag =
         entry.authority === "model_autonomous" ? ", MODEL" : "";
-      return `[Pinned (${entry.pinKind}${authorityTag}) ${entry.pinId}]: ${entry.content}`;
+      return `[Pinned (${entry.pinKind}${authorityTag}) ${entry.pinId}]: ${renderedPinContent(entry.content, entry.authority)}`;
     }
     case "provisional_proposal":
       return `${entry.marker} [${entry.proposalKind} ${entry.proposalId}]: ${entry.content}`;
