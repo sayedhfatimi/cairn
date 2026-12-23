@@ -593,7 +593,7 @@ describe("JsonlSessionStore append record vs a peer before our write (R3-08 revi
   });
 });
 
-describe("JsonlSessionStore lock budgets: readers wait less, writers keep the full budget", () => {
+describe("JsonlSessionStore lock budgets: a reader waits no longer than a writer (shorter for larger budgets), writers keep the full budget", () => {
   const PEER_LOCK = JSON.stringify({
     pid: 1,
     token: "writer-token",
@@ -642,13 +642,14 @@ describe("JsonlSessionStore lock budgets: readers wait less, writers keep the fu
   });
 
   test.each([
-    [0.5, 1],
-    [0, 1],
-    [-1, 0],
-    [-3, 0],
+    [0.5, 1, 1],
+    [0, 1, 1],
+    [-1, 0, 0],
+    [-3, 0, 0],
+    [2, 2, 3],
   ])(
-    "a reader never makes more lock attempts than a writer (lockMaxRetries %p: %p)",
-    async (lockMaxRetries, expected) => {
+    "a reader never makes more lock attempts than a writer (lockMaxRetries %p: reader %p, writer %p)",
+    async (lockMaxRetries, readerAttempts, writerAttempts) => {
       const { dir, attempts } = await heldLockDir(
         JSON.stringify(fakeEvent(2)).slice(0, 10),
       );
@@ -660,12 +661,12 @@ describe("JsonlSessionStore lock budgets: readers wait less, writers keep the fu
       expect(
         (await reader.loadEvents(asSessionId("s"))).map((e) => e.seq),
       ).toEqual([1]);
-      expect(attempts()).toBe(expected);
+      expect(attempts()).toBe(readerAttempts);
       const writer = new JsonlSessionStore(options);
       await expect(
         writer.appendEvents(asSessionId("s"), 1, [fakeEvent(2)]),
       ).rejects.toThrow("Timed out acquiring JSONL advisory lock");
-      expect(attempts()).toBe(expected * 2);
+      expect(attempts()).toBe(readerAttempts + writerAttempts);
     },
   );
 });

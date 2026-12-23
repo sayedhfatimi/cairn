@@ -48,8 +48,9 @@ export interface JsonlSessionStoreOptions {
   readonly recoverTruncatedTail?: boolean;
   /**
    * Maximum retries waiting for an advisory `.lock` file before failing (default 50). A
-   * `loadEvents` read that must wait for the lock gets a shorter budget; if the lock is
-   * still held then, the read judges its unlocked text instead (never a lock timeout).
+   * `loadEvents` read that must wait for the lock gets a budget no longer than a writer's
+   * (shorter for larger values); if the lock is still held then, the read judges its
+   * unlocked text instead (never a lock timeout).
    */
   readonly lockMaxRetries?: number;
   /** Delay between lock acquisition retries in ms (default 10). */
