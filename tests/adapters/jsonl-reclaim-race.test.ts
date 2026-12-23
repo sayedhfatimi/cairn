@@ -482,3 +482,35 @@ describe("JsonlSessionStore abandoned guard: only ENOENT counts as removed (R3-0
     });
   }
 });
+
+describe("JsonlSessionStore append record vs a peer before our write (R3-08 review 2)", () => {
+  test("a peer's append between the count check and our write is never hidden by the remembered count", async () => {
+    const dir = await real.mkdtemp(join(tmpdir(), "cairn-append-early-peer-"));
+    tempDirs.push(dir);
+    const file = join(dir, "s.jsonl");
+    const store = new JsonlSessionStore({ directory: dir });
+    await store.appendEvents(asSessionId("s"), 0, [fakeEvent(1)]);
+    // The first stat of the next append checks the remembered count; right after it, a
+    // peer (that reclaimed the lock during a stall) appends.
+    let stats = 0;
+    hook = async (op, path, phase) => {
+      if (op === "stat" && path === file && phase === "before") {
+        stats += 1;
+        if (stats === 2) {
+          await real.appendFile(file, `${JSON.stringify(fakeEvent(2))}\n`);
+        }
+      }
+    };
+    await store.appendEvents(asSessionId("s"), 1, [fakeEvent(2)]);
+    hook = undefined;
+    await expect(
+      store.appendEvents(asSessionId("s"), 2, [fakeEvent(3)]),
+    ).rejects.toThrow(ConcurrencyConflictError);
+    expect(
+      (await real.readFile(file, "utf8"))
+        .trim()
+        .split("\n")
+        .map((l) => (JSON.parse(l) as { seq?: number }).seq ?? "hdr"),
+    ).toEqual(["hdr", 1, 2, 2]);
+  });
+});
