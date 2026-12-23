@@ -83,11 +83,9 @@ export function planApprovedArtifact(
     if (edits?.editedPinKind !== undefined) {
       assertPinKind(edits.editedPinKind, "editedPinKind");
     }
-    const placement =
-      state.activeTaskId !== null &&
-      proposal.createdTaskId === state.activeTaskId
-        ? "in-place"
-        : "consolidated";
+    // In place under the active task, also for an earlier task's proposal approved late,
+    // so the Zone 1–3 prefix does not change mid-task; consolidated with no active task.
+    const placement = state.activeTaskId !== null ? "in-place" : "consolidated";
     return {
       kind: "pin",
       pinId: asPinId(idGenerator.next("pin")),
