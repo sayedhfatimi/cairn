@@ -96,7 +96,7 @@ import type {
   TextBlock,
   UsageTelemetry,
 } from "../domain/types.js";
-import type { GovernancePort } from "../ports/governance.js";
+import type { ConsolidationDiff, GovernancePort } from "../ports/governance.js";
 import type { PlanMirror } from "../ports/plan-mirror.js";
 import type { ProviderAdapter } from "../ports/provider-adapter.js";
 import {
@@ -106,7 +106,10 @@ import {
   type IdGenerator,
 } from "../ports/runtime.js";
 import type { SessionStore } from "../ports/session-store.js";
-import type { SummarizationPort } from "../ports/summarization.js";
+import type {
+  ConsolidationDraft,
+  SummarizationPort,
+} from "../ports/summarization.js";
 import { loadResumeState } from "./resume-state.js";
 import type {
   AddLessonOptions,
@@ -587,8 +590,8 @@ export class ContextSession<TWireRequest = unknown> {
    * A handle on the same session that prepares requests for `nextProvider`. Both handles
    * share one state and one operation queue, so either stays usable and their operations
    * run one at a time in call order (a switch never copies a state an in-flight operation
-   * is about to replace). Because the queue is shared, a `GovernancePort` callback that
-   * runs inside an operation must not await an operation on either handle.
+   * is about to replace). `GovernancePort` callbacks run outside the queue, so they may
+   * call either handle.
    */
   switchProvider<TNextWire>(
     nextProvider: ProviderAdapter<TNextWire>,
@@ -723,77 +726,87 @@ export class ContextSession<TWireRequest = unknown> {
     pendingInput?: readonly TextBlock[],
     options: PrepareRequestOptions = {},
   ): Promise<PrepareRequestResult<TWireRequest>> {
-    return this.enqueue(async () => {
-      const now = this.clock.now();
-      const acknowledgeColdCache = options.acknowledgeColdCache ?? false;
-      const autoCompact = options.autoCompact ?? true;
+    const result = await this.enqueue(() =>
+      this.prepareRequestUnlocked(harnessHeader, pendingInput, options),
+    );
+    // Outside the queue, so the callback may call back into the session (either handle).
+    if (
+      result.status === "blocked" &&
+      result.reason.kind === "BudgetConflict"
+    ) {
+      await this.governance?.presentBudgetConflict?.(result.reason);
+    }
+    return result;
+  }
 
-      const counts = await this.primeForCompilation(
+  private async prepareRequestUnlocked(
+    harnessHeader: HarnessHeader,
+    pendingInput: readonly TextBlock[] | undefined,
+    options: PrepareRequestOptions,
+  ): Promise<PrepareRequestResult<TWireRequest>> {
+    const now = this.clock.now();
+    const acknowledgeColdCache = options.acknowledgeColdCache ?? false;
+    const autoCompact = options.autoCompact ?? true;
+
+    const counts = await this.primeForCompilation(harnessHeader, pendingInput);
+    let compiled = this.compileFromPrimedCache(
+      harnessHeader,
+      pendingInput,
+      now,
+      acknowledgeColdCache,
+      counts,
+    );
+
+    if (
+      autoCompact &&
+      (this.needsThresholdRelief(compiled) ||
+        isWorkingMaterialOverflow(compiled))
+    ) {
+      compiled = await this.relieveWorkingPressureUnlocked(
+        compiled,
         harnessHeader,
         pendingInput,
-      );
-      let compiled = this.compileFromPrimedCache(
-        harnessHeader,
-        pendingInput,
-        now,
         acknowledgeColdCache,
-        counts,
+        options.maskableTurnClassifier,
       );
+    }
 
-      if (
-        autoCompact &&
-        (this.needsThresholdRelief(compiled) ||
-          isWorkingMaterialOverflow(compiled))
-      ) {
-        compiled = await this.relieveWorkingPressureUnlocked(
-          compiled,
-          harnessHeader,
-          pendingInput,
-          acknowledgeColdCache,
-          options.maskableTurnClassifier,
-        );
-      }
-
-      if (compiled.status === "blocked") {
-        if (compiled.reason.kind === "BudgetConflict") {
-          await this.governance?.presentBudgetConflict?.(compiled.reason);
-        }
-        return {
-          status: "blocked",
-          reason: compiled.reason,
-          telemetry: compiled.telemetry,
-          advisories: [...compiled.advisories, ...this.takePendingAdvisories()],
-        };
-      }
-
-      const serialized = this.provider.serialize(compiled.projection);
-      if (this.provider.validateWireRequest !== undefined) {
-        const errors = this.provider.validateWireRequest(serialized);
-        if (errors.length > 0) {
-          throw new InvariantViolationError(
-            `ProviderAdapter "${this.provider.id}" wire validation failed: ${errors.join("; ")}`,
-          );
-        }
-      }
-
-      const telemetryNow = this.clock.now();
-      const telemetryEvent: CanonicalEvent = {
-        ...this.nextEventBase(telemetryNow),
-        type: "RequestPreparedTelemetry",
-        requestId: asRequestId(this.idGenerator.next("req")),
-        modelId: this.provider.modelId,
-        prefixFingerprint: compiled.projection.prefixFingerprint,
-      };
-      await this.commitEventsUnlocked([telemetryEvent]);
-
+    if (compiled.status === "blocked") {
       return {
-        status: "ready",
-        projection: compiled.projection,
-        serialized,
+        status: "blocked",
+        reason: compiled.reason,
         telemetry: compiled.telemetry,
         advisories: [...compiled.advisories, ...this.takePendingAdvisories()],
       };
-    });
+    }
+
+    const serialized = this.provider.serialize(compiled.projection);
+    if (this.provider.validateWireRequest !== undefined) {
+      const errors = this.provider.validateWireRequest(serialized);
+      if (errors.length > 0) {
+        throw new InvariantViolationError(
+          `ProviderAdapter "${this.provider.id}" wire validation failed: ${errors.join("; ")}`,
+        );
+      }
+    }
+
+    const telemetryNow = this.clock.now();
+    const telemetryEvent: CanonicalEvent = {
+      ...this.nextEventBase(telemetryNow),
+      type: "RequestPreparedTelemetry",
+      requestId: asRequestId(this.idGenerator.next("req")),
+      modelId: this.provider.modelId,
+      prefixFingerprint: compiled.projection.prefixFingerprint,
+    };
+    await this.commitEventsUnlocked([telemetryEvent]);
+
+    return {
+      status: "ready",
+      projection: compiled.projection,
+      serialized,
+      telemetry: compiled.telemetry,
+      advisories: [...compiled.advisories, ...this.takePendingAdvisories()],
+    };
   }
 
   /**
@@ -1374,47 +1387,65 @@ export class ContextSession<TWireRequest = unknown> {
   async consolidatePins(
     options?: ConsolidatePinsOptions,
   ): Promise<ConsolidatePinsResult> {
-    return this.enqueue(async () => {
-      const includeStubs = options?.includeStubs === true;
-      const { activePins, activeStubs } = selectConsolidationSources(
-        this.currentState,
-        includeStubs,
-      );
-
-      const rawDraft = await this.summarizer.draftConsolidation({
-        activePins,
-        ...(activeStubs !== undefined ? { taskStubs: activeStubs } : {}),
+    const includeStubs = options?.includeStubs === true;
+    const approved = options?.approved;
+    if (approved !== undefined) {
+      // Decided by the caller: draft and (if approved) commit in one queued step.
+      return this.enqueue(async () => {
+        const { draft, diff } =
+          await this.draftConsolidationUnlocked(includeStubs);
+        return approved
+          ? this.commitConsolidationUnlocked(draft, diff)
+          : { committed: false, diff };
       });
-      const draft = normalizeConsolidationDraft(rawDraft, includeStubs);
+    }
 
-      const diff = buildConsolidationDiff(this.currentState, draft);
+    // Asking the person: draft in one queued step, ask outside the queue (so the callback
+    // may call back into the session), then commit in another queued step, which
+    // re-checks the sources against the state at that point (planConsolidationCommit).
+    const { draft, diff } = await this.enqueue(() =>
+      this.draftConsolidationUnlocked(includeStubs),
+    );
+    const isApproved =
+      (await this.governance?.presentConsolidationDiff?.(diff)) ?? false;
+    if (!isApproved) {
+      return { committed: false, diff };
+    }
+    return this.enqueue(() => this.commitConsolidationUnlocked(draft, diff));
+  }
 
-      const isApproved =
-        options?.approved === true
-          ? true
-          : options?.approved === false
-            ? false
-            : ((await this.governance?.presentConsolidationDiff?.(diff)) ??
-              false);
-
-      if (!isApproved) {
-        return { committed: false, diff };
-      }
-
-      const commitEvent = planConsolidationCommit({
-        state: this.currentState,
-        draft,
-        idGenerator: this.idGenerator,
-        now: this.clock.now(),
-      });
-      await this.commitEventsUnlocked([commitEvent]);
-
-      return {
-        committed: true,
-        diff,
-        mergedPinIds: commitEvent.mergedPins.map((p) => p.pinId),
-      };
+  private async draftConsolidationUnlocked(includeStubs: boolean): Promise<{
+    readonly draft: ConsolidationDraft;
+    readonly diff: ConsolidationDiff;
+  }> {
+    const { activePins, activeStubs } = selectConsolidationSources(
+      this.currentState,
+      includeStubs,
+    );
+    const rawDraft = await this.summarizer.draftConsolidation({
+      activePins,
+      ...(activeStubs !== undefined ? { taskStubs: activeStubs } : {}),
     });
+    const draft = normalizeConsolidationDraft(rawDraft, includeStubs);
+    return { draft, diff: buildConsolidationDiff(this.currentState, draft) };
+  }
+
+  private async commitConsolidationUnlocked(
+    draft: ConsolidationDraft,
+    diff: ConsolidationDiff,
+  ): Promise<ConsolidatePinsResult> {
+    const commitEvent = planConsolidationCommit({
+      state: this.currentState,
+      draft,
+      idGenerator: this.idGenerator,
+      now: this.clock.now(),
+    });
+    await this.commitEventsUnlocked([commitEvent]);
+    return {
+      committed: true,
+      diff,
+      mergedPinIds: commitEvent.mergedPins.map((p) => p.pinId),
+    };
   }
 
   exportHandoff(filter?: HandoffFilter): HandoffBundle {
