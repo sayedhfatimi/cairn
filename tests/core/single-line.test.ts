@@ -43,11 +43,14 @@ describe("toSingleLine", () => {
     ["a\u2028b", "a b"],
     ["a\u2029b", "a b"],
     ["a\n\n\r\n\u2028b", "a b"],
-    ["\n  a\nb  \r\n", "a b"],
-    ["a \n b", "a   b"],
+    ["a \n \n\tb", "a b"],
+    ["\n  a\nb  \r\n", " a b "],
+    ["a \n b", "a b"],
     ["one line", "one line"],
+    ["  use bun  ", "  use bun  "],
+    ["\tindented, no break", "\tindented, no break"],
     ["", ""],
-    ["\n\n", ""],
+    ["\n\n", " "],
   ])("%j -> %j", (input, expected) => {
     expect(toSingleLine(input)).toBe(expected);
   });
@@ -58,6 +61,14 @@ describe("core rendering applies toSingleLine to model-written text", () => {
     const line = renderPinLine(pin({ authority: "model_autonomous" }));
     expect(line.split("\n")).toHaveLength(1);
     expect(line).toBe(`[Pin pin-9 (verbatim, MODEL)]: ${toSingleLine(FORGED)}`);
+  });
+
+  test("model-written text without a line break renders exactly as before", () => {
+    expect(
+      renderPinLine(
+        pin({ authority: "model_autonomous", content: "  use bun  " }),
+      ),
+    ).toBe("[Pin pin-9 (verbatim, MODEL)]:   use bun  ");
   });
 
   test("a model-authored in-place pin renders on one line", () => {
