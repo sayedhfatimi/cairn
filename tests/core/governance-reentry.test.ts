@@ -168,28 +168,23 @@ describe("R2-05: a throwing presentBudgetConflict keeps pending advisories", () 
 });
 
 describe("R2-05 (review L2): overlapping consolidatePins calls", () => {
-  test("two overlapping calls whose callbacks both approve: the second drafts after the first commits", async () => {
-    const drafts: string[][] = [];
+  async function twoPinSession(
+    governance: GovernancePort,
+    onDraft?: (ids: string[]) => readonly string[],
+  ) {
     const summarizer = new DeterministicSummarizer({
       onDraftConsolidation: (input) => {
         const ids = input.activePins.map((p) => p.pinId as string);
-        drafts.push(ids);
         return {
           mergedPins: [
             {
               content: input.activePins.map((p) => p.content).join(" + "),
-              mergedFrom: input.activePins.map((p) => p.pinId),
+              mergedFrom: (onDraft?.(ids) ?? ids) as never,
             },
           ],
         };
       },
     });
-    const governance: GovernancePort = {
-      presentConsolidationDiff: async () => {
-        await new Promise((wake) => setTimeout(wake, 5));
-        return true;
-      },
-    };
     const session = await ContextSession.open({
       sessionId: asSessionId("sess-overlap"),
       store: new InMemorySessionStore(),
@@ -202,18 +197,54 @@ describe("R2-05 (review L2): overlapping consolidatePins calls", () => {
     await session.pin({ kind: "verbatim", content: "A" });
     await session.pin({ kind: "verbatim", content: "B" });
     await session.closeTask({ outcome: "completed" });
+    return session;
+  }
 
-    const [first, second] = await Promise.all([
+  test("both callbacks approve: the first commits, the second fails with StaleConsolidationError", async () => {
+    const session = await twoPinSession({
+      presentConsolidationDiff: async () => {
+        await new Promise((wake) => setTimeout(wake, 5));
+        return true;
+      },
+    });
+    const [first, second] = await Promise.allSettled([
       session.consolidatePins(),
       session.consolidatePins(),
     ]);
-    expect(first.committed).toBe(true);
-    expect(second.committed).toBe(true);
-    // The second draft saw only the pin the first one merged into.
-    expect(drafts[1]).toEqual([...(first.mergedPinIds ?? [])]);
-    const active = [...session.state.pins.values()].filter(
-      (p) => p.status === "active",
+    expect(first.status === "fulfilled" && first.value.committed).toBe(true);
+    expect(second.status).toBe("rejected");
+    const reason = second.status === "rejected" ? second.reason : undefined;
+    expect(reason).toBeInstanceOf(StaleConsolidationError);
+    expect(reason).not.toBeInstanceOf(InvariantViolationError);
+    // Nothing of the second merge was committed.
+    expect(
+      [...session.state.pins.values()].filter((p) => p.status === "active"),
+    ).toHaveLength(1);
+  });
+
+  test("an unanswered approval prompt does not block a later approved: true call", async () => {
+    const session = await twoPinSession({
+      presentConsolidationDiff: () => new Promise<boolean>(() => undefined),
+    });
+    void session.consolidatePins();
+    const result = await withinMs(session.consolidatePins({ approved: true }));
+    expect(result === "hung" ? "hung" : result.committed).toBe(true);
+  });
+
+  test("an id the summarizer invented is an InvariantViolationError, not a stale approval", async () => {
+    const session = await twoPinSession(
+      { presentConsolidationDiff: async () => true },
+      (ids) => [...ids, "pin-ghost"],
     );
-    expect(active.map((p) => p.pinId)).toEqual(second.mergedPinIds as never);
+    const outcome = await session.consolidatePins().catch((e: unknown) => e);
+    expect(outcome).toBeInstanceOf(InvariantViolationError);
+  });
+
+  test("options are read as passed, not as mutated while the call waits", async () => {
+    const session = await twoPinSession({});
+    const options = { approved: false };
+    const pending = session.consolidatePins(options);
+    options.approved = true;
+    expect((await pending).committed).toBe(false);
   });
 });

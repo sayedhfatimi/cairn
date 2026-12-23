@@ -293,8 +293,6 @@ interface SharedSessionCore {
   lastSnapshotSeq: number;
   /** Failures to report with the next `prepareRequest` result. */
   pendingAdvisories: RequestAdvisory[];
-  /** Serialises `consolidatePins` calls end to end (draft, approval, commit). */
-  consolidationQueue: Promise<void>;
 }
 
 export class ContextSession<TWireRequest = unknown> {
@@ -367,7 +365,6 @@ export class ContextSession<TWireRequest = unknown> {
       opQueue: Promise.resolve(),
       lastSnapshotSeq,
       pendingAdvisories: [],
-      consolidationQueue: Promise.resolve(),
     };
   }
 
@@ -1445,23 +1442,7 @@ export class ContextSession<TWireRequest = unknown> {
   async consolidatePins(
     options?: ConsolidatePinsOptions,
   ): Promise<ConsolidatePinsResult> {
-    // One consolidation at a time, end to end: a second call drafts over the state the
-    // first one committed instead of over the same pins. (So a presentConsolidationDiff
-    // callback must not await consolidatePins itself.)
-    const run = this.core.consolidationQueue.then(
-      () => this.consolidatePinsSerialized(options),
-      () => this.consolidatePinsSerialized(options),
-    );
-    this.core.consolidationQueue = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    return run;
-  }
-
-  private async consolidatePinsSerialized(
-    options: ConsolidatePinsOptions | undefined,
-  ): Promise<ConsolidatePinsResult> {
+    // Read at the call (the call may wait in the queue).
     const includeStubs = options?.includeStubs === true;
     const approved = options?.approved;
     if (approved !== undefined) {
@@ -1476,8 +1457,10 @@ export class ContextSession<TWireRequest = unknown> {
     }
 
     // Asking the person: draft in one queued step, ask outside the queue (so the callback
-    // may call back into the session), then commit in another queued step, which first
-    // checks the draft still fits (StaleConsolidationError if not).
+    // may call back into the session, and an unanswered prompt blocks nothing else), then
+    // commit in another queued step. If the drafted sources changed meanwhile (another
+    // operation, or an overlapping consolidatePins that committed first), the commit
+    // rejects with StaleConsolidationError and commits nothing.
     const { draft, diff } = await this.enqueue(() =>
       this.draftConsolidationUnlocked(includeStubs),
     );
@@ -1487,7 +1470,7 @@ export class ContextSession<TWireRequest = unknown> {
       return { committed: false, diff };
     }
     return this.enqueue(() => {
-      this.assertConsolidationDraftCurrent(draft);
+      this.assertConsolidationDraftCurrent(diff);
       return this.commitConsolidationUnlocked(draft, diff);
     });
   }
@@ -1509,25 +1492,28 @@ export class ContextSession<TWireRequest = unknown> {
   }
 
   /**
-   * Throws `StaleConsolidationError` when a source pin or a stub to roll up is no longer
-   * what the draft was made from (the state changed while the person decided).
+   * Throws `StaleConsolidationError` when a source pin or stub that was valid when the
+   * draft was made (`diff.beforePins` / `diff.beforeStubs`) no longer is: the state
+   * changed while the person decided. An id that was never valid (a summarizer error)
+   * is left to `planConsolidationCommit`, which rejects it as an invariant violation.
    */
-  private assertConsolidationDraftCurrent(draft: ConsolidationDraft): void {
-    const stalePinIds = [
-      ...new Set(draft.mergedPins.flatMap((m) => m.mergedFrom)),
-    ].filter((pinId) => {
-      const pin = this.currentState.pins.get(pinId);
-      return (
-        pin === undefined ||
-        pin.status !== "active" ||
-        pin.placement !== "consolidated"
-      );
-    });
-    const staleStubIds = [
-      ...new Set(draft.rangeStub?.rolledUpStubIds ?? []),
-    ].filter(
-      (stubId) => this.currentState.stubs.get(stubId)?.status !== "active",
-    );
+  private assertConsolidationDraftCurrent(diff: ConsolidationDiff): void {
+    const stalePinIds = diff.beforePins
+      .filter((before) => {
+        const pin = this.currentState.pins.get(before.pinId);
+        return (
+          pin === undefined ||
+          pin.status !== "active" ||
+          pin.placement !== "consolidated"
+        );
+      })
+      .map((pin) => pin.pinId);
+    const staleStubIds = diff.beforeStubs
+      .filter(
+        (before) =>
+          this.currentState.stubs.get(before.stubId)?.status !== "active",
+      )
+      .map((stub) => stub.stubId);
     if (stalePinIds.length > 0 || staleStubIds.length > 0) {
       throw new StaleConsolidationError({ stalePinIds, staleStubIds });
     }

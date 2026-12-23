@@ -46,10 +46,9 @@ export type ColdCacheAction = "proceed" | "prune_task" | "compact" | "cancel";
  * session (for example `updateBudget` or `unpin`). `presentBudgetConflict` runs after the
  * blocked result is final and its outcome is not read; re-run `prepareRequest` after
  * fixing the budget. After `presentConsolidationDiff` approves, the merge is committed in
- * a new step that first checks its source pins and stubs: if they changed meanwhile,
+ * a new step that first checks its source pins and stubs: if they changed meanwhile
+ * (including through an overlapping `consolidatePins` that committed first),
  * `consolidatePins` rejects with `StaleConsolidationError` and commits nothing.
- * `consolidatePins` calls run one at a time, so this callback must not await
- * `consolidatePins` itself.
  */
 export interface GovernancePort {
   /**
