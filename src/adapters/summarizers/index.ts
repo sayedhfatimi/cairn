@@ -78,6 +78,12 @@ export interface OpenAIChatSummarizerOptions
   extends BaseFetchSummarizerOptions {
   /** Optional for local OpenAI-compatible servers (Ollama, vLLM, LM Studio). */
   readonly apiKey?: string;
+  /**
+   * Request field carrying the output budget. Defaults to `"max_completion_tokens"`, which
+   * OpenAI requires for reasoning models (o-series, gpt-5 family) and accepts for every
+   * other model; set `"max_tokens"` for an OpenAI-compatible server that only knows that.
+   */
+  readonly maxTokensParameter?: "max_completion_tokens" | "max_tokens";
 }
 
 export interface GeminiSummarizerOptions extends BaseFetchSummarizerOptions {
@@ -241,7 +247,8 @@ export function createOpenAIChatSummarizer(
         headers,
         body: {
           model: options.modelId,
-          max_tokens: req.maxTokens,
+          [options.maxTokensParameter ?? "max_completion_tokens"]:
+            req.maxTokens,
           messages: [
             { role: "system", content: req.systemPrompt },
             { role: "user", content: req.userPrompt },

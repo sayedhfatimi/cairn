@@ -410,6 +410,11 @@ export function createCliProviderBundle(
       ...(options.apiKey !== undefined ? { apiKey: options.apiKey } : {}),
       modelId: options.modelId,
       baseUrl,
+      // OpenAI itself takes max_completion_tokens (required by reasoning models); a custom
+      // --base-url may be a local server that only knows the older max_tokens.
+      ...(options.baseUrl !== undefined
+        ? { maxTokensParameter: "max_tokens" as const }
+        : {}),
       fetch: doFetch,
     });
     const responder: CliModelResponder<OpenAIChatCompletionsRequest> = {

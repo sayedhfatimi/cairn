@@ -621,3 +621,43 @@ describe("R3-03: summarizers reject empty or truncated replies", () => {
     expect((await fine.compactSpan(COMPACT)).summary).toBe("ok");
   });
 });
+
+describe("R3-04: the OpenAI Chat summarizer sends max_completion_tokens", () => {
+  const bodies: Record<string, unknown>[] = [];
+  const capture: FetchLike = async (_url, init) => {
+    bodies.push(JSON.parse(init?.body ?? "{}"));
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ choices: [{ message: { content: "ok" } }] }),
+    };
+  };
+
+  test("reasoning models get max_completion_tokens by default; max_tokens stays available for compatible servers", async () => {
+    bodies.length = 0;
+    await createOpenAIChatSummarizer({
+      modelId: "gpt-5-mini",
+      apiKey: "k",
+      fetch: capture,
+    }).distillPin({ sourceText: "src" });
+    await createOpenAIChatSummarizer({
+      modelId: "llama3",
+      baseUrl: "http://localhost:11434/v1",
+      maxTokensParameter: "max_tokens",
+      fetch: capture,
+    }).distillPin({ sourceText: "src" });
+
+    expect(Object.keys(bodies[0] ?? {})).toEqual([
+      "model",
+      "max_completion_tokens",
+      "messages",
+    ]);
+    expect(bodies[0]?.max_completion_tokens).toBe(256);
+    expect(Object.keys(bodies[1] ?? {})).toEqual([
+      "model",
+      "max_tokens",
+      "messages",
+    ]);
+    expect(bodies[1]?.max_tokens).toBe(256);
+  });
+});
