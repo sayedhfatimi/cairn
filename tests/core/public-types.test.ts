@@ -6,15 +6,26 @@ import type {
   SummarizerBudgetOptions,
 } from "../../src/adapters/summarizers/index.js";
 import type {
+  CanonicalEvent,
   CompactSpanInput,
   ConsolidationDraftInput,
+  ContextSession,
   DistillPinInput,
+  HarnessCursorBase,
+  ReconcileCandidate,
+  ReconcileOutcome,
+  ReconcileRecordedTurn,
+  ReconcileResult,
+  RecordedTurn,
+  TurnId,
+  TurnsWithdrawnEvent,
 } from "../../src/core/index.js";
 import {
   type AddLessonOptions,
   APPROVAL_MODES,
   type ApprovalMode,
   type ApproveProposalEdits,
+  type AtomicTurnGroup,
   type CloseTaskOptions,
   COLD_CACHE_MODES,
   CONTROLLER_MODES,
@@ -54,6 +65,7 @@ import {
   type ProposePinParams,
   type RangeStubSpec,
   type ResumeSessionOptions,
+  reconcileRecordedTurns,
   type SessionDependencies,
   type SessionInspection,
   type SessionOpenedEvent,
@@ -66,8 +78,10 @@ import {
   type TaskStatus,
   type TaskStubOutcome,
   type TaskStubStatus,
+  turnGroupsEquivalent,
   type UnpinOptions,
 } from "../../src/core/index.js";
+import * as rootEntry from "../../src/index.js";
 
 /** Compile-time exact type equality (fails `tsc` when the types differ in either direction). */
 type Equals<A, B> =
@@ -243,5 +257,84 @@ describe("named public types (DOM-10/12, CMP-07/08/15, ADP-12/27)", () => {
           }
       >
     >(true);
+  });
+});
+
+describe("history sync contract (phase 2, plugin history sync)", () => {
+  test("TurnsWithdrawn event, withdrawn flag and converterVersion (type-level)", () => {
+    assertType<Equals<TurnsWithdrawnEvent["type"], "TurnsWithdrawn">>(true);
+    assertType<Equals<TurnsWithdrawnEvent["turnIds"], readonly TurnId[]>>(true);
+    assertType<
+      Equals<
+        Extract<CanonicalEvent, { type: "TurnsWithdrawn" }>,
+        TurnsWithdrawnEvent
+      >
+    >(true);
+    assertType<Equals<RecordedTurn["withdrawn"], true | undefined>>(true);
+    assertType<
+      Equals<HarnessCursorBase["converterVersion"], number | undefined>
+    >(true);
+    expect(true).toBe(true);
+  });
+
+  test("reconcile helpers and withdrawTurns signatures (type-level)", () => {
+    assertType<
+      Equals<
+        typeof turnGroupsEquivalent,
+        (a: AtomicTurnGroup, b: AtomicTurnGroup) => boolean
+      >
+    >(true);
+    assertType<
+      Equals<
+        typeof reconcileRecordedTurns,
+        (
+          recorded: readonly ReconcileRecordedTurn[],
+          candidates: readonly ReconcileCandidate[],
+        ) => ReconcileResult
+      >
+    >(true);
+    assertType<
+      Equals<
+        ReconcileResult,
+        {
+          readonly outcome: ReconcileOutcome;
+          readonly matched: number;
+          readonly divergedAt: number | null;
+          readonly withdrawable: readonly TurnId[];
+        }
+      >
+    >(true);
+    assertType<Equals<ReconcileOutcome, "matched" | "shorter" | "diverged">>(
+      true,
+    );
+    assertType<
+      Equals<
+        ReconcileRecordedTurn,
+        {
+          readonly turnId: TurnId;
+          readonly turnGroup: AtomicTurnGroup;
+          readonly msgIndex?: number;
+        }
+      >
+    >(true);
+    assertType<
+      Equals<
+        ReconcileCandidate,
+        { readonly turnGroup: AtomicTurnGroup; readonly msgIndex?: number }
+      >
+    >(true);
+    assertType<
+      Equals<
+        ContextSession<unknown>["withdrawTurns"],
+        (turnIds: readonly TurnId[]) => Promise<void>
+      >
+    >(true);
+    expect(typeof turnGroupsEquivalent).toBe("function");
+    expect(typeof reconcileRecordedTurns).toBe("function");
+  });
+
+  test("the root entry re-exports the helpers", () => {
+    expect(rootEntry.turnGroupsEquivalent).toBe(turnGroupsEquivalent);
+    expect(rootEntry.reconcileRecordedTurns).toBe(reconcileRecordedTurns);
   });
 });

@@ -8,5 +8,6 @@ export * from "./handoff.js";
 export * from "./inspect.js";
 export * from "./lifecycle.js";
 export * from "./masking.js";
+export * from "./reconcile.js";
 export * from "./render.js";
 export * from "./sha256.js";

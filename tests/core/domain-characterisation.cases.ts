@@ -2201,6 +2201,12 @@ export function snapshotCases(): SnapshotCase[] {
       },
     ],
     [
+      "turn withdrawn not true",
+      (s) => {
+        firstEntry(s, "turns").withdrawn = false;
+      },
+    ],
+    [
       "pin id mismatch",
       (s) => {
         firstEntry(s, "pins").pinId = "x";

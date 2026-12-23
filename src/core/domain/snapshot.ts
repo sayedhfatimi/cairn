@@ -252,7 +252,8 @@ function isValidRecordedTurn(
     !isPositiveInt(val.seq) ||
     !isPlainObject(val.turnGroup) ||
     val.turnGroup.turnId !== key ||
-    !isValidAtomicTurnGroupShape(val.turnGroup)
+    !isValidAtomicTurnGroupShape(val.turnGroup) ||
+    (val.withdrawn !== undefined && val.withdrawn !== true)
   ) {
     return false;
   }

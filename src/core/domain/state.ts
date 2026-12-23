@@ -47,6 +47,7 @@ import type {
   TaskClosedEvent,
   TaskStartedEvent,
   TurnRecordedEvent,
+  TurnsWithdrawnEvent,
 } from "./events.js";
 import type {
   EventId,
@@ -84,6 +85,12 @@ export interface RecordedTurn {
   readonly seq: number;
   readonly turnGroup: AtomicTurnGroup;
   readonly usageTelemetry?: UsageTelemetry;
+  /**
+   * Set by `TurnsWithdrawn`: the turn left its task's `turnIds` and is no longer
+   * compiled, masked, compacted, archived or restored. It stays here so its id is never
+   * recorded again; `inspect().cumulativeUsage` still sums its usage.
+   */
+  readonly withdrawn?: true;
 }
 
 export interface CanonicalSessionState {
@@ -1149,6 +1156,14 @@ function foldTurnRecorded(
   };
 }
 
+function foldTurnsWithdrawn(
+  _state: CanonicalSessionState,
+  _event: TurnsWithdrawnEvent,
+  _w: FoldWriter,
+): CanonicalSessionState {
+  throw new InvariantViolationError("TurnsWithdrawn is not implemented yet.");
+}
+
 function foldPlanUpdated(
   state: CanonicalSessionState,
   event: PlanUpdatedEvent,
@@ -1607,6 +1622,8 @@ function applyEvent(
       return foldBudgetUpdated(state, event);
     case "PolicyUpdated":
       return foldPolicyUpdated(state, event);
+    case "TurnsWithdrawn":
+      return foldTurnsWithdrawn(state, event, w);
     default:
       // Unreachable for typed callers. An out-of-union `type` read from storage used to
       // fail with a TypeError when fold() read the missing handler result; keep it loud.
