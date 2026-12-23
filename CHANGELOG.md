@@ -2,6 +2,18 @@
 
 All notable changes to `@sayedhfatimi/cairn` are documented in this file.
 
+## 0.11.0 (2026-12-23)
+
+Review sweep, phase 2: history sync for harness plugins. **Downgrade note:** a log containing a `TurnsWithdrawn` event can't be replayed by cairn 0.10.0 or earlier (an older plugin fails open).
+
+### Core (`@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core`)
+
+- **New: withdrawing turns.** `ContextSession.withdrawTurns` records a `TurnsWithdrawn` event that removes turns of the active task from the working view, for hosts whose history was reverted or edited after cairn recorded it. Withdrawn turns stay in the log; a restored span that holds a withdrawn turn is skipped whole, and `inspect` keeps their usage tokens but no longer counts them as turns.
+- **New: reconciling a host's history with the log.** `reconcileRecordedTurns` compares the turns a host is about to record with the ones already recorded and returns `outcome`, `matched`, `divergedAt`, `withdrawable` (the recorded turn ids from the divergence on) and `pendingTail` (a last tool exchange still waiting for its result, which the caller must not record yet). `turnGroupsEquivalent` compares two turn groups.
+- **New: `ReconcileOptions { drift, looseShape }`** (both off by default). `drift` tolerates in-place rewrites by the host or other extensions: tool result content is not compared, and a user turn whose text changed still matches when the next recorded turn does. One consequence: a retyped prompt followed by a byte-identical reply (such as "Done.") counts as the same turn. `looseShape` compares turns recorded in another shape, such as a host's stored transcript.
+- **New: `HarnessCursorBase.converterVersion`**, an optional cursor field a plugin can use to tell when its message converter changed.
+- Comparisons are cached per turn group, so **a turn group must not be changed after it has been compared**.
+
 ## 0.10.0 (2026-12-23)
 
 Review sweep, phase 1. **Downgrade note:** a log that contains a late in-place pin approval (see Core) can't be replayed by cairn 0.9.4 or earlier.
