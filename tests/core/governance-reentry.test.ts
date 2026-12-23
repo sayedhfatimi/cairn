@@ -240,7 +240,7 @@ describe("R2-05 (review L2): overlapping consolidatePins calls", () => {
     expect(outcome).toBeInstanceOf(InvariantViolationError);
   });
 
-  test("options are read as passed, not as mutated while the call waits", async () => {
+  test("guard (passes on the base too): consolidatePins reads its options when called", async () => {
     const session = await twoPinSession({});
     const options = { approved: false };
     const pending = session.consolidatePins(options);
@@ -280,5 +280,53 @@ describe("R2-05 (review L2): overlapping consolidatePins calls", () => {
     });
     const outcome = await session.consolidatePins().catch((e: unknown) => e);
     expect(outcome).toBeInstanceOf(StaleConsolidationError);
+  });
+
+  test("a stub to roll up that only became active after the draft is never rolled up", async () => {
+    let session: ContextSession | undefined;
+    let lateStub = "";
+    const summarizer = new DeterministicSummarizer({
+      onDraftConsolidation: (input) => ({
+        mergedPins: [
+          {
+            content: "merged",
+            mergedFrom: input.activePins.map((p) => p.pinId),
+          },
+        ],
+        rangeStub: {
+          summaryLine: "rolled",
+          rolledUpStubIds: [
+            ...(input.taskStubs ?? []).map((st) => st.stubId),
+            lateStub as never,
+          ],
+        },
+      }),
+    });
+    session = await ContextSession.open({
+      sessionId: asSessionId("sess-late-stub"),
+      store: new InMemorySessionStore(),
+      provider: new MockProviderAdapter(),
+      summarizer,
+      governance: {
+        presentConsolidationDiff: async () => {
+          // While the person decides, a task closes and its stub appears.
+          await session?.closeTask({ outcome: "completed" });
+          return true;
+        },
+      },
+      clock: new ManualClock(1_000),
+      idGenerator: createSequentialIdGenerator(),
+    });
+    await session.pin({ kind: "verbatim", content: "A" });
+    await session.closeTask({ outcome: "completed" });
+    await session.startTask();
+    // The stub id the next closeTask will draw (sequential ids: a guess, as a model might).
+    lateStub = "stub-11";
+    const outcome = await session
+      .consolidatePins({ includeStubs: true })
+      .catch((e: unknown) => e);
+    // The guess was right: the stub exists, and it was not rolled up.
+    expect(session.state.stubs.get(lateStub as never)?.status).toBe("active");
+    expect(outcome).toBeInstanceOf(InvariantViolationError);
   });
 });
