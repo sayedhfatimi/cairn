@@ -828,4 +828,50 @@ describe("R1-03: restoring an empty tool output", () => {
       expect(restored?.content).toBe("(empty)");
     },
   );
+
+  test("truncated output is never reported as `(empty)`", async () => {
+    const clock = new ManualClock(1_000);
+    const session = await ContextSession.open({
+      sessionId: asSessionId("sess-trunc-restore"),
+      store: new InMemorySessionStore(),
+      provider: new MockProviderAdapter(),
+      summarizer: new DeterministicSummarizer(),
+      clock,
+      idGenerator: createSequentialIdGenerator(),
+    });
+    const taskId = session.state.activeTaskId;
+    if (taskId === null) throw new Error("expected an active task");
+    await session.recordTurn({
+      kind: "tool_exchange",
+      turnId: asTurnId("x1"),
+      toolUses: [
+        {
+          kind: "tool_use",
+          toolCallId: asToolCallId("c1"),
+          name: "bash",
+          input: {},
+        },
+      ],
+      toolResults: [
+        {
+          kind: "tool_result",
+          toolCallId: asToolCallId("c1"),
+          content: "    \nERROR: disk full",
+        },
+      ],
+      timestamp: clock.advance(10),
+    });
+    await session.closeTask({ outcome: "completed" });
+    await session.startTask();
+    const ref = makeArchiveRef(
+      asSessionId("sess-trunc-restore"),
+      taskId,
+      asTurnId("x1"),
+      asToolCallId("c1"),
+    );
+    await session.restore(ref, { maxChars: 3 }).catch(() => undefined);
+    expect(
+      session.state.restoredSpans.some((r) => r.content === "(empty)"),
+    ).toBe(false);
+  });
 });

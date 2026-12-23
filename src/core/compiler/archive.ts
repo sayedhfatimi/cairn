@@ -264,6 +264,19 @@ export function resolveArchiveContent(
   archiveRef: ArchiveRef,
   options?: RestoreOptions,
 ): ResolvedArchiveContent {
+  const resolved = resolveUncappedArchiveContent(state, archiveRef, options);
+  return {
+    ...resolved,
+    content: applyMaxCharsCap(resolved.content, options?.maxChars, archiveRef),
+  };
+}
+
+/** `resolveArchiveContent` before the `maxChars` cap. */
+function resolveUncappedArchiveContent(
+  state: CanonicalSessionState,
+  archiveRef: ArchiveRef,
+  options: RestoreOptions | undefined,
+): ResolvedArchiveContent {
   if (!state.opened || state.sessionId === null) {
     throw new InvariantViolationError(
       "Cannot read archive from an unopened session.",
@@ -349,12 +362,10 @@ export function resolveArchiveContent(
     }
   }
 
-  let content =
+  const content =
     query !== undefined && query.length > 0
       ? filterArchiveSectionsByQuery(sections, query, contextLines, archiveRef)
       : sections.map((s) => s.text).join("\n---\n");
-
-  content = applyMaxCharsCap(content, options?.maxChars, archiveRef);
 
   return {
     archiveRef,
@@ -380,7 +391,14 @@ export function planRestore(input: PlanRestoreInput): SpanRestoredEvent {
     );
   }
 
-  const resolved = resolveArchiveContent(state, archiveRef, options);
+  const resolved = resolveUncappedArchiveContent(state, archiveRef, options);
+  // The reducer requires non-empty (trimmed) restored content; an empty archive span
+  // restores as the same `(empty)` text `formatRestoreToolResult` shows for it. Checked
+  // before the `maxChars` cap, so truncated output is never reported as empty.
+  const content =
+    resolved.content.trim().length > 0
+      ? applyMaxCharsCap(resolved.content, options?.maxChars, archiveRef)
+      : EMPTY_RESTORED_CONTENT;
 
   return {
     ...nextEventBase(state, idGenerator, now),
@@ -390,11 +408,6 @@ export function planRestore(input: PlanRestoreInput): SpanRestoredEvent {
     archiveRef,
     sourceTaskId: resolved.sourceTaskId,
     turnIds: resolved.turnIds,
-    // The reducer requires non-empty (trimmed) restored content; an empty tool output
-    // restores as the same `(empty)` text `formatRestoreToolResult` shows for it.
-    content:
-      resolved.content.trim().length > 0
-        ? resolved.content
-        : EMPTY_RESTORED_CONTENT,
+    content,
   };
 }
