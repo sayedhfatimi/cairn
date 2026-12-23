@@ -1102,25 +1102,24 @@ export class ContextSession<TWireRequest = unknown> {
 
   async approveProposal(
     proposalId: ProposalId,
-    callerEdits?: ApproveProposalEdits,
+    edits?: ApproveProposalEdits,
   ): Promise<void> {
     // Copied at the call, so the counted lesson text and the stored artifact agree.
-    const edits =
-      callerEdits !== undefined ? deepClone(callerEdits) : undefined;
+    const ownEdits = edits !== undefined ? deepClone(edits) : undefined;
     return this.enqueue(async () => {
       const proposal = requirePendingProposal(this.currentState, proposalId);
       const lessonTokenCount =
         proposal.payload.kind === "lesson"
           ? await this.tokenCache.count(
               this.tokenCacheKey,
-              approvedLessonContent(proposal.payload, edits),
+              approvedLessonContent(proposal.payload, ownEdits),
               (t) => this.provider.countTokens(t),
             )
           : undefined;
       const appliedArtifact = planApprovedArtifact({
         state: this.currentState,
         proposal,
-        edits,
+        edits: ownEdits,
         idGenerator: this.idGenerator,
         ...(lessonTokenCount !== undefined ? { lessonTokenCount } : {}),
       });
