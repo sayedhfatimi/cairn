@@ -20,6 +20,13 @@ bun run live:verify
 
 Optional model overrides: `CAIRN_ANTHROPIC_MODEL`, `CAIRN_OPENAI_MODEL`, `CAIRN_GEMINI_MODEL`.
 
+Two more scenarios cover thinking and reasoning models:
+
+- **`anthropic-thinking`** (`ANTHROPIC_API_KEY`): adaptive thinking with `prefix_mismatch_behavior: "error"` (beta `thinking-binding-controls-2026-08-01`), so any thinking block replayed after a history edit fails with HTTP 400. Seven tool rounds with a Stage-1 mask after the third and a real Stage-2 compaction after the fifth. Every request must return HTTP 200 with no `input_transformations`; on each request that only appends to the previous one, the replayed thinking runs on unbroken (every round replayed before is replayed again, plus each new round whose reply thought) and cache reads grow; after each edit the replayed thinking drops, then builds up again. Overrides: `CAIRN_ANTHROPIC_THINKING_MODEL`, `CAIRN_ANTHROPIC_SUMMARIZER_MODEL`, `CAIRN_ANTHROPIC_THINKING_EFFORT` (default `high`).
+- **`openai-chat-reasoning`** (`OPENAI_API_KEY`): the 6-turn scenario below on OpenAI Chat Completions with a reasoning model (`CAIRN_OPENAI_REASONING_MODEL`); every request must carry `max_completion_tokens` and no `max_tokens`, and a reply cut off at the budget (`finish_reason: "length"`) fails the run.
+
+`CAIRN_LIVE_SCENARIOS` (comma-separated: `anthropic`, `anthropic-thinking`, `openai-responses`, `openai-chat`, `openai-chat-reasoning`, `gemini`) runs only the scenarios named; unset, every scenario whose key is set runs.
+
 ## Verification Scenario (6 Turns)
 
 1. **Turn 1 — Baseline (cache seed):** Zone 1 (Harness Header + `read_file` tool schema), Zone 2 (Living Plan), Zone 3 (Active Pins + Lesson + Task 1 Stub) sized > 4,000 tokens to clear every provider's prompt-cache minimum.

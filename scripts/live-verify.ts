@@ -41,10 +41,14 @@ import {
   DEFAULT_BUDGET_CONFIG,
   type HarnessHeader,
   makeArchiveRef,
+  type ParsedProviderResponse,
   type ProviderAdapter,
   type SummarizationPort,
 } from "../src/core/index.js";
 
+// Scenarios: anthropic, anthropic-thinking, openai-responses, openai-chat,
+// openai-chat-reasoning, gemini. CAIRN_LIVE_SCENARIOS (comma-separated) runs only those
+// named; unset, every scenario whose provider key is set runs.
 if (process.env.CAIRN_LIVE_TEST !== "1") {
   console.error(
     "Refusing to run live provider tests without CAIRN_LIVE_TEST=1.",
@@ -59,6 +63,7 @@ interface ProviderReply {
   readonly outputTokens: number;
   readonly cacheReadTokens: number;
   readonly cacheWriteTokens: number;
+  readonly stopReason?: string;
 }
 
 interface TurnMeasurement {
@@ -79,6 +84,8 @@ interface AdapterLiveReport {
   readonly stage2SpansCompacted: number;
   readonly consolidationSummary: string;
   readonly turns: readonly TurnMeasurement[];
+  /** Per-request measurements of the thinking scenario (printed instead of `turns`). */
+  readonly thinkingSteps?: readonly ThinkingStep[];
   readonly passed: boolean;
   readonly error?: string;
 }
@@ -247,6 +254,9 @@ async function callOpenAIChat(
     outputTokens: parsed.usage?.outputTokens ?? 0,
     cacheReadTokens: parsed.usage?.cacheReadTokens ?? 0,
     cacheWriteTokens: parsed.usage?.cacheWriteTokens ?? 0,
+    ...(parsed.stopReason !== undefined
+      ? { stopReason: parsed.stopReason }
+      : {}),
   };
 }
 
@@ -649,10 +659,399 @@ async function runLiveScenario<TWire>(params: {
   }
 }
 
+/** Beta that lets a request set how the API treats replayed thinking that fails its check. */
+const THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01";
+
+type AnthropicEffort = "low" | "medium" | "high" | "xhigh" | "max";
+
+interface ThinkingReply {
+  readonly status: number;
+  readonly parsed: ParsedProviderResponse;
+  readonly stopReason: string | undefined;
+  /** `input_transformations` from the reply (an array whenever the beta header was sent). */
+  readonly inputTransformations: readonly unknown[] | undefined;
+  readonly cacheReadTokens: number;
+  readonly cacheWriteTokens: number;
+  readonly outputTokens: number;
+}
+
+/**
+ * Sends `req` with adaptive thinking and `prefix_mismatch_behavior: "error"`, so a thinking
+ * block replayed after an edit of the history before it returns HTTP 400 instead of being
+ * dropped or read silently.
+ */
+async function callAnthropicThinking(
+  req: AnthropicMessagesRequest,
+  apiKey: string,
+  effort: AnthropicEffort,
+  turnId: string,
+): Promise<ThinkingReply> {
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": apiKey,
+      "anthropic-version": "2023-06-01",
+      "anthropic-beta": THINKING_BINDING_BETA,
+    },
+    body: JSON.stringify({
+      ...req,
+      thinking: {
+        type: "adaptive",
+        block_binding: { prefix_mismatch_behavior: "error" },
+      },
+      output_config: { effort },
+    }),
+  });
+  const body = (await res.json()) as AnthropicMessagesResponse & {
+    readonly input_transformations?: readonly unknown[];
+  };
+  if (!res.ok) {
+    throw new Error(`Anthropic HTTP ${res.status}: ${extractApiError(body)}`);
+  }
+  const parsed = parseAnthropicResponse(body, {
+    turnId: asTurnId(turnId),
+    timestamp: Date.now(),
+  });
+  return {
+    status: res.status,
+    parsed,
+    stopReason: body.stop_reason ?? undefined,
+    inputTransformations: body.input_transformations,
+    cacheReadTokens: parsed.usage?.cacheReadTokens ?? 0,
+    cacheWriteTokens: parsed.usage?.cacheWriteTokens ?? 0,
+    outputTokens: parsed.usage?.outputTokens ?? 0,
+  };
+}
+
+/** One tool round as the request carries it: its first tool_use id, and whether its thinking went back. */
+interface WireToolRound {
+  readonly id: string;
+  readonly withThinking: boolean;
+}
+
+function wireToolRounds(req: AnthropicMessagesRequest): WireToolRound[] {
+  const rounds: WireToolRound[] = [];
+  for (const message of req.messages) {
+    if (message.role !== "assistant") continue;
+    const firstUse = message.content.find((b) => b.type === "tool_use");
+    if (firstUse === undefined || firstUse.type !== "tool_use") continue;
+    rounds.push({
+      id: firstUse.id,
+      withThinking: message.content.some(
+        (b) => b.type === "thinking" || b.type === "redacted_thinking",
+      ),
+    });
+  }
+  return rounds;
+}
+
+interface ThinkingStep {
+  readonly step: string;
+  readonly httpStatus: number;
+  readonly stopReason: string;
+  /** Tool rounds in the request / those sent with their thinking. */
+  readonly toolRounds: number;
+  readonly roundsWithThinking: number;
+  readonly cacheReadTokens: number;
+  readonly cacheWriteTokens: number;
+  readonly outputTokens: number;
+  readonly inputTransformations: number;
+}
+
+/**
+ * Anthropic with adaptive thinking over several tool rounds, a Stage-1 mask and a real
+ * Stage-2 compaction. Checks every request: HTTP 200 under `prefix_mismatch_behavior:
+ * "error"` (so the API rejects any thinking replayed after an edit) with no
+ * `input_transformations`, and no round sent with thinking its reply did not have. On a
+ * request that only appends to the previous one, the replayed thinking runs on unbroken:
+ * every round replayed before is replayed again, each new round whose reply thought is
+ * added, and cache reads grow. After each edit the replayed thinking must drop, then
+ * build up again; before the first edit it must reach two rounds or more.
+ */
+async function runAnthropicThinkingScenario(params: {
+  readonly apiKey: string;
+  readonly modelId: string;
+  readonly summarizerModelId: string;
+  readonly effort: AnthropicEffort;
+}): Promise<AdapterLiveReport> {
+  const label = `Anthropic Messages, adaptive thinking (effort ${params.effort})`;
+  const adapter = new AnthropicMessagesAdapter({
+    modelId: params.modelId,
+    maxTokens: 8_192,
+  });
+  const steps: ThinkingStep[] = [];
+  let stage2SpansCompacted = 0;
+  try {
+    const clock = new ManualClock(1_000);
+    const sessionId = asSessionId("live-anthropic-thinking");
+    const header: HarnessHeader = {
+      ...buildSubstantialHeader(),
+      systemPrompt:
+        "You are an engineering assistant verifying cairn context projections. Before answering a question, call read_file exactly once on the file it names; after the result arrives, answer in one short sentence using what the file says.",
+    };
+    const session = await ContextSession.open({
+      sessionId,
+      store: new InMemorySessionStore(),
+      provider: adapter,
+      summarizer: createAnthropicSummarizer({
+        apiKey: params.apiKey,
+        modelId: params.summarizerModelId,
+      }),
+      clock,
+      idGenerator: createSequentialIdGenerator(),
+      budget: {
+        ...DEFAULT_BUDGET_CONFIG,
+        maskRecencyTurns: 1,
+        minMaskTargetTokens: 200,
+        minReclaimTokens: 400,
+        compactionKeepRecentTurns: 2,
+      },
+    });
+    // Zones 2–3 large enough to clear every model's prompt-cache minimum.
+    await session.updatePlan(buildSubstantialPlan(), "Live verification plan");
+    await session.pin({
+      kind: "verbatim",
+      content: buildSubstantialPinBlock(),
+    });
+    await session.closeTask({
+      outcome: "completed",
+      stubLine: "Task 1: baseline protocol constraints established",
+    });
+    await session.startTask("Thinking replay across tool rounds");
+
+    /** First tool_use ids of tool rounds whose reply carried thinking. */
+    const thought = new Set<string>();
+    let previous:
+      | {
+          readonly ids: ReadonlySet<string>;
+          readonly replayed: ReadonlySet<string>;
+          readonly cacheRead: number;
+        }
+      | undefined;
+    let editedSincePrevious = false;
+    let calls = 0;
+    /** Most rounds replayed in one request since the last edit, and whether it grew. */
+    let peakSinceEdit = 0;
+    let grewSinceEdit = false;
+
+    const send = async (step: string): Promise<ThinkingReply> => {
+      const prepared = await session.prepareRequest(header, undefined, {
+        autoCompact: false,
+      });
+      if (prepared.status !== "ready") {
+        throw new Error(`${step}: request blocked (${prepared.reason.kind})`);
+      }
+      return sendPrepared(step, prepared.serialized);
+    };
+
+    const sendPrepared = async (
+      step: string,
+      wire: AnthropicMessagesRequest,
+    ): Promise<ThinkingReply> => {
+      calls += 1;
+      const reply = await callAnthropicThinking(
+        wire,
+        params.apiKey,
+        params.effort,
+        `th-reply-${calls}`,
+      );
+      const rounds = wireToolRounds(wire);
+      const replayed = new Set(
+        rounds.filter((r) => r.withThinking).map((r) => r.id),
+      );
+      steps.push({
+        step,
+        httpStatus: reply.status,
+        stopReason: reply.stopReason ?? "?",
+        toolRounds: rounds.length,
+        roundsWithThinking: replayed.size,
+        cacheReadTokens: reply.cacheReadTokens,
+        cacheWriteTokens: reply.cacheWriteTokens,
+        outputTokens: reply.outputTokens,
+        inputTransformations: reply.inputTransformations?.length ?? -1,
+      });
+
+      if (reply.inputTransformations === undefined) {
+        throw new Error(
+          `${step}: reply has no input_transformations (beta header not honoured?)`,
+        );
+      }
+      if (reply.inputTransformations.length > 0) {
+        throw new Error(
+          `${step}: input_transformations ${JSON.stringify(reply.inputTransformations)}`,
+        );
+      }
+      for (const id of replayed) {
+        if (!thought.has(id)) {
+          throw new Error(
+            `${step}: round ${id} sent with thinking its reply never had`,
+          );
+        }
+      }
+      if (previous !== undefined && !editedSincePrevious) {
+        const expected = new Set(previous.replayed);
+        for (const r of rounds) {
+          if (!previous.ids.has(r.id) && thought.has(r.id)) expected.add(r.id);
+        }
+        const same =
+          expected.size === replayed.size &&
+          [...expected].every((id) => replayed.has(id));
+        if (!same) {
+          throw new Error(
+            `${step}: append-only request replayed [${[...replayed].join(", ")}], expected [${[...expected].join(", ")}]`,
+          );
+        }
+        if (reply.cacheReadTokens <= previous.cacheRead) {
+          throw new Error(
+            `${step}: cache reads did not grow (${previous.cacheRead} -> ${reply.cacheReadTokens})`,
+          );
+        }
+        if (replayed.size > peakSinceEdit) grewSinceEdit = true;
+      }
+      if (
+        editedSincePrevious &&
+        previous !== undefined &&
+        previous.replayed.size > 0
+      ) {
+        if (replayed.size >= previous.replayed.size) {
+          throw new Error(
+            `${step}: thinking was not dropped after the edit (${previous.replayed.size} -> ${replayed.size} rounds)`,
+          );
+        }
+      }
+      peakSinceEdit = Math.max(peakSinceEdit, replayed.size);
+      previous = {
+        ids: new Set(rounds.map((r) => r.id)),
+        replayed,
+        cacheRead: reply.cacheReadTokens,
+      };
+      editedSincePrevious = false;
+      if (reply.stopReason === "max_tokens" || reply.stopReason === "refusal") {
+        throw new Error(`${step}: stop reason ${reply.stopReason}`);
+      }
+      return reply;
+    };
+
+    const toolRound = async (n: number): Promise<void> => {
+      const question = `Read src/limits-${n}.ts and tell me LIMIT_${n} multiplied by ${n + 2}.`;
+      // The question is recorded before it is sent, so the next request only appends.
+      await session.recordTurn({
+        kind: "user_turn",
+        turnId: asTurnId(`th-u${n}`),
+        content: [{ kind: "text", text: question }],
+        timestamp: clock.advance(1_000),
+      });
+      let reply = await send(`round ${n}: question`);
+      if (reply.parsed.toolUses.length === 0) {
+        throw new Error(
+          `round ${n}: expected a read_file call, got "${reply.parsed.textBlocks.map((b) => b.text).join(" ")}"`,
+        );
+      }
+      for (let call = 1; reply.parsed.toolUses.length > 0; call += 1) {
+        if (call > 3) throw new Error(`round ${n}: more than 3 tool calls`);
+        const firstUse = reply.parsed.toolUses[0];
+        if (firstUse?.providerMetadata?.anthropicThinking !== undefined) {
+          thought.add(firstUse.toolCallId);
+        }
+        const exchange = reply.parsed.toToolExchange(
+          reply.parsed.toolUses.map((use) => ({
+            kind: "tool_result" as const,
+            toolCallId: use.toolCallId,
+            content: `// src/limits-${n}.ts\nexport const LIMIT_${n} = ${n * 7};\n${"// padding line so Stage-1 masking has output to reclaim\n".repeat(60)}`,
+          })),
+        );
+        await session.recordResponse(exchange);
+        clock.advance(1_000);
+        reply = await send(`round ${n}: after tool result ${call}`);
+      }
+      const answer = reply.parsed.assistantTurn ?? {
+        kind: "assistant_turn" as const,
+        turnId: asTurnId(`th-a${n}`),
+        content: [{ kind: "text" as const, text: "Done." }],
+        timestamp: clock.now(),
+      };
+      await session.recordResponse(answer);
+      clock.advance(1_000);
+    };
+
+    const requireGrowth = (phase: string): void => {
+      if (!grewSinceEdit) {
+        throw new Error(
+          `${phase}: replayed thinking never grew across append-only requests (did the model think? rounds that thought: ${thought.size})`,
+        );
+      }
+      peakSinceEdit = 0;
+      grewSinceEdit = false;
+    };
+
+    for (const n of [1, 2, 3]) await toolRound(n);
+    if (peakSinceEdit < 2) {
+      throw new Error(
+        `rounds 1-3: at most ${peakSinceEdit} round(s) went back with thinking in one request; need 2 or more (rounds that thought: ${thought.size})`,
+      );
+    }
+    requireGrowth("rounds 1-3");
+
+    const masked = await session.compactWorkingMaterial({
+      runStage1: true,
+      runStage2: false,
+    });
+    if (masked.stage1MaskedCount < 1) {
+      throw new Error("Stage-1 masking masked nothing");
+    }
+    editedSincePrevious = true;
+    for (const n of [4, 5]) await toolRound(n);
+    requireGrowth(`after Stage-1 mask (${masked.stage1MaskedCount} outputs)`);
+
+    const compacted = await session.compactWorkingMaterial({
+      runStage1: false,
+      runStage2: true,
+    });
+    stage2SpansCompacted = compacted.stage2SpansCompacted;
+    if (stage2SpansCompacted < 1) {
+      throw new Error("Stage-2 compaction compacted nothing");
+    }
+    editedSincePrevious = true;
+    for (const n of [6, 7]) await toolRound(n);
+    requireGrowth(`after Stage-2 compaction (${stage2SpansCompacted} spans)`);
+
+    return {
+      adapter: label,
+      modelId: adapter.modelId,
+      stage2SpansCompacted,
+      consolidationSummary: "not run",
+      turns: [],
+      thinkingSteps: steps,
+      passed: true,
+    };
+  } catch (err) {
+    return {
+      adapter: label,
+      modelId: adapter.modelId,
+      stage2SpansCompacted,
+      consolidationSummary: "not run",
+      turns: [],
+      thinkingSteps: steps,
+      passed: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+const selectedScenarios = new Set(
+  (process.env.CAIRN_LIVE_SCENARIOS ?? "")
+    .split(",")
+    .map((name) => name.trim())
+    .filter((name) => name.length > 0),
+);
+const runs = (scenario: string): boolean =>
+  selectedScenarios.size === 0 || selectedScenarios.has(scenario);
+
 const reports: AdapterLiveReport[] = [];
 
 const anthropicKey = process.env.ANTHROPIC_API_KEY;
-if (anthropicKey) {
+if (anthropicKey && runs("anthropic")) {
   const model = process.env.CAIRN_ANTHROPIC_MODEL ?? "claude-sonnet-5-5";
   reports.push(
     await runLiveScenario({
@@ -666,10 +1065,24 @@ if (anthropicKey) {
     }),
   );
 }
+if (anthropicKey && runs("anthropic-thinking")) {
+  reports.push(
+    await runAnthropicThinkingScenario({
+      apiKey: anthropicKey,
+      modelId:
+        process.env.CAIRN_ANTHROPIC_THINKING_MODEL ?? "claude-sonnet-5-6",
+      summarizerModelId:
+        process.env.CAIRN_ANTHROPIC_SUMMARIZER_MODEL ?? "claude-haiku-5-5",
+      effort: (process.env.CAIRN_ANTHROPIC_THINKING_EFFORT ??
+        "high") as AnthropicEffort,
+    }),
+  );
+}
 
 const openaiKey = process.env.OPENAI_API_KEY;
-if (openaiKey) {
-  const model = process.env.CAIRN_OPENAI_MODEL ?? "gpt-4o-mini";
+const openaiModel = process.env.CAIRN_OPENAI_MODEL ?? "gpt-4o-mini";
+if (openaiKey && runs("openai-responses")) {
+  const model = openaiModel;
   reports.push(
     await runLiveScenario({
       label: "OpenAI Responses",
@@ -685,6 +1098,9 @@ if (openaiKey) {
       send: (wire) => callOpenAIResponses(wire, openaiKey),
     }),
   );
+}
+if (openaiKey && runs("openai-chat")) {
+  const model = openaiModel;
   reports.push(
     await runLiveScenario({
       label: "OpenAI Chat Completions",
@@ -700,9 +1116,41 @@ if (openaiKey) {
     }),
   );
 }
+if (openaiKey && runs("openai-chat-reasoning")) {
+  // A reasoning model: it accepts only max_completion_tokens, and its reasoning counts
+  // against that budget, so the budget is large and a reply cut off by it fails the run.
+  const model = process.env.CAIRN_OPENAI_REASONING_MODEL ?? "gpt-5.4-mini";
+  reports.push(
+    await runLiveScenario({
+      label: "OpenAI Chat Completions (reasoning model)",
+      adapter: new OpenAIChatCompletionsAdapter({
+        modelId: model,
+        maxTokens: 4_096,
+      }),
+      summarizer: createOpenAIChatSummarizer({
+        apiKey: openaiKey,
+        modelId: model,
+      }),
+      send: async (wire) => {
+        if (wire.max_completion_tokens === undefined || "max_tokens" in wire) {
+          throw new Error(
+            "Reasoning request must carry max_completion_tokens and no max_tokens",
+          );
+        }
+        const reply = await callOpenAIChat(wire, openaiKey);
+        if (reply.stopReason === "length") {
+          throw new Error(
+            "Reasoning reply was cut off at max_completion_tokens (finish_reason length)",
+          );
+        }
+        return reply;
+      },
+    }),
+  );
+}
 
 const geminiKey = process.env.GEMINI_API_KEY;
-if (geminiKey) {
+if (geminiKey && runs("gemini")) {
   const model = process.env.CAIRN_GEMINI_MODEL ?? "gemini-3.5-flash-lite";
   reports.push(
     await runLiveScenario({
@@ -722,7 +1170,7 @@ if (geminiKey) {
 
 if (reports.length === 0) {
   console.error(
-    "No provider API keys found in environment (ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY).",
+    "No scenario ran: no provider API keys found in environment (ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY), or CAIRN_LIVE_SCENARIOS selected none whose key is set.",
   );
   process.exit(1);
 }
@@ -737,6 +1185,19 @@ for (const report of reports) {
   );
   if (report.error !== undefined) {
     console.log(`Error: ${report.error}`);
+  }
+  if (report.thinkingSteps !== undefined) {
+    console.log(
+      "\n| Request | HTTP | Stop | Tool rounds | With thinking | Cache Read | Cache Write | Output Tok | input_transformations |",
+    );
+    console.log("|---|---:|---|---:|---:|---:|---:|---:|---:|");
+    for (const t of report.thinkingSteps) {
+      console.log(
+        `| ${t.step} | ${t.httpStatus} | ${t.stopReason} | ${t.toolRounds} | ${t.roundsWithThinking} | ${t.cacheReadTokens} | ${t.cacheWriteTokens} | ${t.outputTokens} | ${t.inputTransformations} |`,
+      );
+    }
+    console.log("");
+    continue;
   }
   console.log(
     "\n| Turn | HTTP | Prefix FP | Same Prefix? | Input Tok | Cache Read | Cache Write | Output Tok | Reply |",
