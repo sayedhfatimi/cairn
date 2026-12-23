@@ -379,3 +379,61 @@ describe("R3-08: an append does not re-parse the whole log", () => {
     expect((await store.loadEvents(sessionId)).length).toBe(11);
   });
 });
+
+describe("an unlocked read never returns part of one multi-event append", () => {
+  function event(seq: number) {
+    return {
+      seq,
+      eventId: `evt-${seq}`,
+      sessionId: "half-batch",
+      timestamp: 1_000 + seq,
+      type: "PolicyUpdated",
+      policy: {},
+    };
+  }
+
+  test("a read while a writer holds the lock between two lines of its batch waits for the whole batch", async () => {
+    const dir = await makeTempDir();
+    const store = new JsonlSessionStore({ directory: dir });
+    const sessionId = asSessionId("half-batch");
+    await store.appendEvents(sessionId, 0, [event(1)] as never);
+    const file = join(dir, "half-batch.jsonl");
+    const lockPath = `${file}.lock`;
+
+    // A peer mid-append: it holds the lock and has written the first of its two lines.
+    await writeFile(
+      lockPath,
+      JSON.stringify({ pid: 1, token: "peer", createdAt: Date.now() }),
+    );
+    await writeFile(file, `${JSON.stringify(event(2))}\n`, { flag: "a" });
+
+    const reading = store.loadEvents(sessionId);
+    await new Promise((wake) => setTimeout(wake, 40));
+    await writeFile(file, `${JSON.stringify(event(3))}\n`, { flag: "a" });
+    await rm(lockPath);
+
+    const seqs = (await reading).map((e) => e.seq);
+    expect(seqs).toEqual([1, 2, 3]);
+  });
+
+  test("a read that a peer's append outgrew before it finished is read again", async () => {
+    const dir = await makeTempDir();
+    const store = new JsonlSessionStore({ directory: dir });
+    const sessionId = asSessionId("half-batch");
+    await store.appendEvents(sessionId, 0, [event(1)] as never);
+    const file = join(dir, "half-batch.jsonl");
+    // What a read caught mid-batch, after which the peer finished and released its lock:
+    // the file is now longer than the text read, and no lock is held.
+    const caughtMidBatch = `${await readFile(file, "utf8")}${JSON.stringify(event(2))}\n`;
+    await writeFile(file, `${caughtMidBatch}${JSON.stringify(event(3))}\n`);
+    const fsPromises = await import("node:fs/promises");
+    const spy = spyOn(fsPromises, "readFile");
+    spy.mockImplementationOnce((async () => caughtMidBatch) as never);
+    try {
+      const seqs = (await store.loadEvents(sessionId)).map((e) => e.seq);
+      expect(seqs).toEqual([1, 2, 3]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});

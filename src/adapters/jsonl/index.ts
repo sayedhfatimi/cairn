@@ -797,17 +797,22 @@ export class JsonlSessionStore implements SessionStore {
     sessionId: SessionId,
     options?: LoadEventsOptions,
   ): Promise<readonly CanonicalEvent[]> {
-    // Reads without the lock. If the last line is unterminated and unparseable, an append
-    // may be mid-write (in this or another process), so the file is read again under the
-    // advisory lock, which the appender holds until its line is complete; that read is then
-    // judged as any other (a partial tail still there is crash debris: strict throws,
-    // recovery drops it). If the lock cannot be taken, the first read is judged instead,
-    // never a lock error.
+    // Reads without the lock. An append may be mid-write (in this or another process) when
+    // the last line is unterminated and unparseable, and also when the text ends on a line
+    // boundary inside a multi-event append; the read is then not settled (below), so the
+    // file is read again under the advisory lock, which the appender holds until its whole
+    // batch is written. That read is judged as any other (a partial tail still there is
+    // crash debris: strict throws, recovery drops it). If the lock cannot be taken, the
+    // first read is judged instead, never a lock error.
     const filePath = this.sessionFilePath(sessionId);
     let read: { readonly text: string | undefined } = {
       text: await readSessionText(filePath),
     };
-    if (read.text !== undefined && endsWithPartialLine(read.text)) {
+    if (
+      read.text !== undefined &&
+      (endsWithPartialLine(read.text) ||
+        !(await this.isSettledRead(filePath, read.text)))
+    ) {
       let locked = false;
       try {
         read = await this.withFileLock(filePath, async () => {
@@ -827,6 +832,35 @@ export class JsonlSessionStore implements SessionStore {
       return events.filter((e) => e.seq > afterSeq);
     }
     return events;
+  }
+
+  /**
+   * True when unlocked `text` is the whole file as it stood with no append in progress:
+   * after the read, no lock is held, and then the file is exactly as long as `text`.
+   * Appenders write only while holding the lock and files only grow (a recovery rewrite
+   * keeps every complete line), so a lock seen absent after the read means the file then
+   * ended on a batch boundary, and the later size check shows `text` was all of it. A read
+   * caught inside an append fails one check or the other: the lock is still held, or the
+   * append finished and the file outgrew the text.
+   */
+  private async isSettledRead(
+    filePath: string,
+    text: string,
+  ): Promise<boolean> {
+    const lockPath = fitFileName(
+      `${filePath}${LOCK_FILE_SUFFIX}`,
+      LOCK_FILE_SUFFIX,
+    );
+    try {
+      await stat(lockPath);
+      return false;
+    } catch (err) {
+      if (errnoCode(err) !== "ENOENT") {
+        return false;
+      }
+    }
+    const now = await statOrUndefined(filePath);
+    return now !== undefined && now.size === Buffer.byteLength(text, "utf8");
   }
 
   async loadSnapshot(
