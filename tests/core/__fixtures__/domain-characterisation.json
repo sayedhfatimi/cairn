@@ -1159,7 +1159,6 @@
     "ProposalResolved: kind mismatch": "InvariantViolationError: ProposalResolved artifact kind \"plan\" does not match proposal kind \"pin\".",
     "ProposalResolved: pin duplicate": "InvariantViolationError: Duplicate PinId \"pin-human\".",
     "ProposalResolved: pin empty edit": "InvariantViolationError: Approved pin content must be non-empty.",
-    "ProposalResolved: pin in-place other task": "InvariantViolationError: ProposalResolved(\"prop-pin\"): in-place pin must belong to the active task \"task-1\" (got \"task-0\").",
     "ProposalResolved: lesson empty edit": "InvariantViolationError: Lesson content must be non-empty.",
     "ProposalResolved: lesson duplicate": "InvariantViolationError: Duplicate LessonId \"lesson-1\".",
     "ProposalResolved: lesson cap": "LessonCapExceededError: Lesson cap exceeded: 1501 tokens > cap 1500 (currently 10 across 1 active lessons). Specify replacements or merge before adding.",

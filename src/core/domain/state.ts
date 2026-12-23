@@ -542,10 +542,17 @@ function applyApprovedPin(
     artifact.placement,
     proposal.createdTaskId,
   );
+  // An in-place pin belongs to the active task (so closing it promotes the pin), also
+  // when it comes from an earlier task's proposal approved late. Earlier versions only
+  // wrote in-place approvals whose proposal was the active task's, so replay is unchanged.
+  const createdTaskId =
+    placement === "in-place" && state.activeTaskId !== null
+      ? state.activeTaskId
+      : proposal.createdTaskId;
   assertValidInPlacePlacement(
     state,
     placement,
-    proposal.createdTaskId,
+    createdTaskId,
     `ProposalResolved("${event.proposalId}")`,
   );
   const nextPins = w.map(state.pins);
@@ -561,7 +568,7 @@ function applyApprovedPin(
           ...deepClone(proposal.provenance),
           proposalId: proposal.proposalId,
         },
-        createdTaskId: proposal.createdTaskId,
+        createdTaskId,
       },
       event,
     ),

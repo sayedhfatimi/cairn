@@ -5,6 +5,9 @@
  * it pins folded-state contents and key order, every fold error class and message, and the
  * `isValidStateSnapshot` verdict per guarded field. Regenerate only against that base with
  * `CAIRN_UPDATE_DOMAIN_FIXTURES=1 bun test tests/core/domain-characterisation.test.ts`.
+ * One deliberate change since, edited by hand (owner, 2026-12-23, review R2-09): the fold
+ * error case "ProposalResolved: pin in-place other task" is gone, because an in-place
+ * approval now belongs to the active task whichever task proposed it.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";

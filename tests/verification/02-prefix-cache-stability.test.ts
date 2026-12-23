@@ -246,3 +246,74 @@ describe("R2-09: Zone 3 changes mid-task (spec property 2)", () => {
     );
   });
 });
+
+describe("R2-09: a late-approved pin goes in place under the active task", () => {
+  test("approving an earlier task's proposal mid-task keeps the prefix, and the pin is promoted at close", async () => {
+    const clock = new ManualClock(1_000);
+    const session = await ContextSession.open({
+      sessionId: asSessionId("prefix-late-approval"),
+      store: new InMemorySessionStore(),
+      provider: new MockProviderAdapter(),
+      summarizer: new DeterministicSummarizer(),
+      clock,
+      idGenerator: createSequentialIdGenerator(),
+    });
+    const proposalId = await session.proposePin({
+      kind: "verbatim",
+      content: "Retry budget is 3.",
+    });
+    const closed = await session.closeTask({ outcome: "completed" });
+    expect(closed.pendingProposals.map((p) => p.proposalId)).toEqual([
+      proposalId,
+    ]);
+    const task2 = await session.startTask("Task 2");
+    await session.recordTurn({
+      kind: "user_turn",
+      turnId: asTurnId("t2-u1"),
+      content: [{ kind: "text", text: "working" }],
+      timestamp: clock.advance(10),
+    });
+    const before = await session.prepareRequest(HEADER);
+    await session.approveProposal(proposalId);
+    const after = await session.prepareRequest(HEADER);
+    if (before.status !== "ready" || after.status !== "ready") {
+      throw new Error("expected ready requests");
+    }
+    expect(after.projection.prefixFingerprint).toBe(
+      before.projection.prefixFingerprint,
+    );
+    const pin = [...session.state.pins.values()].find(
+      (p) => p.provenance.proposalId === proposalId,
+    );
+    if (pin === undefined) throw new Error("expected the approved pin");
+    expect(pin).toMatchObject({ placement: "in-place", createdTaskId: task2 });
+    expect(
+      after.projection.zone4WorkingMaterial.some(
+        (e) => e.kind === "in_place_pin" && e.pinId === pin.pinId,
+      ),
+    ).toBe(true);
+
+    const closed2 = await session.closeTask({ outcome: "completed" });
+    expect(closed2.promotedPinIds).toEqual([pin.pinId]);
+    expect(session.state.pins.get(pin.pinId)?.placement).toBe("consolidated");
+  });
+
+  test("with no active task a late approval is consolidated", async () => {
+    const session = await ContextSession.open({
+      sessionId: asSessionId("prefix-late-approval-idle"),
+      store: new InMemorySessionStore(),
+      provider: new MockProviderAdapter(),
+      summarizer: new DeterministicSummarizer(),
+      clock: new ManualClock(1_000),
+      idGenerator: createSequentialIdGenerator(),
+    });
+    const proposalId = await session.proposePin({
+      kind: "verbatim",
+      content: "x",
+    });
+    await session.closeTask({ outcome: "completed" });
+    await session.approveProposal(proposalId);
+    const pin = [...session.state.pins.values()][0];
+    expect(pin?.placement).toBe("consolidated");
+  });
+});

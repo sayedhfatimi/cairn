@@ -1023,19 +1023,6 @@ export function foldErrorCases(): FoldCase[] {
       ),
     ],
     [
-      "ProposalResolved: pin in-place other task",
-      f(
-        withProposal(base, asProposalId("prop-pin"), { createdTaskId: TASK_0 }),
-        resolve({
-          appliedArtifact: {
-            kind: "pin",
-            pinId: asPinId("pin-new"),
-            placement: "in-place",
-          },
-        }),
-      ),
-    ],
-    [
       "ProposalResolved: lesson empty edit",
       f(
         base,
