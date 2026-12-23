@@ -183,8 +183,12 @@ describe("summarizer characterisation", () => {
       "err:OpenAI Chat summarizer returned invalid JSON (HTTP 200).",
       "err:OpenAI Chat summarizer returned invalid JSON (HTTP 200).",
     ]);
-    // Without timeoutMs or signal no AbortSignal is attached to the request.
-    expect(inits.every((i) => !("signal" in (i as object)))).toBe(true);
+    // Without timeoutMs the default timeout (R3-10) attaches an AbortSignal to every request.
+    expect(
+      inits.every(
+        (i) => (i as { signal?: unknown }).signal instanceof AbortSignal,
+      ),
+    ).toBe(true);
   });
 
   test("header precedence: caller headers override auth except OpenAI Chat's authorization", async () => {

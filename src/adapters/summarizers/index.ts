@@ -46,12 +46,18 @@ const ANTHROPIC_DEFAULT_VERSION = "2023-06-01";
 const OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1";
 const GEMINI_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com";
 
+/** Default `timeoutMs`: a stalled upstream must not hold the session queue indefinitely. */
+const DEFAULT_TIMEOUT_MS = 120_000;
+
 export interface BaseFetchSummarizerOptions extends SummarizerBudgetOptions {
   readonly modelId: string;
   readonly baseUrl?: string;
   readonly headers?: Readonly<Record<string, string>>;
   readonly fetch?: FetchLike;
-  /** Optional request timeout in milliseconds; aborts stalled upstream requests. */
+  /**
+   * Request timeout in milliseconds; aborts stalled upstream requests. Defaults to 120,000
+   * (two minutes). `0`, a negative or a non-finite value turns the timeout off.
+   */
   readonly timeoutMs?: number;
   /** Optional caller-supplied AbortSignal to cancel in-flight summarization requests. */
   readonly signal?: AbortSignal;
@@ -125,7 +131,10 @@ function createFetchSummarizer<TResponse>(
           body: JSON.stringify(request.body),
         },
         spec.providerLabel,
-        options,
+        {
+          timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+          ...(options.signal !== undefined ? { signal: options.signal } : {}),
+        },
       );
       const parsed = spec.parseResponse(body as TResponse, {
         turnId: asTurnId(SUMMARIZER_TURN_ID),

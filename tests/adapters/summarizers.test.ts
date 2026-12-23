@@ -424,7 +424,7 @@ describe("LLM SummarizationPort adapters (cairn/adapters/summarizers)", () => {
       "already cancelled",
     );
 
-    // Without timeoutMs or signal no AbortSignal is passed to fetch at all.
+    // Without timeoutMs or signal the default timeout (R3-10) still attaches a signal.
     const plainCalls: (AbortSignal | undefined)[] = [];
     const plain = createOpenAIResponsesSummarizer({
       modelId: "gpt-5-mini",
@@ -449,7 +449,60 @@ describe("LLM SummarizationPort adapters (cairn/adapters/summarizers)", () => {
     expect((await plain.distillPin({ sourceText: "src" })).content).toBe(
       "fine",
     );
-    expect(plainCalls).toEqual([undefined]);
+    expect(plainCalls.length).toBe(1);
+    expect(plainCalls[0]).toBeInstanceOf(AbortSignal);
     expect(seenSignals.every((s) => s instanceof AbortSignal)).toBe(true);
+  });
+});
+
+describe("R3-10: fetch summarizers default to a finite timeout", () => {
+  test("without timeoutMs a stalled upstream is aborted after 120 s", async () => {
+    const hangingFetch: FetchLike = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        const signal = init?.signal;
+        if (signal === undefined) return;
+        signal.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        });
+      });
+    // Capture the timer instead of waiting two minutes, then fire it by hand.
+    const timers: { readonly fire: () => void; readonly ms: number }[] = [];
+    const realSetTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+      timers.push({ fire: fn, ms: ms ?? 0 });
+      return realSetTimeout(() => undefined, 0);
+    }) as typeof setTimeout;
+    let pending: Promise<unknown>;
+    try {
+      pending = createOpenAIChatSummarizer({
+        modelId: "gpt-4o-mini",
+        fetch: hangingFetch,
+      }).distillPin({ sourceText: "src" });
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
+    expect(timers.map((t) => t.ms)).toEqual([120_000]);
+    timers[0]?.fire();
+    await expect(pending).rejects.toThrow(
+      "OpenAI Chat summarizer timed out after 120000ms",
+    );
+  });
+
+  test("timeoutMs: 0 still turns the timeout off", async () => {
+    const seen: (AbortSignal | undefined)[] = [];
+    const s = createOpenAIChatSummarizer({
+      modelId: "gpt-4o-mini",
+      timeoutMs: 0,
+      fetch: async (_url, init) => {
+        seen.push(init?.signal);
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ choices: [{ message: { content: "fine" } }] }),
+        };
+      },
+    });
+    expect((await s.distillPin({ sourceText: "src" })).content).toBe("fine");
+    expect(seen).toEqual([undefined]);
   });
 });
