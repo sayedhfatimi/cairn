@@ -68,7 +68,10 @@
         {
           "type": "tool_result",
           "tool_use_id": "m-orphan",
-          "content": "orphan result"
+          "content": "orphan result",
+          "cache_control": {
+            "type": "ephemeral"
+          }
         }
       ]
     }

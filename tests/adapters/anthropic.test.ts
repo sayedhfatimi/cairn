@@ -17,6 +17,12 @@ import {
   DEFAULT_BUDGET_CONFIG,
   type HarnessHeader,
 } from "../../src/core/index.js";
+import {
+  GOLDEN_PROJECTION,
+  GOLDEN_PROJECTION_LESSONS_ONLY,
+  GOLDEN_PROJECTION_MINIMAL,
+  GOLDEN_PROJECTION_PLAN_ONLY,
+} from "../golden/fixture-projection.js";
 
 const HEADER: HarnessHeader = {
   systemPrompt: "You are an expert TypeScript engineer.",
@@ -216,5 +222,156 @@ describe("AnthropicMessagesAdapter (cairn/adapters/anthropic)", () => {
           cacheWriteToReadRatio: Number.NaN,
         }),
     ).toThrow();
+  });
+});
+
+describe("R3-02: Anthropic caches Zone 4 with a rolling breakpoint", () => {
+  type Wire = ReturnType<AnthropicMessagesAdapter["serialize"]>;
+
+  /** Every block carrying cache_control, as "system[i]" / "messages[i].content[j]". */
+  function markerPositions(request: Wire): string[] {
+    const at: string[] = [];
+    request.system.forEach((b, i) => {
+      if (b.cache_control !== undefined) at.push(`system[${i}]`);
+    });
+    request.messages.forEach((m, i) => {
+      m.content.forEach((b, j) => {
+        if ("cache_control" in b && b.cache_control !== undefined) {
+          at.push(`messages[${i}].content[${j}]`);
+        }
+      });
+    });
+    return at;
+  }
+
+  async function serialized(session: ContextSession<Wire>): Promise<Wire> {
+    const prepared = await session.prepareRequest(HEADER);
+    if (prepared.status !== "ready") {
+      throw new Error(`prepareRequest: ${prepared.status}`);
+    }
+    return prepared.serialized;
+  }
+
+  /** The request with every cache_control marker removed (markers may move freely). */
+  function unmarked(request: Wire): unknown {
+    return JSON.parse(
+      JSON.stringify(request, (key, value) =>
+        key === "cache_control" ? undefined : value,
+      ),
+    );
+  }
+
+  test("the last block of the last message carries the fourth breakpoint, and the previous request stays a cacheable prefix", async () => {
+    const adapter = new AnthropicMessagesAdapter({
+      modelId: "claude-sonnet-5-5",
+    });
+    const session = await ContextSession.open({
+      sessionId: asSessionId("r3-02"),
+      store: new InMemorySessionStore(),
+      provider: adapter,
+      summarizer: new DeterministicSummarizer(),
+      clock: new ManualClock(1_000),
+      idGenerator: createSequentialIdGenerator(),
+    });
+    await session.updatePlan("Audit auth", "R3-02");
+    await session.pin({
+      kind: "verbatim",
+      content: "Audience is checkout-api.",
+    });
+    await session.recordTurn({
+      kind: "user_turn",
+      turnId: asTurnId("u1"),
+      content: [{ kind: "text", text: "Audit auth.ts" }],
+      timestamp: 1_000,
+    });
+    await session.recordTurn({
+      kind: "tool_exchange",
+      turnId: asTurnId("x1"),
+      toolUses: [
+        {
+          kind: "tool_use",
+          toolCallId: asToolCallId("c1"),
+          name: "read_file",
+          input: { path: "auth.ts" },
+        },
+      ],
+      toolResults: [
+        { kind: "tool_result", toolCallId: asToolCallId("c1"), content: "aud" },
+      ],
+      timestamp: 1_001,
+    });
+    const first = await serialized(session);
+    const last = first.messages.length - 1;
+    const lastBlock = (first.messages[last]?.content.length ?? 0) - 1;
+    // The system[] breakpoints as before (here Zone 1 and Zone 2), then the last block of
+    // the last message.
+    expect(markerPositions(first)).toEqual([
+      "system[0]",
+      "system[1]",
+      `messages[${last}].content[${lastBlock}]`,
+    ]);
+    expect(first.messages[last]?.content[lastBlock]).toEqual({
+      type: "tool_result",
+      tool_use_id: "c1",
+      content: "aud",
+      cache_control: { type: "ephemeral" },
+    });
+
+    await session.recordTurn({
+      kind: "assistant_turn",
+      turnId: asTurnId("a1"),
+      content: [{ kind: "text", text: "Audience checked." }],
+      timestamp: 1_002,
+    });
+    await session.recordTurn({
+      kind: "user_turn",
+      turnId: asTurnId("u2"),
+      content: [{ kind: "text", text: "Next." }],
+      timestamp: 1_003,
+    });
+    const second = await serialized(session);
+    expect(markerPositions(second)).toEqual([
+      "system[0]",
+      "system[1]",
+      `messages[${second.messages.length - 1}].content[0]`,
+    ]);
+    // Apart from the moving marker, the first request is a byte prefix of the second,
+    // so the second reads Zone 4 from the cache the first one wrote.
+    const a = unmarked(first) as { messages: unknown[] };
+    const b = unmarked(second) as { messages: unknown[] };
+    expect(b.messages.slice(0, a.messages.length)).toEqual(a.messages);
+    expect({ ...b, messages: [] }).toEqual({ ...a, messages: [] });
+  });
+
+  test("never more than four markers, and none on an empty Zone 4", () => {
+    const adapter = new AnthropicMessagesAdapter({ modelId: "m" });
+    const empty = adapter.serialize({
+      schemaVersion: 1,
+      zone1Header: { systemPrompt: "S" },
+      zone2LivingPlan: { revision: 1, content: "P" },
+      zone3Survivors: null,
+      primaryCacheBreakpoint: { afterZone: 2 },
+      zone4WorkingMaterial: [],
+      prefixFingerprint: "sha256:x",
+    } as never);
+    expect(markerPositions(empty)).toEqual(["system[0]", "system[1]"]);
+
+    // All three Zone 1–3 breakpoints plus the rolling one: Anthropic's maximum.
+    const full = adapter.serialize(GOLDEN_PROJECTION);
+    expect(markerPositions(full)).toEqual([
+      "system[0]",
+      "system[1]",
+      "system[2]",
+      `messages[${full.messages.length - 1}].content[6]`,
+    ]);
+    for (const projection of [
+      GOLDEN_PROJECTION_MINIMAL,
+      GOLDEN_PROJECTION_PLAN_ONLY,
+      GOLDEN_PROJECTION_LESSONS_ONLY,
+    ]) {
+      expect(
+        markerPositions(adapter.serialize(projection)).length,
+      ).toBeLessThanOrEqual(4);
+    }
   });
 });

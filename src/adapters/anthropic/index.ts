@@ -54,18 +54,24 @@ export interface AnthropicToolDefinition {
 }
 
 export type AnthropicContentBlock =
-  | { readonly type: "text"; readonly text: string }
+  | {
+      readonly type: "text";
+      readonly text: string;
+      readonly cache_control?: AnthropicCacheControl;
+    }
   | {
       readonly type: "tool_use";
       readonly id: string;
       readonly name: string;
       readonly input: unknown;
+      readonly cache_control?: AnthropicCacheControl;
     }
   | {
       readonly type: "tool_result";
       readonly tool_use_id: string;
       readonly content: string;
       readonly is_error?: boolean;
+      readonly cache_control?: AnthropicCacheControl;
     };
 
 export interface AnthropicMessage {
@@ -231,6 +237,7 @@ function nonEmptyTextBlocks(
 /**
  * Zones 1–3 as system blocks. Cache breakpoints sit on Zone 1 (stable across plan
  * updates/closeTask), on Zone 2 when the primary breakpoint is at or after it, and on Zone 3.
+ * The fourth (Anthropic's maximum) is the rolling Zone 4 breakpoint, `withRollingBreakpoint`.
  */
 function buildSystemBlocks(
   projection: RequestProjection,
@@ -324,6 +331,31 @@ function buildMessages(
   });
 
   return rawMessages.map((m) => ({ role: m.role, content: m.items }));
+}
+
+/**
+ * Marks the last block of the last message with `cache_control`, so each request writes
+ * Zone 4 to the cache and the next one, which only appends, reads it back. The marker
+ * moves every request; earlier marked positions stay valid cache read points.
+ */
+function withRollingBreakpoint(
+  messages: readonly AnthropicMessage[],
+): AnthropicMessage[] {
+  const out = [...messages];
+  const lastIndex = out.length - 1;
+  const last = out[lastIndex];
+  const lastBlock = last?.content[last.content.length - 1];
+  if (last === undefined || lastBlock === undefined) {
+    return out;
+  }
+  out[lastIndex] = {
+    role: last.role,
+    content: [
+      ...last.content.slice(0, -1),
+      { ...lastBlock, cache_control: { type: "ephemeral" } },
+    ],
+  };
+  return out;
 }
 
 /** tool_result ordering/duplicates in a user message, and orphans with no preceding tool_use. */
@@ -468,7 +500,9 @@ export class AnthropicMessagesAdapter
       max_tokens: this.maxTokens,
       system: buildSystemBlocks(projection),
       ...(tools !== undefined ? { tools } : {}),
-      messages: buildMessages(projection.zone4WorkingMaterial),
+      messages: withRollingBreakpoint(
+        buildMessages(projection.zone4WorkingMaterial),
+      ),
     };
   }
 
