@@ -15,9 +15,10 @@ import { runIdSequenceScript } from "./__fixtures__/id-sequence-script.js";
  * One deliberate change since: cairn 0.9.3 made `supersedePin` keep the caller's
  * `provenance.excerptRange`, so the script's `PinSuperseded` event now carries it.
  * Another since (owner, 2026-12-23, review R2-03): automatic Stage 2 now runs only when it
- * can bring Zone 4 under `compactionThreshold`, so the script uses a threshold of 300 and
+ * can bring Zone 4 under `compactionThreshold`, so the script uses a threshold of 350 and
  * longer tool-exchange preambles to keep both automatic Stage-2 passes below (seq 15,
- * 33–34); only those texts and the threshold changed in the fixtures.
+ * 33–34); only those texts and the threshold changed in the fixtures, plus one counted
+ * text (the empty summary entry Stage 2's estimate counts), so `countCalls` is 44.
  *
  * Set `CAIRN_UPDATE_ID_SEQUENCE=1` to rewrite the fixture (only for a deliberate behaviour
  * change; then run `biome format --write` on it so only the changed lines differ).
@@ -141,7 +142,7 @@ describe("id sequence (refactor pass 1 characterisation)", () => {
 
   test("countTokens call count of the fixed command script", async () => {
     const { countCalls, coldCountCalls } = await runIdSequenceScript();
-    expect(countCalls).toBe(43);
+    expect(countCalls).toBe(44);
     expect(coldCountCalls).toBe(21);
   });
 });

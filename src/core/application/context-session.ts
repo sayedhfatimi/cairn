@@ -40,7 +40,10 @@ import {
   planStage1MaskBatch,
   type Stage1MaskSkipReason,
 } from "../compiler/masking.js";
-import { renderTurnGroupText } from "../compiler/render.js";
+import {
+  renderTurnGroupText,
+  renderWorkingEntryText,
+} from "../compiler/render.js";
 import {
   resolveSourceTaskId,
   SESSION_SOURCE_TASK_ID,
@@ -65,6 +68,7 @@ import { InvariantViolationError } from "../domain/errors.js";
 import type { BaseCanonicalEvent, CanonicalEvent } from "../domain/events.js";
 import {
   type ArchiveRef,
+  asCompactionId,
   asLessonId,
   asPinId,
   asProposalId,
@@ -921,24 +925,34 @@ export class ContextSession<TWireRequest = unknown> {
   }
 
   /**
-   * True when summarising every span Stage 2 would compact gets Zone 4's working material
-   * under `compactionThreshold` (the best case: the summaries themselves cost a little).
-   * Entries Stage 2 keeps (in-place pins, the most recent turns, pinned turns, restored
-   * spans) count in full.
+   * True when Stage 2 can get Zone 4's working material under `compactionThreshold`, in
+   * the best case: every span it would compact is removed and replaced by an empty
+   * summary entry (the real summary text only costs more). Entries Stage 2 keeps
+   * (in-place pins, the most recent turns, pinned turns, restored spans) count in full.
    */
   private async stage2CanReachThreshold(
     compiled: CompileProjectionResult,
   ): Promise<boolean> {
-    const spanTexts = planStage2CompactionSpans(this.currentState).flatMap(
-      (span) => span.turns.map(renderTurnGroupText),
+    const spans = planStage2CompactionSpans(this.currentState);
+    const removedTexts = spans.flatMap((span) =>
+      span.turns.map(renderTurnGroupText),
     );
-    const counts = await this.countForPass(spanTexts);
-    const compactable = spanTexts.reduce(
+    // One summary entry per span; its id is not drawn yet, so a stand-in id.
+    const summaryEnvelope = renderWorkingEntryText({
+      kind: "compaction_summary",
+      compactionId: asCompactionId("comp-0"),
+      summaryText: "",
+      provenanceTurnIds: [],
+      epistemicStatus: "derived",
+    });
+    const counts = await this.countForPass([...removedTexts, summaryEnvelope]);
+    const removed = removedTexts.reduce(
       (sum, text) => sum + (counts.get(text) ?? 0),
       0,
     );
+    const added = spans.length * (counts.get(summaryEnvelope) ?? 0);
     return (
-      compiled.telemetry.zoneTokens.zone4WorkingMaterial - compactable <
+      compiled.telemetry.zoneTokens.zone4WorkingMaterial - removed + added <
       this.currentState.budget.compactionThreshold
     );
   }

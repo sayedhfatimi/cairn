@@ -310,6 +310,40 @@ describe("R2-03: relief runs only when compaction can help", () => {
     expect(session.state.compactions).toHaveLength(0);
   });
 
+  test("Stage 2 is skipped when the summaries it would add cost more than the turns it removes", async () => {
+    const { session, clock, summarizer } = await proseSession({
+      compactionThreshold: 52,
+    });
+    // Tiny turns, each its own span (standalone in-place pins split them), then a recent turn.
+    for (const [i, text] of ["OK", "Go", "Hm"].entries()) {
+      await session.recordTurn({
+        kind: "user_turn",
+        turnId: asTurnId(`tiny${i}`),
+        content: [{ kind: "text", text }],
+        timestamp: clock.advance(10),
+      });
+      await session.pin({ kind: "verbatim", content: `Pin number ${i} here.` });
+    }
+    await session.recordTurn({
+      kind: "assistant_turn",
+      turnId: asTurnId("recent"),
+      content: [{ kind: "text", text: "R".repeat(60) }],
+      timestamp: clock.advance(10),
+    });
+    // Over the threshold, and removing the three tiny turns alone would get under it.
+    const probe = await session.prepareRequest(HEADER, undefined, {
+      autoCompact: false,
+    });
+    const zone4 = probe.telemetry.zoneTokens.zone4WorkingMaterial;
+    expect(zone4).toBeGreaterThan(52);
+    expect(zone4 - 3).toBeLessThan(52);
+
+    const prepared = await session.prepareRequest(HEADER);
+    expect(prepared.status).toBe("ready");
+    expect(summarizer.calls.filter((c) => c.op === "compactSpan")).toEqual([]);
+    expect(prepared.telemetry.zoneTokens.zone4WorkingMaterial).toBe(zone4);
+  });
+
   test("Stage 2 still runs when compacting the eligible spans gets Zone 4 under the threshold", async () => {
     const { session, clock, summarizer } = await proseSession({
       compactionThreshold: 1_000,

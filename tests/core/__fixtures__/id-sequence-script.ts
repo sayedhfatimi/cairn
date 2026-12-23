@@ -42,7 +42,7 @@ function toolExchange(n: number, body: string) {
     turnId: asTurnId(`x-${n}`),
     assistantPreamble: [
       // Long enough that automatic Stage 2 can bring Zone 4 under the threshold.
-      { kind: "text" as const, text: `Reading ${n}. ${"Notes. ".repeat(40)}` },
+      { kind: "text" as const, text: `Reading ${n}. ${"Notes. ".repeat(60)}` },
     ],
     toolUses: [
       {
@@ -118,7 +118,7 @@ export async function runIdSequenceScript(): Promise<IdSequenceRun> {
       maskRecencyTurns: 1,
       minMaskTargetTokens: 10,
       minReclaimTokens: 10,
-      compactionThreshold: 300,
+      compactionThreshold: 350,
       compactionKeepRecentTurns: 1,
       zone4NudgeThreshold: 10,
     },
