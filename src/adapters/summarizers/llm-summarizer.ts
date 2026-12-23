@@ -8,6 +8,7 @@ import type {
   DistillPinResult,
   SummarizationPort,
 } from "../../core/index.js";
+import { toSingleLine } from "../../core/index.js";
 import {
   extractJsonObject,
   sanitizeConsolidationDraft,
@@ -244,11 +245,12 @@ export class LlmSummarizer implements SummarizationPort {
       };
     }
 
+    // One line per item, so pin or stub text can't forge prompt structure.
     const pinLines = input.activePins.map(
-      (p) => `- ${p.pinId} (${p.kind}): ${p.content}`,
+      (p) => `- ${p.pinId} (${p.kind}): ${toSingleLine(p.content)}`,
     );
     const stubLines = (input.taskStubs ?? []).map(
-      (s) => `- ${s.stubId} (${s.outcome}): ${s.summaryLine}`,
+      (s) => `- ${s.stubId} (${s.outcome}): ${toSingleLine(s.summaryLine)}`,
     );
 
     const raw = await this.completeText({

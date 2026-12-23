@@ -13,7 +13,13 @@ import { canonicalStringify } from "./canonical-json.js";
 
 function isLineBreak(char: string): boolean {
   return (
-    char === "\n" || char === "\r" || char === "\u2028" || char === "\u2029"
+    char === "\n" ||
+    char === "\r" ||
+    char === "\v" ||
+    char === "\f" ||
+    char === "\u0085" ||
+    char === "\u2028" ||
+    char === "\u2029"
   );
 }
 
@@ -22,12 +28,14 @@ function isSpaceOrTab(char: string): boolean {
 }
 
 /**
- * `text` on one line: each run of line breaks (`\r\n`, `\n`, `\r`, U+2028 LINE SEPARATOR,
- * U+2029 PARAGRAPH SEPARATOR), together with the spaces and tabs around it, becomes one
- * space. Nothing else changes (the ends are not trimmed), so text without a line break
- * comes back byte-identical. Core renders model-written text through it (every task
- * stub line, model-authored pin content, provisional proposal content) so a newline in
- * it can't forge another line in the zones, such as a human-authority pin.
+ * `text` on one line: each run of line breaks (`\r\n`, `\n`, `\r`, `\v`, `\f`, U+0085
+ * NEXT LINE, U+2028 LINE SEPARATOR, U+2029 PARAGRAPH SEPARATOR), together with the spaces
+ * and tabs around it, becomes one space. Nothing else changes (the ends are not trimmed),
+ * so text without a line break comes back byte-identical. Core renders model- and
+ * summarizer-written text through it (every task stub line, model-authored pin and
+ * lesson content, consolidated pin content, compaction summaries, provisional proposal
+ * content) so a newline in it can't forge another line in the zones, such as a
+ * human-authority pin.
  */
 export function toSingleLine(text: string): string {
   // One linear pass (a regex with a leading `[ \t]*` backtracks quadratically over a long
@@ -60,12 +68,18 @@ export function toSingleLine(text: string): string {
   return out;
 }
 
-/** Pin content as rendered: model-authored content on one line, human content as written. */
+/**
+ * Pin content as rendered: model-authored content, and content a consolidation wrote
+ * (`mergedFrom` set: the summarizer drafted it), on one line; human content as written.
+ */
 function renderedPinContent(
   content: string,
   authority: Pin["authority"],
+  mergedFrom?: Pin["mergedFrom"],
 ): string {
-  return authority === "model_autonomous" ? toSingleLine(content) : content;
+  return authority === "model_autonomous" || mergedFrom !== undefined
+    ? toSingleLine(content)
+    : content;
 }
 
 /** Zone 1 text: system prompt, standing rules, canonical JSON of the tool definitions. */
@@ -89,11 +103,16 @@ export function renderZone2Text(plan: Zone2LivingPlan): string {
 
 export function renderPinLine(pin: Pin): string {
   const authorityTag = pin.authority === "model_autonomous" ? ", MODEL" : "";
-  return `[Pin ${pin.pinId} (${pin.kind}${authorityTag})]: ${renderedPinContent(pin.content, pin.authority)}`;
+  return `[Pin ${pin.pinId} (${pin.kind}${authorityTag})]: ${renderedPinContent(pin.content, pin.authority, pin.mergedFrom)}`;
 }
 
 export function renderLessonLine(lesson: Lesson): string {
-  return `[Lesson ${lesson.lessonId}]: ${lesson.content}`;
+  // A lesson approved without a human is model-written: on one line, like model pins.
+  const content =
+    lesson.authority === "model_autonomous"
+      ? toSingleLine(lesson.content)
+      : lesson.content;
+  return `[Lesson ${lesson.lessonId}]: ${content}`;
 }
 
 export function renderStubLine(stub: TaskStub): string {
@@ -128,7 +147,8 @@ export function renderWorkingEntryText(entry: WorkingMaterialEntry): string {
     case "turn_group":
       return renderTurnGroupText(entry.turnGroup);
     case "compaction_summary":
-      return `[Mid-Task Summary (derived, unpinned) ${entry.compactionId}]: ${entry.summaryText}`;
+      // Summarizer-written: on one line.
+      return `[Mid-Task Summary (derived, unpinned) ${entry.compactionId}]: ${toSingleLine(entry.summaryText)}`;
     case "restored_span":
       return `${RESTORED_ARCHIVE_LABEL} ${entry.archiveRef}]: ${entry.content}`;
     case "in_place_pin": {

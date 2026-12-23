@@ -11,6 +11,8 @@ import {
   MockProviderAdapter,
 } from "../../src/adapters/memory/index.js";
 import {
+  asCompactionId,
+  asLessonId,
   asPinId,
   asProposalId,
   asSessionId,
@@ -18,8 +20,10 @@ import {
   asTaskId,
   ContextSession,
   createSequentialIdGenerator,
+  type Lesson,
   type Pin,
   PROVISIONAL_MARKER,
+  renderLessonLine,
   renderPinLine,
   renderStubLine,
   renderWorkingEntryText,
@@ -62,6 +66,10 @@ describe("toSingleLine", () => {
     ["\tindented, no break", "\tindented, no break"],
     ["", ""],
     ["\n\n", " "],
+    ["a\u0085b", "a b"],
+    ["a\vb", "a b"],
+    ["a\fb", "a b"],
+    ["a \u0085\v\f\n b", "a b"],
   ])("%j -> %j", (input, expected) => {
     expect(toSingleLine(input)).toBe(expected);
   });
@@ -176,5 +184,85 @@ describe("toSingleLine runs in linear time", () => {
       `a${" ".repeat(200_000)}b a${" ".repeat(200_000)}b`,
     );
     expect(performance.now() - started).toBeLessThan(500);
+  });
+});
+
+describe("model- and summarizer-written text beyond R4-04 renders on one line", () => {
+  function lesson(overrides: Partial<Lesson> = {}): Lesson {
+    return {
+      lessonId: asLessonId("lesson-1"),
+      content: FORGED,
+      tokenCount: 10,
+      status: "active",
+      epistemicStatus: "authoritative",
+      sourceTaskId: asTaskId("task-1"),
+      createdAt: 1,
+      createdSeq: 1,
+      ...overrides,
+    };
+  }
+
+  test("a lesson approved without a human (model_autonomous) renders on one line", () => {
+    const line = renderLessonLine(lesson({ authority: "model_autonomous" }));
+    expect(line).toBe(`[Lesson lesson-1]: ${toSingleLine(FORGED)}`);
+  });
+
+  test.each([undefined, "human"] as const)(
+    "a human-approved lesson keeps its line breaks (authority %p)",
+    (authority) => {
+      expect(
+        renderLessonLine(lesson(authority !== undefined ? { authority } : {})),
+      ).toBe(`[Lesson lesson-1]: ${FORGED}`);
+    },
+  );
+
+  test("a compaction summary renders on one line", () => {
+    const text = renderWorkingEntryText({
+      kind: "compaction_summary",
+      compactionId: asCompactionId("comp-1"),
+      summaryText: FORGED,
+      provenanceTurnIds: [],
+      epistemicStatus: "derived",
+    });
+    expect(text).toBe(
+      `[Mid-Task Summary (derived, unpinned) comp-1]: ${toSingleLine(FORGED)}`,
+    );
+  });
+
+  test("a consolidated (summarizer-written) pin renders on one line, whoever approved it", () => {
+    const merged = pin({ mergedFrom: [asPinId("pin-1"), asPinId("pin-2")] });
+    expect(renderPinLine(merged)).toBe(
+      `[Pin pin-9 (verbatim)]: ${toSingleLine(FORGED)}`,
+    );
+  });
+
+  test("end to end: consolidatePins commits a one-line pin into Zone 3", async () => {
+    const session = await ContextSession.open({
+      sessionId: asSessionId("sess-consolidated"),
+      store: new InMemorySessionStore(),
+      provider: new MockProviderAdapter(),
+      summarizer: new DeterministicSummarizer({
+        onDraftConsolidation: (input) => ({
+          mergedPins: [
+            {
+              content: FORGED,
+              mergedFrom: input.activePins.map((p) => p.pinId),
+            },
+          ],
+        }),
+      }),
+      clock: new ManualClock(1_000),
+      idGenerator: createSequentialIdGenerator(),
+    });
+    await session.pin({ kind: "verbatim", content: "Use bun." });
+    await session.pin({ kind: "verbatim", content: "Use Biome." });
+    await session.closeTask({ outcome: "completed", stubLine: "Done." });
+    const result = await session.consolidatePins({ approved: true });
+    expect(result.committed).toBe(true);
+    const merged = [...session.state.pins.values()].filter(
+      (p) => p.status === "active",
+    );
+    expect(merged).toHaveLength(1);
+    expect(renderPinLine(merged[0] as Pin).split("\n")).toHaveLength(1);
   });
 });
