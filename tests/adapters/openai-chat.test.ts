@@ -126,3 +126,41 @@ describe("OpenAIChatCompletionsAdapter (cairn/adapters/openai-chat)", () => {
     expect(errors).toHaveLength(2);
   });
 });
+
+describe("R3-04 / owner question D: the OpenAI Chat adapter sends max_completion_tokens", () => {
+  const projection = {
+    schemaVersion: 1,
+    zone1Header: { systemPrompt: "S" },
+    zone2LivingPlan: null,
+    zone3Survivors: null,
+    primaryCacheBreakpoint: { afterZone: 1 },
+    zone4WorkingMaterial: [],
+    prefixFingerprint: "sha256:d",
+  } as never;
+
+  test("maxTokens goes out as max_completion_tokens unless the server needs max_tokens", () => {
+    const openai = new OpenAIChatCompletionsAdapter({
+      modelId: "gpt-5-mini",
+      maxTokens: 1_024,
+    }).serialize(projection);
+    expect(Object.keys(openai)).toEqual([
+      "model",
+      "messages",
+      "max_completion_tokens",
+    ]);
+    expect(openai.max_completion_tokens).toBe(1_024);
+
+    const local = new OpenAIChatCompletionsAdapter({
+      modelId: "llama3",
+      maxTokens: 512,
+      maxTokensParameter: "max_tokens",
+    }).serialize(projection);
+    expect(Object.keys(local)).toEqual(["model", "messages", "max_tokens"]);
+    expect(local.max_tokens).toBe(512);
+
+    const unset = new OpenAIChatCompletionsAdapter({
+      modelId: "gpt-5-mini",
+    }).serialize(projection);
+    expect(Object.keys(unset)).toEqual(["model", "messages"]);
+  });
+});

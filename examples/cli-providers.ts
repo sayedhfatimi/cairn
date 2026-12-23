@@ -405,6 +405,9 @@ export function createCliProviderBundle(
     const provider = new OpenAIChatCompletionsAdapter({
       modelId: options.modelId,
       maxTokens: 512,
+      ...(options.baseUrl !== undefined
+        ? { maxTokensParameter: "max_tokens" as const }
+        : {}),
     });
     const summarizer = createOpenAIChatSummarizer({
       ...(options.apiKey !== undefined ? { apiKey: options.apiKey } : {}),

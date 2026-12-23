@@ -67,6 +67,9 @@ export interface OpenAIChatCompletionsRequest {
   readonly model: string;
   readonly messages: readonly OpenAIChatMessage[];
   readonly tools?: readonly OpenAIChatTool[];
+  /** Output budget (OpenAI's current field, required by its reasoning models). */
+  readonly max_completion_tokens?: number;
+  /** Output budget for servers that only know the older field (`maxTokensParameter`). */
   readonly max_tokens?: number;
 }
 
@@ -168,6 +171,12 @@ export interface OpenAIChatAdapterOptions {
    * OpenAI-compatible Jinja templates (Ollama/vLLM/LM Studio) that reject multiple system messages.
    */
   readonly coalesceSystemMessages?: boolean;
+  /**
+   * Request field carrying `maxTokens`. Defaults to `"max_completion_tokens"`, which OpenAI
+   * requires for reasoning models (o-series, gpt-5 family) and accepts for every other
+   * model; set `"max_tokens"` for an OpenAI-compatible server that only knows that.
+   */
+  readonly maxTokensParameter?: "max_completion_tokens" | "max_tokens";
   readonly countTokens?: (text: string) => number | Promise<number>;
 }
 
@@ -229,12 +238,15 @@ export class OpenAIChatCompletionsAdapter
   readonly modelId: string;
   readonly capabilities: ProviderCapabilities;
   private readonly maxTokens: number | undefined;
+  private readonly maxTokensParameter: "max_completion_tokens" | "max_tokens";
   private readonly coalesceSystemMessages: boolean;
   private readonly counter: (text: string) => number | Promise<number>;
 
   constructor(options: OpenAIChatAdapterOptions) {
     this.modelId = options.modelId;
     this.maxTokens = options.maxTokens;
+    this.maxTokensParameter =
+      options.maxTokensParameter ?? "max_completion_tokens";
     this.coalesceSystemMessages = options.coalesceSystemMessages ?? false;
     this.capabilities = {
       maxContextWindow: options.maxContextWindow ?? DEFAULT_MAX_CONTEXT_WINDOW,
@@ -303,7 +315,9 @@ export class OpenAIChatCompletionsAdapter
       model: this.modelId,
       messages,
       ...(tools !== undefined ? { tools } : {}),
-      ...(this.maxTokens !== undefined ? { max_tokens: this.maxTokens } : {}),
+      ...(this.maxTokens !== undefined
+        ? { [this.maxTokensParameter]: this.maxTokens }
+        : {}),
     };
   }
 

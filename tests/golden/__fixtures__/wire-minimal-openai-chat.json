@@ -46,5 +46,5 @@
       "content": "orphan result"
     }
   ],
-  "max_tokens": 1024
+  "max_completion_tokens": 1024
 }
