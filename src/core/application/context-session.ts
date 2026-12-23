@@ -47,7 +47,13 @@ import {
 import { type BudgetConfig, DEFAULT_BUDGET_CONFIG } from "../domain/budget.js";
 import { deepClone } from "../domain/clone.js";
 import type { HandoffBundle, PinProvenance } from "../domain/entities.js";
-import { assertRecordableTurnIds } from "../domain/entry-validation.js";
+import {
+  assertApprovalMode,
+  assertColdCacheMode,
+  assertPinKind,
+  assertProvenanceInput,
+  assertRecordableTurnGroup,
+} from "../domain/entry-validation.js";
 import { InvariantViolationError } from "../domain/errors.js";
 import type { BaseCanonicalEvent, CanonicalEvent } from "../domain/events.js";
 import {
@@ -308,6 +314,10 @@ export class ContextSession<TWireRequest = unknown> {
       ...DEFAULT_BUDGET_CONFIG,
       ...options.budget,
     };
+    const approvalMode = options.approvalMode ?? "strict";
+    const coldCacheMode = options.coldCacheMode ?? "advisory";
+    assertApprovalMode(approvalMode);
+    assertColdCacheMode(coldCacheMode);
     const now = clock.now();
     const startInitialTask = options.startInitialTask ?? true;
     const initialTaskId = startInitialTask
@@ -319,8 +329,8 @@ export class ContextSession<TWireRequest = unknown> {
         ...makeEventBase(idGenerator, 1, now),
         type: "SessionOpened",
         sessionId: options.sessionId,
-        approvalMode: options.approvalMode ?? "strict",
-        coldCacheMode: options.coldCacheMode ?? "advisory",
+        approvalMode,
+        coldCacheMode,
         ...(options.controllerMode !== undefined
           ? { controllerMode: options.controllerMode }
           : {}),
@@ -439,15 +449,17 @@ export class ContextSession<TWireRequest = unknown> {
   }
 
   async setApprovalMode(approvalMode: ApprovalMode): Promise<void> {
-    return this.enqueue(() =>
-      this.commitPolicyUpdateUnlocked({ approvalMode }),
-    );
+    return this.enqueue(() => {
+      assertApprovalMode(approvalMode);
+      return this.commitPolicyUpdateUnlocked({ approvalMode });
+    });
   }
 
   async setColdCacheMode(coldCacheMode: ColdCacheMode): Promise<void> {
-    return this.enqueue(() =>
-      this.commitPolicyUpdateUnlocked({ coldCacheMode }),
-    );
+    return this.enqueue(() => {
+      assertColdCacheMode(coldCacheMode);
+      return this.commitPolicyUpdateUnlocked({ coldCacheMode });
+    });
   }
 
   async setControllerMode(controllerMode: ControllerMode): Promise<void> {
@@ -744,7 +756,7 @@ export class ContextSession<TWireRequest = unknown> {
     turnGroup: AtomicTurnGroup,
     usageTelemetry?: UsageTelemetry,
   ): Promise<void> {
-    assertRecordableTurnIds(turnGroup);
+    assertRecordableTurnGroup(turnGroup);
     const taskId = await this.ensureActiveTaskUnlocked();
     const event: CanonicalEvent = {
       ...this.nextEventBase(),
@@ -766,6 +778,8 @@ export class ContextSession<TWireRequest = unknown> {
 
   async pin(params: PinParams): Promise<PinId> {
     return this.enqueue(async () => {
+      assertPinKind(params.kind);
+      assertProvenanceInput(params.provenance);
       const pinId = asPinId(this.idGenerator.next("pin"));
       const createdTaskId = this.currentSourceTaskId();
       const placement =
@@ -794,6 +808,8 @@ export class ContextSession<TWireRequest = unknown> {
   private async proposePinUnlocked(
     params: ProposePinParams,
   ): Promise<ProposalId> {
+    assertPinKind(params.kind);
+    assertProvenanceInput(params.provenance);
     const proposalId = asProposalId(this.idGenerator.next("prop"));
     const createdTaskId = this.currentSourceTaskId();
 
@@ -817,6 +833,7 @@ export class ContextSession<TWireRequest = unknown> {
     params: ProposeDistilledPinParams,
   ): Promise<ProposalId> {
     return this.enqueue(async () => {
+      assertProvenanceInput(params.provenance);
       const distilled = await this.summarizer.distillPin({
         sourceText: params.sourceText,
         ...(params.guidance !== undefined ? { guidance: params.guidance } : {}),
@@ -836,6 +853,7 @@ export class ContextSession<TWireRequest = unknown> {
     options?: ProposeLessonOptions,
   ): Promise<ProposalId> {
     return this.enqueue(async () => {
+      assertProvenanceInput(options?.provenance);
       const proposalId = asProposalId(this.idGenerator.next("prop"));
       const createdTaskId = this.currentSourceTaskId();
 
@@ -864,6 +882,7 @@ export class ContextSession<TWireRequest = unknown> {
     provenance?: Partial<PinProvenance>,
   ): Promise<ProposalId> {
     return this.enqueue(async () => {
+      assertProvenanceInput(provenance);
       const proposalId = asProposalId(this.idGenerator.next("prop"));
       const createdTaskId = this.currentSourceTaskId();
 
@@ -959,6 +978,8 @@ export class ContextSession<TWireRequest = unknown> {
     replacement: SupersedePinReplacement,
   ): Promise<PinId> {
     return this.enqueue(async () => {
+      assertPinKind(replacement.kind);
+      assertProvenanceInput(replacement.provenance);
       const newPinId = asPinId(this.idGenerator.next("pin"));
       const createdTaskId = this.currentSourceTaskId();
 

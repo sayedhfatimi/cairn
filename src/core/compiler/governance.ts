@@ -5,6 +5,7 @@ import type {
   Proposal,
   TaskStub,
 } from "../domain/entities.js";
+import { assertPinKind } from "../domain/entry-validation.js";
 import { InvariantViolationError } from "../domain/errors.js";
 import type { AppliedProposalArtifact } from "../domain/events.js";
 import {
@@ -79,6 +80,9 @@ export function planApprovedArtifact(
 ): AppliedProposalArtifact {
   const { state, proposal, edits, idGenerator } = input;
   if (proposal.payload.kind === "pin") {
+    if (edits?.editedPinKind !== undefined) {
+      assertPinKind(edits.editedPinKind, "editedPinKind");
+    }
     const placement =
       state.activeTaskId !== null &&
       proposal.createdTaskId === state.activeTaskId

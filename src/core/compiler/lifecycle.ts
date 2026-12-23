@@ -1,4 +1,5 @@
 import type { Proposal, TaskCloseOutcome } from "../domain/entities.js";
+import { assertCloseOutcome } from "../domain/entry-validation.js";
 import { InvariantViolationError } from "../domain/errors.js";
 import type { TaskClosedEvent } from "../domain/events.js";
 import { asStubId, makeArchiveRef, type PinId } from "../domain/ids.js";
@@ -26,6 +27,7 @@ export interface PlanCloseTaskResult {
 
 export function planCloseTask(input: PlanCloseTaskInput): PlanCloseTaskResult {
   const { state, outcome, idGenerator, now } = input;
+  assertCloseOutcome(outcome);
   if (!state.opened || state.sessionId === null) {
     throw new InvariantViolationError("Cannot close task on unopened session.");
   }

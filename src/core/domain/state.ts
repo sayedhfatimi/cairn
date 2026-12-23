@@ -4,19 +4,25 @@ import {
   validateBudgetConfig,
 } from "./budget.js";
 import { deepClone } from "./clone.js";
-import type {
-  CompactionRecord,
-  Lesson,
-  LivingPlan,
-  MaskBatch,
-  Pin,
-  Proposal,
-  ProposalKind,
-  ProposalPayload,
-  RestoredSpan,
-  Task,
-  TaskStub,
+import {
+  type CompactionRecord,
+  type Lesson,
+  type LivingPlan,
+  type MaskBatch,
+  PIN_KINDS,
+  PIN_PLACEMENTS,
+  type Pin,
+  type PinKind,
+  type PinPlacement,
+  type Proposal,
+  type ProposalKind,
+  type ProposalPayload,
+  type RestoredSpan,
+  type Task,
+  type TaskCloseOutcome,
+  type TaskStub,
 } from "./entities.js";
+import { TASK_CLOSE_OUTCOMES } from "./entry-validation.js";
 import { EventSequenceError, InvariantViolationError } from "./errors.js";
 import type {
   AppliedProposalArtifact,
@@ -59,9 +65,11 @@ import {
 } from "./invariants.js";
 import { CAIRN_TOOL_NAMES } from "./model-text.js";
 import {
+  APPROVAL_MODES,
   type ApprovalMode,
   type AtomicTurnGroup,
   CAIRN_SCHEMA_VERSION,
+  COLD_CACHE_MODES,
   CONTROLLER_MODES,
   type ColdCacheMode,
   type ControllerMode,
@@ -174,6 +182,55 @@ function createWorkingCopyWriter(): FoldWriter {
       return copy;
     },
   };
+}
+
+// Replay mapping. The entry points reject these values, but a log written by an earlier
+// version (or by a host that bypassed them) may hold one. Fold maps each to its default
+// instead of throwing, so the log stays loadable and every folded state snapshots validly.
+
+/** An unknown approval mode (opencode-cairn <= 0.8.1 stored some) folds as `"strict"`. */
+function foldedApprovalMode(mode: unknown): ApprovalMode {
+  return isOneOf(APPROVAL_MODES, mode) ? mode : "strict";
+}
+
+/** An unknown cold-cache mode folds as `"advisory"`. */
+function foldedColdCacheMode(mode: unknown): ColdCacheMode {
+  return isOneOf(COLD_CACHE_MODES, mode) ? mode : "advisory";
+}
+
+/** An unknown pin kind (pin, proposal payload or approval edit) folds as `"verbatim"`. */
+function foldedPinKind(kind: unknown): PinKind {
+  return isOneOf(PIN_KINDS, kind) ? kind : "verbatim";
+}
+
+/**
+ * An unknown placement folds to the entry points' default: in-place when the pin belongs
+ * to the active task, otherwise consolidated.
+ */
+function foldedPlacement(
+  state: CanonicalSessionState,
+  placement: unknown,
+  createdTaskId: TaskId,
+): PinPlacement {
+  if (isOneOf(PIN_PLACEMENTS, placement)) {
+    return placement;
+  }
+  return state.activeTaskId !== null && createdTaskId === state.activeTaskId
+    ? "in-place"
+    : "consolidated";
+}
+
+/** An unknown close outcome folds as `"completed"`. */
+function foldedCloseOutcome(outcome: unknown): TaskCloseOutcome {
+  return isOneOf(TASK_CLOSE_OUTCOMES, outcome) ? outcome : "completed";
+}
+
+/** A pin proposal payload with an unknown `pinKind` folds with `"verbatim"`. */
+function foldedProposalPayload(payload: ProposalPayload): ProposalPayload {
+  if (payload.kind !== "pin" || isOneOf(PIN_KINDS, payload.pinKind)) {
+    return payload;
+  }
+  return { ...payload, pinKind: foldedPinKind(payload.pinKind) };
 }
 
 function validateProposalPayload(payload: ProposalPayload): void {
@@ -435,7 +492,7 @@ function foldPinSuperseded(
     ...newActivePin(
       {
         pinId: event.newPinId,
-        kind: event.newPinKind,
+        kind: foldedPinKind(event.newPinKind),
         placement: oldPin.placement,
         content: event.newContent,
         actor,
@@ -480,9 +537,14 @@ function applyApprovedPin(
   }
   const content = artifact.editedContent ?? payload.content;
   assertNonEmptyString(content, "Approved pin content");
-  assertValidInPlacePlacement(
+  const placement = foldedPlacement(
     state,
     artifact.placement,
+    proposal.createdTaskId,
+  );
+  assertValidInPlacePlacement(
+    state,
+    placement,
     proposal.createdTaskId,
     `ProposalResolved("${event.proposalId}")`,
   );
@@ -492,8 +554,8 @@ function applyApprovedPin(
     newActivePin(
       {
         pinId: artifact.pinId,
-        kind: artifact.editedPinKind ?? payload.pinKind,
-        placement: artifact.placement,
+        kind: foldedPinKind(artifact.editedPinKind ?? payload.pinKind),
+        placement,
         content,
         provenance: {
           ...deepClone(proposal.provenance),
@@ -683,11 +745,12 @@ function foldTaskClosed(
     throw new InvariantViolationError(`Duplicate StubId "${event.stubId}".`);
   }
   assertNonEmptyString(event.stubLine, "Task stubLine");
+  const outcome = foldedCloseOutcome(event.outcome);
 
   const nextTasks = w.map(state.tasks);
   nextTasks.set(event.taskId, {
     ...activeTask,
-    status: event.outcome,
+    status: outcome,
     closedAt: event.timestamp,
     closedSeq: event.seq,
     stubId: event.stubId,
@@ -712,7 +775,7 @@ function foldTaskClosed(
   nextStubs.set(event.stubId, {
     stubId: event.stubId,
     taskId: event.taskId,
-    outcome: event.outcome,
+    outcome,
     summaryLine: event.stubLine,
     archiveRefs: [event.archiveRef],
     status: "active",
@@ -802,7 +865,7 @@ function mergeConsolidatedPins(
       ...newActivePin(
         {
           pinId: spec.pinId,
-          kind: spec.kind,
+          kind: foldedPinKind(spec.kind),
           placement: "consolidated",
           content: spec.content,
           provenance: deepClone(spec.provenance),
@@ -943,7 +1006,7 @@ function foldHandoffIngested(
       newProposal(
         {
           proposalId: prop.proposalId,
-          payload: prop.payload,
+          payload: foldedProposalPayload(prop.payload),
           provenance: prop.provenance,
           createdTaskId: state.activeTaskId ?? prop.provenance.sourceTaskId,
         },
@@ -992,8 +1055,8 @@ function foldSessionOpened(
     ...state,
     opened: true,
     sessionId: event.sessionId,
-    approvalMode: event.approvalMode,
-    coldCacheMode: event.coldCacheMode,
+    approvalMode: foldedApprovalMode(event.approvalMode),
+    coldCacheMode: foldedColdCacheMode(event.coldCacheMode),
     controllerMode,
     budget: { ...event.budget },
     livingPlan,
@@ -1052,11 +1115,15 @@ function foldTurnRecorded(
     );
   }
 
+  const turnGroup = deepClone(event.turnGroup);
   const nextTurns = w.map(state.turns);
   nextTurns.set(event.turnGroup.turnId, {
     taskId: event.taskId,
     seq: event.seq,
-    turnGroup: deepClone(event.turnGroup),
+    // A non-finite turn timestamp (never accepted by recordTurn) folds as the event's.
+    turnGroup: Number.isFinite(turnGroup.timestamp)
+      ? turnGroup
+      : { ...turnGroup, timestamp: event.timestamp },
     ...(event.usageTelemetry !== undefined
       ? { usageTelemetry: { ...event.usageTelemetry } }
       : {}),
@@ -1105,9 +1172,14 @@ function foldPinCreated(
     throw new InvariantViolationError(`Duplicate PinId "${event.pinId}".`);
   }
   assertNonEmptyString(event.content, "Pin content");
-  assertValidInPlacePlacement(
+  const placement = foldedPlacement(
     state,
     event.placement,
+    event.createdTaskId,
+  );
+  assertValidInPlacePlacement(
+    state,
+    placement,
     event.createdTaskId,
     `PinCreated("${event.pinId}")`,
   );
@@ -1117,8 +1189,8 @@ function foldPinCreated(
     newActivePin(
       {
         pinId: event.pinId,
-        kind: event.kind,
-        placement: event.placement,
+        kind: foldedPinKind(event.kind),
+        placement,
         content: event.content,
         actor,
         provenance: deepClone(event.provenance),
@@ -1195,7 +1267,13 @@ function foldProposalCreated(
   }
   validateProposalPayload(event.payload);
   const nextProposals = w.map(state.proposals);
-  nextProposals.set(event.proposalId, newProposal(event, event));
+  nextProposals.set(
+    event.proposalId,
+    newProposal(
+      { ...event, payload: foldedProposalPayload(event.payload) },
+      event,
+    ),
+  );
   return {
     ...state,
     proposals: nextProposals,
@@ -1406,12 +1484,33 @@ function foldPolicyUpdated(
       : state.controllerMode;
   return {
     ...state,
-    approvalMode: event.approvalMode ?? state.approvalMode,
-    coldCacheMode: event.coldCacheMode ?? state.coldCacheMode,
+    approvalMode:
+      event.approvalMode !== undefined
+        ? foldedApprovalMode(event.approvalMode)
+        : state.approvalMode,
+    coldCacheMode:
+      event.coldCacheMode !== undefined
+        ? foldedColdCacheMode(event.coldCacheMode)
+        : state.coldCacheMode,
     controllerMode: nextControllerMode,
   };
 }
 
+/**
+ * Applies one event to `state` and returns the next state (`state` is never changed).
+ *
+ * Replay never rejects a value an earlier version could have written: an unknown
+ * `approvalMode` / `coldCacheMode` folds as its default (`"strict"` / `"advisory"`), an
+ * unknown pin kind (pin, proposal `pinKind` or approval `editedPinKind`) as
+ * `"verbatim"`, an unknown pin placement as the entry points' default (in-place when the
+ * pin belongs to the active task, else consolidated), an unknown close outcome as
+ * `"completed"`, and a non-finite turn timestamp as the event's timestamp. The
+ * `ContextSession` entry points reject all of these, so new logs never hold them.
+ *
+ * One legacy case is not mapped: a whitespace-only turn or tool-call id can't be
+ * rewritten without changing ArchiveRefs, so such a session's snapshots stay invalid and
+ * it resumes by full replay. `recordTurn` rejects these ids.
+ */
 export function fold(
   state: CanonicalSessionState,
   event: CanonicalEvent,
@@ -1508,6 +1607,11 @@ function applyEvent(
   }
 }
 
+/**
+ * Folds `events` onto `initialState` in order, with the same rules as `fold`. Linear in
+ * the number of events: collections are copied once and then changed in place, and
+ * `initialState` itself is never changed, also when an event throws part-way.
+ */
 export function foldAll(
   events: readonly CanonicalEvent[],
   initialState: CanonicalSessionState = createInitialState(),
