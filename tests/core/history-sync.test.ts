@@ -174,6 +174,7 @@ describe("reconcileRecordedTurns", () => {
       matched: 3,
       divergedAt: null,
       withdrawable: [],
+      pendingTail: false,
     });
   });
 
@@ -183,18 +184,21 @@ describe("reconcileRecordedTurns", () => {
       matched: 0,
       divergedAt: null,
       withdrawable: [],
+      pendingTail: false,
     });
     expect(reconcileRecordedTurns([rec(u1, 0)], [cand(u1, 0)])).toEqual({
       outcome: "matched",
       matched: 1,
       divergedAt: null,
       withdrawable: [],
+      pendingTail: false,
     });
     expect(reconcileRecordedTurns([], [])).toEqual({
       outcome: "matched",
       matched: 0,
       divergedAt: null,
       withdrawable: [],
+      pendingTail: false,
     });
   });
 
@@ -209,12 +213,14 @@ describe("reconcileRecordedTurns", () => {
       matched: 2,
       divergedAt: null,
       withdrawable: [],
+      pendingTail: false,
     });
     expect(reconcileRecordedTurns([rec(u1, 0)], [])).toEqual({
       outcome: "shorter",
       matched: 0,
       divergedAt: null,
       withdrawable: [],
+      pendingTail: false,
     });
   });
 
@@ -229,6 +235,7 @@ describe("reconcileRecordedTurns", () => {
       matched: 1,
       divergedAt: 1,
       withdrawable: [asTurnId("t1"), asTurnId("a1")],
+      pendingTail: false,
     });
   });
 
@@ -243,6 +250,7 @@ describe("reconcileRecordedTurns", () => {
       matched: 1,
       divergedAt: 1,
       withdrawable: [asTurnId("a1")],
+      pendingTail: false,
     });
   });
 
@@ -257,6 +265,7 @@ describe("reconcileRecordedTurns", () => {
       matched: 0,
       divergedAt: 0,
       withdrawable: [asTurnId("u1"), asTurnId("a1")],
+      pendingTail: false,
     });
   });
 
@@ -272,6 +281,7 @@ describe("reconcileRecordedTurns", () => {
       matched: 2,
       divergedAt: null,
       withdrawable: [],
+      pendingTail: false,
     });
     expect(
       reconcileRecordedTurns(
@@ -290,6 +300,7 @@ describe("reconcileRecordedTurns", () => {
       matched: 1,
       divergedAt: null,
       withdrawable: [],
+      pendingTail: true,
     });
     // Recorded has a turn where the pending call now sits: still not a divergence.
     expect(
@@ -302,6 +313,7 @@ describe("reconcileRecordedTurns", () => {
       matched: 1,
       divergedAt: null,
       withdrawable: [],
+      pendingTail: true,
     });
   });
 
@@ -328,10 +340,12 @@ describe("reconcileRecordedTurns", () => {
       ],
       timestamp: 1,
     };
-    expect(
-      reconcileRecordedTurns([rec(u1, 0)], [cand(u1, 0), cand(partial, 1)])
-        .outcome,
-    ).toBe("matched");
+    const result = reconcileRecordedTurns(
+      [rec(u1, 0)],
+      [cand(u1, 0), cand(partial, 1)],
+    );
+    expect(result.outcome).toBe("matched");
+    expect(result.pendingTail).toBe(true);
   });
 
   test("an unanswered tool call before the tail is compared as usual", () => {
@@ -346,6 +360,7 @@ describe("reconcileRecordedTurns", () => {
       matched: 1,
       divergedAt: 1,
       withdrawable: [asTurnId("t1")],
+      pendingTail: false,
     });
   });
 
@@ -360,6 +375,7 @@ describe("reconcileRecordedTurns", () => {
       matched: 2,
       divergedAt: null,
       withdrawable: [],
+      pendingTail: false,
     });
   });
 });
@@ -766,6 +782,7 @@ describe("reconcileRecordedTurns with a no-index recorded turn still in the host
       matched: 4,
       divergedAt: null,
       withdrawable: [],
+      pendingTail: false,
     });
   });
 
@@ -780,6 +797,7 @@ describe("reconcileRecordedTurns with a no-index recorded turn still in the host
       matched: 3,
       divergedAt: null,
       withdrawable: [],
+      pendingTail: false,
     });
   });
 
@@ -794,6 +812,7 @@ describe("reconcileRecordedTurns with a no-index recorded turn still in the host
       matched: 1,
       divergedAt: 1,
       withdrawable: [asTurnId("a1"), asTurnId("u2")],
+      pendingTail: false,
     });
     expect(
       reconcileRecordedTurns(
@@ -805,6 +824,7 @@ describe("reconcileRecordedTurns with a no-index recorded turn still in the host
       matched: 2,
       divergedAt: 2,
       withdrawable: [asTurnId("u2")],
+      pendingTail: false,
     });
   });
 
@@ -816,6 +836,7 @@ describe("reconcileRecordedTurns with a no-index recorded turn still in the host
       matched: 1,
       divergedAt: null,
       withdrawable: [],
+      pendingTail: false,
     });
   });
 
@@ -932,5 +953,52 @@ describe("withdrawing a whole task", () => {
         session.readArchive(makeArchiveRef(sessionId, taskId)),
       ).toThrow(`Archived task "${taskId}" has no recorded turns to restore.`);
     }
+  });
+});
+
+describe("reconcileRecordedTurns round 2", () => {
+  const a0 = assistant("a0", "answer");
+  const reply = assistant("close-final", "closing reply");
+  const replyAgain = assistant("a1", "closing reply");
+  const u = user("u2", "next");
+
+  test("pendingTail is false when the last candidate is answered or not a tool call", () => {
+    expect(
+      reconcileRecordedTurns([], [cand(tool("t", "c1", "out"), 0)]).pendingTail,
+    ).toBe(false);
+    expect(reconcileRecordedTurns([], []).pendingTail).toBe(false);
+    // Only the last candidate counts: an earlier unanswered exchange is compared.
+    expect(
+      reconcileRecordedTurns([], [cand(tool("t", "c1", null), 0), cand(u, 1)])
+        .pendingTail,
+    ).toBe(false);
+  });
+
+  test("pendingTail is true when the unanswered last candidate is the only one", () => {
+    expect(
+      reconcileRecordedTurns([], [cand(tool("t", "c1", null), 0)]),
+    ).toEqual({
+      outcome: "matched",
+      matched: 0,
+      divergedAt: null,
+      withdrawable: [],
+      pendingTail: true,
+    });
+  });
+
+  test("a no-index turn wins a candidate an indexed duplicate also equals", () => {
+    // Old logs: the close reply was recorded twice, once without an index.
+    expect(
+      reconcileRecordedTurns(
+        [rec(a0, 0), rec(reply), rec(replyAgain, 1), rec(u, 2)],
+        [cand(a0, 0), cand(replyAgain, 1), cand(u, 2)],
+      ),
+    ).toEqual({
+      outcome: "diverged",
+      matched: 2,
+      divergedAt: 2,
+      withdrawable: [asTurnId("a1"), asTurnId("u2")],
+      pendingTail: false,
+    });
   });
 });
