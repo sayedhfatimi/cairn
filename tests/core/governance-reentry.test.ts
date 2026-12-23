@@ -12,7 +12,10 @@ import {
 } from "../../src/adapters/memory/index.js";
 import { ContextSession } from "../../src/core/application/context-session.js";
 import { DEFAULT_BUDGET_CONFIG } from "../../src/core/domain/budget.js";
-import { InvariantViolationError } from "../../src/core/domain/errors.js";
+import {
+  InvariantViolationError,
+  StaleConsolidationError,
+} from "../../src/core/domain/errors.js";
 import { asSessionId } from "../../src/core/domain/ids.js";
 import type { HarnessHeader } from "../../src/core/domain/types.js";
 import type { GovernancePort } from "../../src/core/ports/governance.js";
@@ -98,7 +101,9 @@ describe("R2-05: governance callbacks may call back into the session", () => {
         (error: unknown) => error,
       ),
     );
-    expect(stale).toBeInstanceOf(InvariantViolationError);
+    expect(stale).toBeInstanceOf(StaleConsolidationError);
+    expect(stale).not.toBeInstanceOf(InvariantViolationError);
+    expect((stale as StaleConsolidationError).stalePinIds).toHaveLength(1);
   });
 
   test("a callback may call the other handle of a switched session", async () => {
@@ -159,5 +164,56 @@ describe("R2-05: a throwing presentBudgetConflict keeps pending advisories", () 
     expect(next.advisories.map((a) => a.kind)).toContain(
       "PlanMirrorWriteFailedAdvisory",
     );
+  });
+});
+
+describe("R2-05 (review L2): overlapping consolidatePins calls", () => {
+  test("two overlapping calls whose callbacks both approve: the second drafts after the first commits", async () => {
+    const drafts: string[][] = [];
+    const summarizer = new DeterministicSummarizer({
+      onDraftConsolidation: (input) => {
+        const ids = input.activePins.map((p) => p.pinId as string);
+        drafts.push(ids);
+        return {
+          mergedPins: [
+            {
+              content: input.activePins.map((p) => p.content).join(" + "),
+              mergedFrom: input.activePins.map((p) => p.pinId),
+            },
+          ],
+        };
+      },
+    });
+    const governance: GovernancePort = {
+      presentConsolidationDiff: async () => {
+        await new Promise((wake) => setTimeout(wake, 5));
+        return true;
+      },
+    };
+    const session = await ContextSession.open({
+      sessionId: asSessionId("sess-overlap"),
+      store: new InMemorySessionStore(),
+      provider: new MockProviderAdapter(),
+      summarizer,
+      governance,
+      clock: new ManualClock(1_000),
+      idGenerator: createSequentialIdGenerator(),
+    });
+    await session.pin({ kind: "verbatim", content: "A" });
+    await session.pin({ kind: "verbatim", content: "B" });
+    await session.closeTask({ outcome: "completed" });
+
+    const [first, second] = await Promise.all([
+      session.consolidatePins(),
+      session.consolidatePins(),
+    ]);
+    expect(first.committed).toBe(true);
+    expect(second.committed).toBe(true);
+    // The second draft saw only the pin the first one merged into.
+    expect(drafts[1]).toEqual([...(first.mergedPinIds ?? [])]);
+    const active = [...session.state.pins.values()].filter(
+      (p) => p.status === "active",
+    );
+    expect(active.map((p) => p.pinId)).toEqual(second.mergedPinIds as never);
   });
 });
