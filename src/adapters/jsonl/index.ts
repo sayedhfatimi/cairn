@@ -465,6 +465,8 @@ async function statOrUndefined(path: string): Promise<Stats | undefined> {
 
 /** A session file as read from disk. */
 interface JsonlSessionFile {
+  /** UTF-8 bytes read (0 when the file does not exist): the size the decoded state is for. */
+  readonly byteLength: number;
   readonly hasHeader: boolean;
   readonly events: readonly CanonicalEvent[];
   readonly hadTruncatedTail: boolean;
@@ -694,6 +696,7 @@ export class JsonlSessionStore implements SessionStore {
       read !== undefined ? read.text : await readSessionText(filePath);
     if (raw === undefined) {
       return {
+        byteLength: 0,
         hasHeader: false,
         events: [],
         hadTruncatedTail: false,
@@ -701,6 +704,7 @@ export class JsonlSessionStore implements SessionStore {
       };
     }
 
+    const byteLength = Buffer.byteLength(raw, "utf8");
     const endsWithNewline = raw.length === 0 || raw.endsWith("\n");
     const lines = raw
       .split("\n")
@@ -709,6 +713,7 @@ export class JsonlSessionStore implements SessionStore {
 
     if (lines.length === 0) {
       return {
+        byteLength,
         hasHeader: false,
         events: [],
         hadTruncatedTail: false,
@@ -725,6 +730,7 @@ export class JsonlSessionStore implements SessionStore {
       // and unparseable, so no event was ever stored. Read it as empty; the next append
       // rewrites the file cleanly.
       return {
+        byteLength,
         hasHeader: false,
         events: [],
         hadTruncatedTail: true,
@@ -735,6 +741,7 @@ export class JsonlSessionStore implements SessionStore {
     assertJsonlHeader(lines[0], filePath, sessionId);
     const { events, hadTruncatedTail } = this.parseEventLines(lines, filePath);
     return {
+      byteLength,
       hasHeader: true,
       events,
       hadTruncatedTail,
@@ -871,12 +878,15 @@ export class JsonlSessionStore implements SessionStore {
   }
 
   /**
-   * The event count of a clean session file this store last saw, when the file on disk is
-   * still that one (same inode, size and mtime); `undefined` when it must be re-read. The
+   * The event count of a clean session file this store last saw, and the size it was
+   * checked at, when the file on disk is still that one (same inode, size and mtime);
+   * `undefined` when it must be re-read. The
    * caller holds the file lock, so every cooperating writer is excluded meanwhile, and any
    * append by another process changes the size.
    */
-  private async knownEventCount(filePath: string): Promise<number | undefined> {
+  private async knownEventCount(
+    filePath: string,
+  ): Promise<{ readonly count: number; readonly size: number } | undefined> {
     const known = this.cleanFiles.get(filePath);
     if (known === undefined) {
       return undefined;
@@ -888,7 +898,7 @@ export class JsonlSessionStore implements SessionStore {
       now.size === known.size &&
       now.mtimeMs === known.mtimeMs
     ) {
-      return known.eventCount;
+      return { count: known.eventCount, size: now.size };
     }
     this.cleanFiles.delete(filePath);
     return undefined;
@@ -928,10 +938,10 @@ export class JsonlSessionStore implements SessionStore {
     expectedSeq: number,
     events: readonly CanonicalEvent[],
   ): Promise<void> {
-    const knownCount = await this.knownEventCount(filePath);
-    if (knownCount !== undefined) {
-      if (knownCount !== expectedSeq) {
-        throw new ConcurrencyConflictError(sessionId, expectedSeq, knownCount);
+    const known = await this.knownEventCount(filePath);
+    if (known !== undefined) {
+      if (known.count !== expectedSeq) {
+        throw new ConcurrencyConflictError(sessionId, expectedSeq, known.count);
       }
       if (events.length === 0) {
         return;
@@ -939,7 +949,8 @@ export class JsonlSessionStore implements SessionStore {
       await this.appendLines(
         filePath,
         events.map((e) => JSON.stringify(e)),
-        knownCount + events.length,
+        known.count + events.length,
+        known.size,
       );
       return;
     }
@@ -951,7 +962,7 @@ export class JsonlSessionStore implements SessionStore {
       file.hasHeader && file.endsWithNewline && !file.hadTruncatedTail;
     if (actualSeq !== expectedSeq || events.length === 0) {
       if (clean) {
-        await this.rememberCleanFile(filePath, actualSeq);
+        await this.rememberCleanFile(filePath, actualSeq, file.byteLength);
       }
       if (actualSeq !== expectedSeq) {
         throw new ConcurrencyConflictError(sessionId, expectedSeq, actualSeq);
@@ -993,28 +1004,35 @@ export class JsonlSessionStore implements SessionStore {
       linesToWrite.push(JSON.stringify(event));
     }
 
-    await this.appendLines(filePath, linesToWrite, actualSeq + events.length);
+    await this.appendLines(
+      filePath,
+      linesToWrite,
+      actualSeq + events.length,
+      file.byteLength,
+    );
   }
 
   /**
    * Appends `lines` (each newline-terminated) and records the file as clean with
-   * `eventCount` events; a failed write forgets the file, so the next append re-reads it.
+   * `eventCount` events. `baselineSize` is the size the event count was established at
+   * (the remembered file's checked size, or the bytes just read): the file is remembered
+   * only if it is now exactly that plus our bytes, so a peer's write anywhere since the
+   * count was established (e.g. after reclaiming the lock during a stall) makes the next
+   * append re-read it. A failed write forgets the file too.
    */
   private async appendLines(
     filePath: string,
     lines: readonly string[],
     eventCount: number,
+    baselineSize: number,
   ): Promise<void> {
     this.cleanFiles.delete(filePath);
-    const sizeBefore = (await statOrUndefined(filePath))?.size ?? 0;
     const text = `${lines.join("\n")}\n`;
     await appendFile(filePath, text, "utf8");
-    // Remembered only if the file grew by exactly our bytes: a peer's write in between
-    // (before our append or before this stat) leaves it a different size.
     await this.rememberCleanFile(
       filePath,
       eventCount,
-      sizeBefore + Buffer.byteLength(text, "utf8"),
+      baselineSize + Buffer.byteLength(text, "utf8"),
     );
   }
 }
