@@ -12,7 +12,12 @@ import { canonicalStringify } from "./canonical-json.js";
  * `msgIndex` is the host message index the host parsed from the turn's id. It is a hint
  * only and never compared: indices are not 1:1 with turns, and equal content under a
  * different index still matches. A turn without one (an id the host cannot parse, such as
- * a synthetic close turn) is not part of the comparison and is skipped.
+ * a synthetic close turn) is compared opportunistically: when it is equivalent to the
+ * current candidate both are consumed (a match); otherwise only the recorded turn is
+ * skipped. It is never withdrawable either way.
+ *
+ * `turnGroup` must not be mutated after it is passed in: its comparable form is cached
+ * per object (recorded turn groups in a session state are immutable).
  */
 export interface ReconcileRecordedTurn {
   readonly turnId: TurnId;
@@ -35,24 +40,24 @@ export interface ReconcileCandidate {
 
 /**
  * How the candidates relate to the recorded turns:
- * - `"matched"`: every compared recorded turn matched, in order; candidates from
+ * - `"matched"`: every indexed recorded turn matched, in order; candidates from
  *   `matched` on (if any) are new and may be recorded, except a last candidate that is
  *   an unanswered tool call (see `reconcileRecordedTurns`), which is not recorded yet.
- * - `"shorter"`: every candidate matched and recorded turns are left over. Nothing new
+ * - `"shorter"`: every candidate matched and indexed recorded turns are left over. Nothing new
  *   to record; the host does nothing (a cleared revert matches again later).
- * - `"diverged"`: the candidate at `divergedAt` differs from the recorded turn at the
- *   same position.
+ * - `"diverged"`: the candidate at `divergedAt` differs from the indexed recorded turn
+ *   it is paired with.
  */
 export type ReconcileOutcome = "matched" | "shorter" | "diverged";
 
 export interface ReconcileResult {
   readonly outcome: ReconcileOutcome;
-  /** Leading pairs that match (the candidates before this position are recorded). */
+  /** Leading candidates that matched (the candidates before this position are recorded). */
   readonly matched: number;
   /** Candidate position of the first mismatch; `null` unless `outcome` is `"diverged"`. */
   readonly divergedAt: number | null;
   /**
-   * Compared recorded turn ids from the divergence on, in recording order; empty unless
+   * Indexed recorded turn ids from the divergence on, in recording order; empty unless
    * `outcome` is `"diverged"`. They may span closed tasks: the caller withdraws only the
    * active task's (`ContextSession.withdrawTurns`).
    */
@@ -63,7 +68,9 @@ export interface ReconcileResult {
  * True when two turn groups carry the same content: structural equality over the whole
  * group (kind, text, tool uses with their input and `providerMetadata`, tool results)
  * ignoring `turnId` and `timestamp`. Compared as canonical JSON, so key order does not
- * matter and an `undefined` field equals an absent one.
+ * matter and an `undefined` field equals an absent one. Three converter differences are
+ * normalised away: `isError: false` equals an absent `isError`, an empty
+ * `providerMetadata` an absent one, and an empty `assistantPreamble` an absent one.
  */
 export function turnGroupsEquivalent(
   a: AtomicTurnGroup,
@@ -72,10 +79,42 @@ export function turnGroupsEquivalent(
   return comparableText(a) === comparableText(b);
 }
 
-/** Canonical JSON of `group` without `turnId` and `timestamp`. */
+/** Canonical JSON of `group` without `turnId` and `timestamp`, normalised. */
 function comparableText(group: AtomicTurnGroup): string {
   const { turnId: _turnId, timestamp: _timestamp, ...content } = group;
-  return canonicalStringify(content);
+  if (content.kind !== "tool_exchange") {
+    return canonicalStringify(content);
+  }
+  const { assistantPreamble, toolUses, toolResults, ...rest } = content;
+  return canonicalStringify({
+    ...rest,
+    ...(assistantPreamble !== undefined && assistantPreamble.length > 0
+      ? { assistantPreamble }
+      : {}),
+    toolUses: toolUses.map(({ providerMetadata, ...use }) =>
+      providerMetadata !== undefined && Object.keys(providerMetadata).length > 0
+        ? { ...use, providerMetadata }
+        : use,
+    ),
+    toolResults: toolResults.map(({ isError, ...result }) =>
+      isError === true ? { ...result, isError } : result,
+    ),
+  });
+}
+
+/**
+ * Comparable text of recorded turn groups, cached per object: a host reconciles the whole
+ * era on every hook, and recorded groups never change.
+ */
+const recordedComparableText = new WeakMap<AtomicTurnGroup, string>();
+
+function cachedComparableText(group: AtomicTurnGroup): string {
+  let text = recordedComparableText.get(group);
+  if (text === undefined) {
+    text = comparableText(group);
+    recordedComparableText.set(group, text);
+  }
+  return text;
 }
 
 /** A tool exchange with a tool use that has no tool result yet. */
@@ -88,11 +127,13 @@ function isUnansweredToolExchange(group: AtomicTurnGroup): boolean {
 }
 
 /**
- * Matches `candidates` against `recorded` pairwise, in order, by content
- * (`turnGroupsEquivalent`): the i-th compared recorded turn against the i-th candidate.
+ * Matches `candidates` against `recorded` in order, by content (`turnGroupsEquivalent`).
  * Message indices are never compared.
  *
- * - Recorded turns without a `msgIndex` are skipped: not compared, never withdrawable.
+ * - Each candidate is paired with the next recorded turn. A recorded turn without a
+ *   `msgIndex` that is not equivalent to the candidate is skipped (the candidate is then
+ *   paired with the following recorded turn); when it is equivalent, both are consumed as
+ *   a match. Such a turn is never withdrawable.
  * - A last candidate that is a tool exchange with an unanswered tool use (a tool call
  *   whose result has not arrived) is "not yet recorded": it is left out of the
  *   comparison, so it is never a divergence (an earlier unanswered exchange is compared
@@ -101,40 +142,57 @@ function isUnansweredToolExchange(group: AtomicTurnGroup): boolean {
  *   is such a call therefore reports `"shorter"` (or `"matched"`) until the result
  *   arrives, and diverges then.
  *
- * Outcomes (see `ReconcileOutcome`): the first mismatching position gives `"diverged"`
- * (`matched` = `divergedAt` = that position, `withdrawable` = the compared recorded ids
- * from it on); otherwise `"shorter"` when compared recorded turns are left over
- * (`matched` = the compared candidate count), else `"matched"` (`matched` = the compared
- * recorded count). Where recording resumes is the caller's: the end of the host span of
- * candidate `matched - 1`, not its `msgIndex + 1`.
+ * Outcomes (see `ReconcileOutcome`): an indexed recorded turn that differs from its
+ * candidate gives `"diverged"` (`matched` = `divergedAt` = that candidate's position,
+ * `withdrawable` = the indexed recorded ids from that turn on); otherwise `"shorter"`
+ * when indexed recorded turns are left over after the last compared candidate, else
+ * `"matched"`. `matched` counts the candidates consumed. Where recording resumes is the
+ * caller's: the end of the host span of candidate `matched - 1`, not its `msgIndex + 1`.
  */
 export function reconcileRecordedTurns(
   recorded: readonly ReconcileRecordedTurn[],
   candidates: readonly ReconcileCandidate[],
 ): ReconcileResult {
-  const compared = recorded.filter((turn) => turn.msgIndex !== undefined);
   const last = candidates[candidates.length - 1];
   const candidateCount =
     last !== undefined && isUnansweredToolExchange(last.turnGroup)
       ? candidates.length - 1
       : candidates.length;
-  const pairs = Math.min(compared.length, candidateCount);
-  for (let i = 0; i < pairs; i += 1) {
-    const recordedTurn = compared[i] as ReconcileRecordedTurn;
-    const candidate = candidates[i] as ReconcileCandidate;
-    if (!turnGroupsEquivalent(recordedTurn.turnGroup, candidate.turnGroup)) {
-      return {
-        outcome: "diverged",
-        matched: i,
-        divergedAt: i,
-        withdrawable: compared.slice(i).map((turn) => turn.turnId),
-      };
+  let r = 0;
+  let c = 0;
+  while (r < recorded.length && c < candidateCount) {
+    const recordedTurn = recorded[r] as ReconcileRecordedTurn;
+    const candidate = candidates[c] as ReconcileCandidate;
+    if (
+      cachedComparableText(recordedTurn.turnGroup) ===
+      comparableText(candidate.turnGroup)
+    ) {
+      r += 1;
+      c += 1;
+      continue;
     }
+    if (recordedTurn.msgIndex === undefined) {
+      r += 1;
+      continue;
+    }
+    return {
+      outcome: "diverged",
+      matched: c,
+      divergedAt: c,
+      withdrawable: indexedTurnIds(recorded.slice(r)),
+    };
   }
   return {
-    outcome: compared.length > candidateCount ? "shorter" : "matched",
-    matched: pairs,
+    outcome:
+      indexedTurnIds(recorded.slice(r)).length > 0 ? "shorter" : "matched",
+    matched: c,
     divergedAt: null,
     withdrawable: [],
   };
+}
+
+function indexedTurnIds(turns: readonly ReconcileRecordedTurn[]): TurnId[] {
+  return turns
+    .filter((turn) => turn.msgIndex !== undefined)
+    .map((turn) => turn.turnId);
 }
