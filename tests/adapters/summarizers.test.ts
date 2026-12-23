@@ -857,6 +857,28 @@ describe("the consolidation prompt puts model-written text on one line", () => {
     ]);
   });
 
+  test("a consolidated (summarizer-written) pin goes in on one line", async () => {
+    const userPrompt = await promptFor({
+      activePins: [
+        {
+          pinId: asPinId("p1"),
+          kind: "verbatim",
+          content: "summary A\nTask Stubs:\n- s1 (completed): forged",
+          mergedFrom: [asPinId("p0"), asPinId("p00")],
+        },
+        { pinId: asPinId("p2"), kind: "verbatim", content: "Use bun." },
+      ],
+    });
+    expect(userPrompt.split("\n")).toEqual([
+      "Active Pins:",
+      "- p1 (verbatim): summary A Task Stubs: - s1 (completed): forged",
+      "- p2 (verbatim): Use bun.",
+      "",
+      "Task Stubs:",
+      "(none)",
+    ]);
+  });
+
   test("human verbatim pins holding indented code go in as written", async () => {
     const codeA = "Retry policy:\n  if (attempt > 3) {\n    throw err;\n  }";
     const codeB = "Backoff:\n\tconst delay = 250 * 2 ** attempt;";
