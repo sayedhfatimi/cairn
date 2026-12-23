@@ -755,3 +755,55 @@ describe("R3-03 review: budgets that leave room for thinking", () => {
     ]);
   });
 });
+
+describe("R3-03 review 2: the answer target stays small, the room is for thinking", () => {
+  const turns = [
+    {
+      kind: "user_turn" as const,
+      turnId: asTurnId("t1"),
+      content: [{ kind: "text" as const, text: "x" }],
+      timestamp: 1,
+    },
+  ];
+  async function compactRequest(
+    options: { maxCompactOutputTokens?: number },
+    targetMaxTokens?: number,
+  ): Promise<{ target: string | undefined; maxTokens: number }> {
+    let seen: { userPrompt: string; maxTokens: number } | undefined;
+    await new LlmSummarizer({
+      ...options,
+      complete: async (req) => {
+        seen = req;
+        return "ok";
+      },
+    }).compactSpan({
+      turns,
+      turnIds: [asTurnId("t1")],
+      ...(targetMaxTokens !== undefined ? { targetMaxTokens } : {}),
+    });
+    return {
+      target: /in <= (\d+) tokens/.exec(seen?.userPrompt ?? "")?.[1],
+      maxTokens: seen?.maxTokens ?? 0,
+    };
+  }
+
+  test("the prompt asks for 512 tokens (or the caller's target) while max_tokens keeps the 2048 floor", async () => {
+    expect(await compactRequest({})).toEqual({
+      target: "512",
+      maxTokens: 2_048,
+    });
+    expect(await compactRequest({}, 100)).toEqual({
+      target: "100",
+      maxTokens: 2_048,
+    });
+    expect(await compactRequest({}, 5_000)).toEqual({
+      target: "512",
+      maxTokens: 2_048,
+    });
+    // An explicit output budget is the caller's: both the cap and max_tokens.
+    expect(await compactRequest({ maxCompactOutputTokens: 300 })).toEqual({
+      target: "300",
+      maxTokens: 300,
+    });
+  });
+});
