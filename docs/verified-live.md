@@ -1,6 +1,6 @@
 # Live Provider Verification (`@sayedhfatimi/cairn`)
 
-**Verified date:** 2026-12-20
+**Verified date:** 2026-12-20 (the `anthropic-thinking` and `openai-chat-reasoning` scenarios were added later and have not been run live yet)
 **Harness script:** [scripts/live-verify.ts](../scripts/live-verify.ts)
 **Companion doc:** [10-Task Benchmarks & Findings](benchmarks.md)
 
@@ -103,4 +103,5 @@ Two more scenarios cover thinking and reasoning models:
 
 ## Scope & What Was Not Tested Live
 
+- The `anthropic-thinking` and `openai-chat-reasoning` scenarios (see "Reproducing Locally") have not been run live yet: no results for them are recorded in this document.
 - Streaming SSE chunk reassembly (wire adapters provide pure outbound `serialize()` and pure inbound `parseResponse()` over complete response payloads; HTTP transport and streaming remain the responsibility of the host harness).
