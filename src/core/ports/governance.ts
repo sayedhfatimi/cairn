@@ -31,14 +31,32 @@ export interface ConsolidationDiff {
   readonly draft: ConsolidationDraft;
 }
 
+/**
+ * @deprecated Not used by core: `presentColdCacheAdvisory` is never called. Kept for
+ * compatibility.
+ */
 export type ColdCacheAction = "proceed" | "prune_task" | "compact" | "cancel";
 
+/**
+ * Optional host callbacks for decisions a person makes. Core calls only
+ * `presentConsolidationDiff` (from `consolidatePins` without `approved`) and
+ * `presentBudgetConflict` (when `prepareRequest` is blocked by a BudgetConflict).
+ */
 export interface GovernancePort {
+  /**
+   * @deprecated Not called by core. Pending proposals come back from `closeTask`
+   * (`pendingProposals`); resolve them with `approveProposal` / `rejectProposal`.
+   */
   presentProposals?(
     proposals: readonly Proposal[],
   ): Promise<readonly ProposalDecision[]>;
   presentConsolidationDiff?(diff: ConsolidationDiff): Promise<boolean>;
   presentBudgetConflict?(conflict: BudgetConflict): Promise<void>;
+  /**
+   * @deprecated Not called by core. A cold cache shows up in `prepareRequest`: a
+   * `ColdCacheAdvisory` in `advisories`, or (in `"confirm"` mode) a `blocked` result with
+   * a `ColdCacheConfirmation`; re-run with `acknowledgeColdCache: true` to proceed.
+   */
   presentColdCacheAdvisory?(
     advisory: ColdCacheAdvisory | ColdCacheConfirmation,
   ): Promise<ColdCacheAction>;
