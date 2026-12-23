@@ -157,10 +157,17 @@ export function selectConsolidationSources(
   return { activePins, activeStubs: selectActiveStubs(state) };
 }
 
-/** The draft to diff and commit: without stubs, any `rangeStub` the summarizer returned is dropped. */
+/**
+ * The draft to diff and commit: without stubs, any `rangeStub` the summarizer returned is
+ * dropped (everything else, such as its `rationale`, is kept for the person approving).
+ */
 export function normalizeConsolidationDraft(
   rawDraft: ConsolidationDraft,
   includeStubs: boolean,
 ): ConsolidationDraft {
-  return includeStubs ? rawDraft : { mergedPins: rawDraft.mergedPins };
+  if (includeStubs) {
+    return rawDraft;
+  }
+  const { rangeStub: _dropped, ...withoutStubs } = rawDraft;
+  return withoutStubs;
 }

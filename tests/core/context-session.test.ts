@@ -1038,3 +1038,49 @@ describe("R2-07: copies are taken when the call is made", () => {
     expect(lesson).toMatchObject({ content: "short", tokenCount: 2 });
   });
 });
+
+describe("R2-10: the consolidation diff keeps the summarizer's rationale", () => {
+  test.each([false, true])(
+    "includeStubs %p: rationale reaches the diff; rangeStub only with stubs",
+    async (includeStubs) => {
+      const summarizer = new DeterministicSummarizer({
+        onDraftConsolidation: (input) => ({
+          mergedPins: [
+            {
+              content: "merged",
+              mergedFrom: input.activePins.map((p) => p.pinId),
+            },
+          ],
+          rangeStub: {
+            summaryLine: "rolled",
+            rolledUpStubIds: (input.taskStubs ?? []).map((s) => s.stubId),
+          },
+          rationale: "Both pins state the retry budget.",
+        }),
+      });
+      const governance = new ScriptedGovernancePort();
+      const session = await ContextSession.open({
+        sessionId: asSessionId("sess-rationale"),
+        store: new InMemorySessionStore(),
+        provider: new MockProviderAdapter(),
+        summarizer,
+        governance,
+        clock: new ManualClock(1_000),
+        idGenerator: createSequentialIdGenerator(),
+      });
+      await session.pin({ kind: "verbatim", content: "Retry 3 times." });
+      await session.pin({ kind: "verbatim", content: "Retry budget is 3." });
+      await session.closeTask({ outcome: "completed" });
+
+      const result = await session.consolidatePins({ includeStubs });
+      expect(result.committed).toBe(false);
+      expect(result.diff.draft.rationale).toBe(
+        "Both pins state the retry budget.",
+      );
+      expect(governance.presentedDiffs[0]?.draft.rationale).toBe(
+        "Both pins state the retry budget.",
+      );
+      expect(result.diff.draft.rangeStub !== undefined).toBe(includeStubs);
+    },
+  );
+});
