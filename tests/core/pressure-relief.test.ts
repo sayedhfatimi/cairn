@@ -10,8 +10,13 @@ import {
   MockProviderAdapter,
 } from "../../src/adapters/memory/index.js";
 import { ContextSession } from "../../src/core/application/context-session.js";
+import { TokenCache } from "../../src/core/application/token-cache.js";
 import { DEFAULT_BUDGET_CONFIG } from "../../src/core/domain/budget.js";
-import { asSessionId, asTurnId } from "../../src/core/domain/ids.js";
+import {
+  asSessionId,
+  asToolCallId,
+  asTurnId,
+} from "../../src/core/domain/ids.js";
 import type { HarnessHeader } from "../../src/core/domain/types.js";
 import { createSequentialIdGenerator } from "../../src/core/ports/runtime.js";
 
@@ -133,5 +138,96 @@ describe("R2-01: only summarizer errors become an advisory", () => {
     await expect(
       session.compactWorkingMaterial({ runStage1: false }),
     ).rejects.toThrow("summarizer API down");
+  });
+});
+
+describe("R2-02: counts primed for a pass are handed to that pass", () => {
+  async function sessionWithCache(
+    id: string,
+    tokenCache: TokenCache,
+    budget: Partial<typeof DEFAULT_BUDGET_CONFIG> = {},
+  ) {
+    const clock = new ManualClock(1_000);
+    const session = await ContextSession.open({
+      sessionId: asSessionId(id),
+      store: new InMemorySessionStore(),
+      provider: new MockProviderAdapter(),
+      summarizer: new DeterministicSummarizer(),
+      clock,
+      idGenerator: createSequentialIdGenerator(),
+      tokenCache,
+      budget: { ...DEFAULT_BUDGET_CONFIG, ...budget },
+    });
+    return { session, clock };
+  }
+
+  test("a pass needing more texts than the cache holds still compiles", async () => {
+    const { session, clock } = await sessionWithCache(
+      "sess-cap",
+      new TokenCache({ maxEntriesPerModel: 5 }),
+    );
+    await recordProse(session, clock, 6, 40);
+    const prepared = await session.prepareRequest(HEADER, [
+      { kind: "text", text: "next" },
+    ]);
+    expect(prepared.status).toBe("ready");
+  });
+
+  test("Stage-1 masking with a tiny cache still plans and compiles", async () => {
+    const { session, clock } = await sessionWithCache(
+      "sess-cap-mask",
+      new TokenCache({ maxEntriesPerModel: 2 }),
+      {
+        compactionThreshold: 500,
+        minMaskTargetTokens: 10,
+        minReclaimTokens: 10,
+        maskRecencyTurns: 0,
+      },
+    );
+    for (let i = 1; i <= 4; i += 1) {
+      await session.recordTurn({
+        kind: "tool_exchange",
+        turnId: asTurnId(`t${i}`),
+        toolUses: [
+          {
+            kind: "tool_use",
+            toolCallId: asToolCallId(`c${i}`),
+            name: "read_file",
+            input: { i },
+          },
+        ],
+        toolResults: [
+          {
+            kind: "tool_result",
+            toolCallId: asToolCallId(`c${i}`),
+            content: `${i}`.repeat(800),
+          },
+        ],
+        timestamp: clock.advance(10),
+      });
+    }
+    const prepared = await session.prepareRequest(HEADER);
+    expect(prepared.status).toBe("ready");
+    expect(session.state.maskBatches).toHaveLength(1);
+  });
+
+  test("two sessions sharing one cache prime concurrently without a TokenCache miss", async () => {
+    const shared = new TokenCache({ maxEntriesPerModel: 50 });
+    const a = await sessionWithCache("sess-a", shared);
+    const b = await sessionWithCache("sess-b", shared);
+    await recordProse(a.session, a.clock, 30, 20);
+    await recordProse(b.session, b.clock, 30, 21);
+    const results = await Promise.all([
+      a.session.prepareRequest(HEADER),
+      b.session.prepareRequest(HEADER),
+      a.session.prepareRequest(HEADER, [{ kind: "text", text: "a" }]),
+      b.session.prepareRequest(HEADER, [{ kind: "text", text: "b" }]),
+    ]);
+    expect(results.map((r) => r.status)).toEqual([
+      "ready",
+      "ready",
+      "ready",
+      "ready",
+    ]);
   });
 });
