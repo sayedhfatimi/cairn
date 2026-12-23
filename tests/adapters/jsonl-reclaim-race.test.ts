@@ -39,6 +39,8 @@ mock.module("node:fs/promises", () => ({
     hooked("rename", args[0], () => real.rename(...args)),
   unlink: (...args: Parameters<typeof real.unlink>) =>
     hooked("unlink", args[0], () => real.unlink(...args)),
+  stat: (...args: Parameters<typeof real.stat>) =>
+    hooked("stat", args[0], () => real.stat(...args)),
   appendFile: (...args: Parameters<typeof real.appendFile>) =>
     hooked("appendFile", args[0], () => real.appendFile(...args)),
   open: (...args: Parameters<typeof real.open>) =>
@@ -448,4 +450,35 @@ describe("JsonlSessionStore append record vs a peer during a stall (R3-08 review
       (await store.loadEvents(asSessionId("s"))).map((e) => e.seq),
     ).toEqual([1, 2, 3]);
   });
+});
+
+describe("JsonlSessionStore abandoned guard: only ENOENT counts as removed (R3-06 review)", () => {
+  for (const failingOp of ["stat", "rename"] as const) {
+    test(`a guard whose ${failingOp} fails with EPERM is waited out, not treated as removed`, async () => {
+      const { dir, lockPath, guardPath } = await wedgedDir();
+      let guardTakes = 0;
+      hook = async (op, path, phase) => {
+        if (path !== guardPath || phase !== "before") return;
+        if (op === "open:wx") guardTakes += 1;
+        if (op === failingOp) {
+          throw Object.assign(new Error(`EPERM: ${op} ${path}`), {
+            code: "EPERM",
+          });
+        }
+      };
+      const store = new JsonlSessionStore({
+        directory: dir,
+        lockMaxRetries: 0,
+        lockRetryDelayMs: 1,
+      });
+      await expect(
+        store.appendEvents(asSessionId("s"), 0, [fakeEvent(1)]),
+      ).rejects.toThrow("Timed out acquiring JSONL advisory lock");
+      hook = undefined;
+      // One attempt to take the guard; a guard read as "removed" would be tried again.
+      expect(guardTakes).toBe(1);
+      expect(await real.readFile(lockPath, "utf8")).toBe("foreign");
+      expect(await real.readFile(guardPath, "utf8")).toBe("");
+    });
+  }
 });
