@@ -245,9 +245,11 @@ export class LlmSummarizer implements SummarizationPort {
       };
     }
 
-    // One line per item, so pin or stub text can't forge prompt structure.
+    // Model-written text (model-authored pins, task stub lines) on one line, so it can't
+    // forge prompt structure; human pin content goes in as written.
     const pinLines = input.activePins.map(
-      (p) => `- ${p.pinId} (${p.kind}): ${toSingleLine(p.content)}`,
+      (p) =>
+        `- ${p.pinId} (${p.kind}): ${p.authority === "model_autonomous" ? toSingleLine(p.content) : p.content}`,
     );
     const stubLines = (input.taskStubs ?? []).map(
       (s) => `- ${s.stubId} (${s.outcome}): ${toSingleLine(s.summaryLine)}`,
