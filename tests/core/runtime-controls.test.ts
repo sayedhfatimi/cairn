@@ -200,3 +200,62 @@ describe("Track 1: Runtime budget/policy controls & inspect() snapshot", () => {
     });
   });
 });
+
+describe("R2-04: switchProvider returns a handle sharing the original's queue and state", () => {
+  async function openSwitchable() {
+    const clock = new ManualClock(1_000);
+    const session = await ContextSession.open({
+      sessionId: asSessionId("rt-switch"),
+      store: new InMemorySessionStore(),
+      provider: new MockProviderAdapter({ modelId: "first" }),
+      summarizer: new DeterministicSummarizer(),
+      clock,
+      idGenerator: createSequentialIdGenerator(),
+    });
+    return { session, clock };
+  }
+
+  test("a switch while a recordTurn is still in flight leaves both handles writable and consistent", async () => {
+    const { session, clock } = await openSwitchable();
+    const pending = session.recordTurn({
+      kind: "user_turn",
+      turnId: asTurnId("u1"),
+      content: [{ kind: "text", text: "not awaited" }],
+      timestamp: clock.advance(10),
+    });
+    const switched = session.switchProvider(
+      new MockProviderAdapter({ modelId: "second" }),
+    );
+    await switched.recordTurn({
+      kind: "assistant_turn",
+      turnId: asTurnId("a1"),
+      content: [{ kind: "text", text: "after switch" }],
+      timestamp: clock.advance(10),
+    });
+    await pending;
+    expect((await switched.prepareRequest(HEADER)).status).toBe("ready");
+    expect(switched.state).toBe(session.state);
+    expect([...switched.state.turns.keys()]).toEqual([
+      asTurnId("u1"),
+      asTurnId("a1"),
+    ]);
+
+    // The original handle stays writable and serialised with the new one.
+    await Promise.all([
+      session.recordTurn({
+        kind: "user_turn",
+        turnId: asTurnId("u2"),
+        content: [{ kind: "text", text: "old handle" }],
+        timestamp: clock.advance(10),
+      }),
+      switched.recordTurn({
+        kind: "assistant_turn",
+        turnId: asTurnId("a2"),
+        content: [{ kind: "text", text: "new handle" }],
+        timestamp: clock.advance(10),
+      }),
+    ]);
+    expect(session.state.turns.size).toBe(4);
+    expect(switched.state).toBe(session.state);
+  });
+});

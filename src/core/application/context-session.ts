@@ -272,8 +272,18 @@ function isWorkingMaterialOverflow(compiled: CompileProjectionResult): boolean {
   );
 }
 
+/**
+ * What every handle of one session shares (the original and each `switchProvider`
+ * handle): its folded state, its operation queue and its snapshot cursor.
+ */
+interface SharedSessionCore {
+  state: CanonicalSessionState;
+  opQueue: Promise<void>;
+  lastSnapshotSeq: number;
+}
+
 export class ContextSession<TWireRequest = unknown> {
-  private currentState: CanonicalSessionState;
+  private readonly core: SharedSessionCore;
   private readonly sessionId: SessionId;
   private readonly store: SessionStore;
   private readonly provider: ProviderAdapter<TWireRequest>;
@@ -285,12 +295,26 @@ export class ContextSession<TWireRequest = unknown> {
   private readonly tokenCache: TokenCache;
   private readonly maskableTurnClassifier: MaskableTurnClassifier | undefined;
   private readonly snapshotIntervalEvents: number | undefined;
-  private lastSnapshotSeq: number;
-  private opQueue: Promise<void> = Promise.resolve();
+
+  private get currentState(): CanonicalSessionState {
+    return this.core.state;
+  }
+
+  private set currentState(state: CanonicalSessionState) {
+    this.core.state = state;
+  }
+
+  private get lastSnapshotSeq(): number {
+    return this.core.lastSnapshotSeq;
+  }
+
+  private set lastSnapshotSeq(seq: number) {
+    this.core.lastSnapshotSeq = seq;
+  }
 
   private enqueue<T>(fn: () => Promise<T>): Promise<T> {
-    const run = this.opQueue.then(fn, fn);
-    this.opQueue = run.then(
+    const run = this.core.opQueue.then(fn, fn);
+    this.core.opQueue = run.then(
       () => undefined,
       () => undefined,
     );
@@ -302,11 +326,10 @@ export class ContextSession<TWireRequest = unknown> {
   }
 
   private constructor(
-    state: CanonicalSessionState,
+    core: SharedSessionCore,
     deps: ResolvedSessionDependencies<TWireRequest>,
-    lastSnapshotSeq: number,
   ) {
-    this.currentState = state;
+    this.core = core;
     this.sessionId = deps.sessionId;
     this.store = deps.store;
     this.provider = deps.provider;
@@ -318,7 +341,13 @@ export class ContextSession<TWireRequest = unknown> {
     this.tokenCache = deps.tokenCache;
     this.maskableTurnClassifier = deps.maskableTurnClassifier;
     this.snapshotIntervalEvents = deps.snapshotIntervalEvents;
-    this.lastSnapshotSeq = lastSnapshotSeq;
+  }
+
+  private static newCore(
+    state: CanonicalSessionState,
+    lastSnapshotSeq: number,
+  ): SharedSessionCore {
+    return { state, opQueue: Promise.resolve(), lastSnapshotSeq };
   }
 
   /** `options` with the runtime defaults (clock, id generator, token cache) filled in. */
@@ -406,7 +435,7 @@ export class ContextSession<TWireRequest = unknown> {
     const state = foldAll(events, createInitialState());
     await options.store.appendEvents(options.sessionId, 0, events);
 
-    const session = new ContextSession(state, deps, 0);
+    const session = new ContextSession(ContextSession.newCore(state, 0), deps);
     await session.maybeAutoSnapshotUnlocked();
     if (options.planMirror !== undefined && state.livingPlan !== null) {
       await options.planMirror.write(state.livingPlan);
@@ -424,9 +453,8 @@ export class ContextSession<TWireRequest = unknown> {
     );
 
     return new ContextSession(
-      state,
+      ContextSession.newCore(state, lastSnapshotSeq),
       ContextSession.resolveDependencies(options),
-      lastSnapshotSeq,
     );
   }
 
@@ -522,26 +550,28 @@ export class ContextSession<TWireRequest = unknown> {
     await this.commitEventsUnlocked([event]);
   }
 
+  /**
+   * A handle on the same session that prepares requests for `nextProvider`. Both handles
+   * share one state and one operation queue, so either stays usable and their operations
+   * run one at a time in call order (a switch never copies a state an in-flight operation
+   * is about to replace).
+   */
   switchProvider<TNextWire>(
     nextProvider: ProviderAdapter<TNextWire>,
   ): ContextSession<TNextWire> {
-    return new ContextSession<TNextWire>(
-      this.currentState,
-      {
-        sessionId: this.sessionId,
-        store: this.store,
-        provider: nextProvider,
-        summarizer: this.summarizer,
-        governance: this.governance,
-        planMirror: this.planMirror,
-        clock: this.clock,
-        idGenerator: this.idGenerator,
-        tokenCache: this.tokenCache,
-        maskableTurnClassifier: this.maskableTurnClassifier,
-        snapshotIntervalEvents: this.snapshotIntervalEvents,
-      },
-      this.lastSnapshotSeq,
-    );
+    return new ContextSession<TNextWire>(this.core, {
+      sessionId: this.sessionId,
+      store: this.store,
+      provider: nextProvider,
+      summarizer: this.summarizer,
+      governance: this.governance,
+      planMirror: this.planMirror,
+      clock: this.clock,
+      idGenerator: this.idGenerator,
+      tokenCache: this.tokenCache,
+      maskableTurnClassifier: this.maskableTurnClassifier,
+      snapshotIntervalEvents: this.snapshotIntervalEvents,
+    });
   }
 
   private async commitEventsUnlocked(
