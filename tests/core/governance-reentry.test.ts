@@ -247,4 +247,38 @@ describe("R2-05 (review L2): overlapping consolidatePins calls", () => {
     options.approved = true;
     expect((await pending).committed).toBe(false);
   });
+
+  test("a source that only became valid after the draft is never merged", async () => {
+    let session: ContextSession | undefined;
+    let lateId = "";
+    session = await twoPinSession(
+      {
+        presentConsolidationDiff: async () => {
+          // While the person decides, the in-place pin is promoted to Zone 3.
+          await session?.closeTask({ outcome: "completed" });
+          return true;
+        },
+      },
+      (ids) => [...ids, lateId],
+    );
+    await session.startTask();
+    lateId = await session.pin({ kind: "verbatim", content: "in place" });
+    const outcome = await session.consolidatePins().catch((e: unknown) => e);
+    expect(outcome).toBeInstanceOf(InvariantViolationError);
+    expect(session.state.pins.get(lateId as never)?.status).toBe("active");
+  });
+
+  test("a callback that edits the diff it was shown can't switch the stale check off", async () => {
+    let session: ContextSession | undefined;
+    session = await twoPinSession({
+      presentConsolidationDiff: async (diff) => {
+        (diff.beforePins as unknown[]).splice(0);
+        const first = [...(session?.state.pins.values() ?? [])][0];
+        if (first !== undefined) await session?.unpin(first.pinId);
+        return true;
+      },
+    });
+    const outcome = await session.consolidatePins().catch((e: unknown) => e);
+    expect(outcome).toBeInstanceOf(StaleConsolidationError);
+  });
 });
