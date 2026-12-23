@@ -736,7 +736,11 @@ export class ContextSession<TWireRequest = unknown> {
     ) {
       await this.governance?.presentBudgetConflict?.(result.reason);
     }
-    return result;
+    // Taken last: if anything above throws, the failures stay for the next request.
+    return {
+      ...result,
+      advisories: [...result.advisories, ...this.takePendingAdvisories()],
+    };
   }
 
   private async prepareRequestUnlocked(
@@ -776,7 +780,7 @@ export class ContextSession<TWireRequest = unknown> {
         status: "blocked",
         reason: compiled.reason,
         telemetry: compiled.telemetry,
-        advisories: [...compiled.advisories, ...this.takePendingAdvisories()],
+        advisories: compiled.advisories,
       };
     }
 
@@ -805,7 +809,7 @@ export class ContextSession<TWireRequest = unknown> {
       projection: compiled.projection,
       serialized,
       telemetry: compiled.telemetry,
-      advisories: [...compiled.advisories, ...this.takePendingAdvisories()],
+      advisories: compiled.advisories,
     };
   }
 
