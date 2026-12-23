@@ -90,11 +90,25 @@ export interface CompactionFailedAdvisory {
   readonly message: string;
 }
 
+/**
+ * A committed Living Plan revision the `PlanMirror` failed to write (open, `updatePlan`
+ * or a plan approval). The operation itself succeeded; this is reported once, with the
+ * next `prepareRequest` result.
+ */
+export interface PlanMirrorWriteFailedAdvisory {
+  readonly kind: "PlanMirrorWriteFailedAdvisory";
+  readonly revision: number;
+  /** The mirror error's message. */
+  readonly error: string;
+  readonly message: string;
+}
+
 export type RequestAdvisory =
   | ColdCacheAdvisory
   | ConsolidationSuggestedAdvisory
   | Zone4PressureAdvisory
-  | CompactionFailedAdvisory;
+  | CompactionFailedAdvisory
+  | PlanMirrorWriteFailedAdvisory;
 
 export type PrepareBlockReason = BudgetConflict | ColdCacheConfirmation;
 

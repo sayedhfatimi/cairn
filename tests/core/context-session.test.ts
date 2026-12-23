@@ -754,3 +754,80 @@ describe("ContextSession driving interface", () => {
     ]);
   });
 });
+
+describe("R2-06: a PlanMirror write is best-effort after the commit", () => {
+  class FailingMirror {
+    writes = 0;
+    async read(): Promise<string | null> {
+      return null;
+    }
+    async write(): Promise<void> {
+      this.writes += 1;
+      throw new Error("mirror disk full");
+    }
+  }
+
+  test("updatePlan, open and a plan approval resolve; the failure is reported once as an advisory", async () => {
+    const store = new InMemorySessionStore();
+    const mirror = new FailingMirror();
+    const clock = new ManualClock(1_000);
+    const session = await ContextSession.open({
+      sessionId: asSessionId("sess-mirror-fail"),
+      store,
+      provider: new MockProviderAdapter(),
+      summarizer: new DeterministicSummarizer(),
+      clock,
+      idGenerator: createSequentialIdGenerator(),
+      planMirror: mirror,
+      initialPlan: { content: "Plan 1", reason: "start" },
+    });
+
+    await session.updatePlan("Plan 2", "scope grew");
+    const proposalId = await session.proposePlanUpdate("Plan 3", "approved");
+    await session.approveProposal(proposalId);
+    expect(mirror.writes).toBe(3);
+
+    const events = await store.loadEvents(asSessionId("sess-mirror-fail"));
+    const planEvents = events.filter((e) => e.type === "PlanUpdated");
+    expect(planEvents).toHaveLength(1);
+    expect("mirrorSynced" in (planEvents[0] ?? {})).toBe(false);
+    expect(session.state.livingPlan?.revision).toBe(3);
+
+    const first = await session.prepareRequest(HEADER);
+    const failures = first.advisories.filter(
+      (a) => a.kind === "PlanMirrorWriteFailedAdvisory",
+    );
+    expect(
+      failures.map(
+        (a) => a.kind === "PlanMirrorWriteFailedAdvisory" && a.revision,
+      ),
+    ).toEqual([1, 2, 3]);
+    expect(failures[0]).toMatchObject({ error: "mirror disk full" });
+
+    const second = await session.prepareRequest(HEADER);
+    expect(
+      second.advisories.some((a) => a.kind === "PlanMirrorWriteFailedAdvisory"),
+    ).toBe(false);
+  });
+
+  test("a working mirror still receives every revision and no advisory appears", async () => {
+    const mirror = new InMemoryPlanMirror();
+    const session = await ContextSession.open({
+      sessionId: asSessionId("sess-mirror-ok"),
+      store: new InMemorySessionStore(),
+      provider: new MockProviderAdapter(),
+      summarizer: new DeterministicSummarizer(),
+      clock: new ManualClock(1_000),
+      idGenerator: createSequentialIdGenerator(),
+      planMirror: mirror,
+    });
+    await session.updatePlan("Plan A", "start");
+    expect(mirror.writes.at(-1)?.content).toBe("Plan A");
+    const prepared = await session.prepareRequest(HEADER);
+    expect(
+      prepared.advisories.some(
+        (a) => a.kind === "PlanMirrorWriteFailedAdvisory",
+      ),
+    ).toBe(false);
+  });
+});
