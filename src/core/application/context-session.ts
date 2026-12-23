@@ -44,6 +44,10 @@ import {
   resolveSourceTaskId,
   SESSION_SOURCE_TASK_ID,
 } from "../compiler/source-task.js";
+import type {
+  CompactionFailedAdvisory,
+  RequestAdvisory,
+} from "../domain/advisories.js";
 import { type BudgetConfig, DEFAULT_BUDGET_CONFIG } from "../domain/budget.js";
 import { deepClone } from "../domain/clone.js";
 import type { HandoffBundle, PinProvenance } from "../domain/entities.js";
@@ -218,6 +222,32 @@ function buildPinProvenance(
     ...(provenance?.excerptRange !== undefined
       ? { excerptRange: provenance.excerptRange }
       : {}),
+  };
+}
+
+/** `compiled` with `advisory` appended to its advisories. */
+function withAdvisory(
+  compiled: CompileProjectionResult,
+  advisory: RequestAdvisory,
+): CompileProjectionResult {
+  return { ...compiled, advisories: [...compiled.advisories, advisory] };
+}
+
+function compactionFailedAdvisory(
+  compiled: Extract<CompileProjectionResult, { readonly status: "ready" }>,
+  error: unknown,
+  state: CanonicalSessionState,
+): CompactionFailedAdvisory {
+  const reason = error instanceof Error ? error.message : String(error);
+  const zones = compiled.telemetry.zoneTokens;
+  const workingTokens = zones.zone4WorkingMaterial + zones.pendingInput;
+  const threshold = state.budget.compactionThreshold;
+  return {
+    kind: "CompactionFailedAdvisory",
+    error: reason,
+    workingTokens,
+    compactionThreshold: threshold,
+    message: `Automatic mid-task compaction failed (${reason}). The request fits the context window and was prepared uncompacted; Zone 4 (${workingTokens} tokens) stays above compactionThreshold (${threshold}) until compaction succeeds or the task closes.`,
   };
 }
 
@@ -712,10 +742,23 @@ export class ContextSession<TWireRequest = unknown> {
       isWorkingMaterialOverflow(compiled);
 
     if (stillNeedsStage2) {
-      const stage2 = await this.compactWorkingMaterialUnlocked({
-        runStage1: false,
-        runStage2: true,
-      });
+      let stage2: CompactWorkingMaterialResult;
+      try {
+        stage2 = await this.compactWorkingMaterialUnlocked({
+          runStage1: false,
+          runStage2: true,
+        });
+      } catch (error) {
+        // Needed only for the threshold: the request fits, so send it uncompacted and
+        // say why. An overflowing request can't be sent, so the error still rejects.
+        if (compiled.status !== "ready") {
+          throw error;
+        }
+        return withAdvisory(
+          compiled,
+          compactionFailedAdvisory(compiled, error, this.currentState),
+        );
+      }
       if (stage2.stage2SpansCompacted > 0) {
         const now = this.clock.now();
         await this.primeForCompilation(harnessHeader, pendingInput);

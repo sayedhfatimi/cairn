@@ -72,8 +72,27 @@ export interface Zone4PressureAdvisory {
   readonly message: string;
 }
 
+/**
+ * Non-blocking advisory from `prepareRequest` when automatic Stage-2 compaction failed
+ * (the summarizer threw) for a request that needed compaction only because Zone 4 passed
+ * `compactionThreshold`. The compiled request still fits the context window, so it is
+ * returned uncompacted; a request that overflows the window still rejects with the error.
+ */
+export interface CompactionFailedAdvisory {
+  readonly kind: "CompactionFailedAdvisory";
+  /** The summarizer error's message. */
+  readonly error: string;
+  /** Zone 4 working tokens (pending input included) of the returned request. */
+  readonly workingTokens: number;
+  readonly compactionThreshold: number;
+  readonly message: string;
+}
+
 export type RequestAdvisory =
-  ColdCacheAdvisory | ConsolidationSuggestedAdvisory | Zone4PressureAdvisory;
+  | ColdCacheAdvisory
+  | ConsolidationSuggestedAdvisory
+  | Zone4PressureAdvisory
+  | CompactionFailedAdvisory;
 
 export type PrepareBlockReason = BudgetConflict | ColdCacheConfirmation;
 
