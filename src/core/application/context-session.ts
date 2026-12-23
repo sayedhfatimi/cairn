@@ -82,6 +82,7 @@ import {
   type ProposalId,
   type RestoreId,
   type SessionId,
+  type StubId,
   type TaskId,
   type TurnId,
 } from "../domain/ids.js";
@@ -1464,13 +1465,20 @@ export class ContextSession<TWireRequest = unknown> {
     const { draft, diff } = await this.enqueue(() =>
       this.draftConsolidationUnlocked(includeStubs),
     );
+    // What the person is shown: a copy, so the callback can't change what is checked
+    // and committed. The ids valid at draft time are kept privately.
+    const shown = {
+      pinIds: new Set<PinId>(diff.beforePins.map((p) => p.pinId)),
+      stubIds: new Set<StubId>(diff.beforeStubs.map((st) => st.stubId)),
+    };
     const isApproved =
-      (await this.governance?.presentConsolidationDiff?.(diff)) ?? false;
+      (await this.governance?.presentConsolidationDiff?.(deepClone(diff))) ??
+      false;
     if (!isApproved) {
       return { committed: false, diff };
     }
     return this.enqueue(() => {
-      this.assertConsolidationDraftCurrent(diff);
+      this.assertConsolidationDraftCurrent(draft, shown);
       return this.commitConsolidationUnlocked(draft, diff);
     });
   }
@@ -1492,28 +1500,46 @@ export class ContextSession<TWireRequest = unknown> {
   }
 
   /**
-   * Throws `StaleConsolidationError` when a source pin or stub that was valid when the
-   * draft was made (`diff.beforePins` / `diff.beforeStubs`) no longer is: the state
-   * changed while the person decided. An id that was never valid (a summarizer error)
-   * is left to `planConsolidationCommit`, which rejects it as an invariant violation.
+   * Checks an approved draft against the state at commit. Every source pin and stub it
+   * names must have been valid when it was drafted (`shown`: else an
+   * InvariantViolationError, as on the `approved: true` path, so nothing the person was
+   * not shown is merged); one that was valid then but not now throws
+   * `StaleConsolidationError` (the state changed while the person decided).
    */
-  private assertConsolidationDraftCurrent(diff: ConsolidationDiff): void {
-    const stalePinIds = diff.beforePins
-      .filter((before) => {
-        const pin = this.currentState.pins.get(before.pinId);
-        return (
-          pin === undefined ||
-          pin.status !== "active" ||
-          pin.placement !== "consolidated"
+  private assertConsolidationDraftCurrent(
+    draft: ConsolidationDraft,
+    shown: {
+      readonly pinIds: ReadonlySet<PinId>;
+      readonly stubIds: ReadonlySet<StubId>;
+    },
+  ): void {
+    const pinIds = [...new Set(draft.mergedPins.flatMap((m) => m.mergedFrom))];
+    const stubIds = [...new Set(draft.rangeStub?.rolledUpStubIds ?? [])];
+    for (const pinId of pinIds) {
+      if (!shown.pinIds.has(pinId)) {
+        throw new InvariantViolationError(
+          `Cannot consolidate pin "${pinId}": it was not an active consolidated Zone 3 pin when the draft was made.`,
         );
-      })
-      .map((pin) => pin.pinId);
-    const staleStubIds = diff.beforeStubs
-      .filter(
-        (before) =>
-          this.currentState.stubs.get(before.stubId)?.status !== "active",
-      )
-      .map((stub) => stub.stubId);
+      }
+    }
+    for (const stubId of stubIds) {
+      if (!shown.stubIds.has(stubId)) {
+        throw new InvariantViolationError(
+          `Cannot roll up stub "${stubId}": it was not an active stub when the draft was made.`,
+        );
+      }
+    }
+    const stalePinIds = pinIds.filter((pinId) => {
+      const pin = this.currentState.pins.get(pinId);
+      return (
+        pin === undefined ||
+        pin.status !== "active" ||
+        pin.placement !== "consolidated"
+      );
+    });
+    const staleStubIds = stubIds.filter(
+      (stubId) => this.currentState.stubs.get(stubId)?.status !== "active",
+    );
     if (stalePinIds.length > 0 || staleStubIds.length > 0) {
       throw new StaleConsolidationError({ stalePinIds, staleStubIds });
     }
