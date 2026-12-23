@@ -22,6 +22,7 @@ import {
   mapToolDefinitions,
   type RoleRun,
   SESSION_RESUMED_PLACEHOLDER,
+  sumTokenCounts,
   toToolInputObject,
   visitZone4,
 } from "../shared/wire.js";
@@ -114,6 +115,10 @@ export interface GeminiGenerateContentResponse {
     readonly promptTokenCount?: number;
     readonly candidatesTokenCount?: number;
     readonly cachedContentTokenCount?: number | null;
+    /** Thinking tokens, reported apart from `candidatesTokenCount`. */
+    readonly thoughtsTokenCount?: number | null;
+    /** Prompt tokens of built-in tool use, reported apart from `promptTokenCount`. */
+    readonly toolUsePromptTokenCount?: number | null;
   } | null;
 }
 
@@ -171,8 +176,14 @@ export function parseGeminiResponse(
   const usage: UsageTelemetry | null =
     response.usageMetadata != null
       ? buildUsageTelemetry({
-          inputTokens: response.usageMetadata.promptTokenCount,
-          outputTokens: response.usageMetadata.candidatesTokenCount,
+          inputTokens: sumTokenCounts(
+            response.usageMetadata.promptTokenCount,
+            response.usageMetadata.toolUsePromptTokenCount,
+          ),
+          outputTokens: sumTokenCounts(
+            response.usageMetadata.candidatesTokenCount,
+            response.usageMetadata.thoughtsTokenCount,
+          ),
           cacheReadTokens: response.usageMetadata.cachedContentTokenCount,
           modelId: response.modelVersion,
         })

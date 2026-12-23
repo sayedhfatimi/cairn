@@ -79,7 +79,12 @@ export function estimateTokensByChars(text: string): number {
   return Math.ceil(text.length / 4);
 }
 
-/** Raw vendor usage counters, read straight off the reply (any may be missing or junk). */
+/**
+ * Vendor usage counters, read off the reply (any may be missing or junk) and already
+ * normalised to `UsageTelemetry`'s meaning: `inputTokens` is every prompt token, cache
+ * reads and writes included; `outputTokens` includes thinking/reasoning tokens. Vendors
+ * that report those parts separately are summed with `sumTokenCounts` first.
+ */
 export interface RawUsageCounters {
   readonly inputTokens: number | undefined;
   readonly outputTokens: number | undefined;
@@ -90,6 +95,22 @@ export interface RawUsageCounters {
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
+}
+
+/**
+ * The sum of the finite counts, or `undefined` when none is finite (missing or junk
+ * parts are skipped), for vendors that split one `UsageTelemetry` count into parts.
+ */
+export function sumTokenCounts(
+  ...counts: readonly (number | null | undefined)[]
+): number | undefined {
+  let total: number | undefined;
+  for (const count of counts) {
+    if (isFiniteNumber(count)) {
+      total = (total ?? 0) + count;
+    }
+  }
+  return total;
 }
 
 /**

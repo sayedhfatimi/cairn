@@ -553,7 +553,7 @@
       "textBlocks": [],
       "toolUses": [],
       "assistantTurn": null,
-      "usage": { "inputTokens": 0, "outputTokens": 0, "cacheWriteTokens": 5 },
+      "usage": { "inputTokens": 5, "outputTokens": 0, "cacheWriteTokens": 5 },
       "stopReason": "end_turn"
     },
     "openai": {

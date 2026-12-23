@@ -57,8 +57,9 @@ describe("wire adapter pure parseResponse helpers", () => {
     });
     expect(textReply.toolUses).toHaveLength(0);
     expect(textReply.stopReason).toBe("end_turn");
+    // inputTokens is every prompt token: 341 uncached + 5,055 read + 0 written (R3-09).
     expect(textReply.usage).toEqual({
-      inputTokens: 341,
+      inputTokens: 5_396,
       outputTokens: 28,
       cacheReadTokens: 5_055,
       cacheWriteTokens: 0,
@@ -277,5 +278,77 @@ describe("wire adapter pure parseResponse helpers", () => {
       const serialized = JSON.stringify(req.serialized);
       expect(serialized).toContain("opaque-sig-xyz-789");
     }
+  });
+});
+
+describe("R3-09: UsageTelemetry means the same thing in every adapter", () => {
+  // One request: 1,000 prompt tokens (600 read from cache, 100 written to it) and 50
+  // output tokens, 30 of them thinking/reasoning, as each vendor reports it.
+  const opts = { turnId: asTurnId("u-1"), timestamp: 1 };
+
+  test("inputTokens counts every prompt token; outputTokens includes thinking", () => {
+    const anthropic = parseAnthropicResponse(
+      {
+        usage: {
+          input_tokens: 300,
+          cache_read_input_tokens: 600,
+          cache_creation_input_tokens: 100,
+          output_tokens: 50,
+        },
+      },
+      opts,
+    ).usage;
+    const openai = parseOpenAIResponsesResponse(
+      {
+        usage: {
+          input_tokens: 1_000,
+          input_tokens_details: { cached_tokens: 600 },
+          output_tokens: 50,
+        },
+      },
+      opts,
+    ).usage;
+    const openaiChat = parseOpenAIChatResponse(
+      {
+        usage: {
+          prompt_tokens: 1_000,
+          prompt_tokens_details: { cached_tokens: 600 },
+          completion_tokens: 50,
+        },
+      },
+      opts,
+    ).usage;
+    const gemini = parseGeminiResponse(
+      {
+        usageMetadata: {
+          promptTokenCount: 1_000,
+          cachedContentTokenCount: 600,
+          candidatesTokenCount: 20,
+          thoughtsTokenCount: 30,
+        },
+      },
+      opts,
+    ).usage;
+
+    for (const usage of [anthropic, openai, openaiChat, gemini]) {
+      expect(usage?.inputTokens).toBe(1_000);
+      expect(usage?.outputTokens).toBe(50);
+      expect(usage?.cacheReadTokens).toBe(600);
+    }
+    expect(anthropic?.cacheWriteTokens).toBe(100);
+  });
+
+  test("Gemini tool-use prompt tokens are prompt tokens too", () => {
+    const usage = parseGeminiResponse(
+      {
+        usageMetadata: {
+          promptTokenCount: 900,
+          toolUsePromptTokenCount: 100,
+          candidatesTokenCount: 50,
+        },
+      },
+      opts,
+    ).usage;
+    expect(usage).toEqual({ inputTokens: 1_000, outputTokens: 50 });
   });
 });
