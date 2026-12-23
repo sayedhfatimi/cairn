@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import {
+  DeterministicSummarizer,
+  InMemorySessionStore,
+  ManualClock,
+  MockProviderAdapter,
+} from "../../src/adapters/memory/index.js";
+import { ContextSession } from "../../src/core/application/context-session.js";
+import {
   planRestore,
   resolveArchiveContent,
 } from "../../src/core/compiler/archive.js";
@@ -762,4 +769,63 @@ describe("Task-boundary pruning (closeTask), restore, and consolidation planners
     const lastCode = emojiCap.content.charCodeAt(emojiCap.content.length - 1);
     expect(lastCode >= 0xd800 && lastCode <= 0xdbff).toBe(false);
   });
+});
+
+describe("R1-03: restoring an empty tool output", () => {
+  test.each([
+    ["empty", ""],
+    ["whitespace-only", "  \n\t "],
+  ])(
+    "session.restore of an %s tool output records `(empty)`, as cairn_restore shows it",
+    async (_label, output) => {
+      const clock = new ManualClock(1_000);
+      const session = await ContextSession.open({
+        sessionId: asSessionId("sess-empty-restore"),
+        store: new InMemorySessionStore(),
+        provider: new MockProviderAdapter(),
+        summarizer: new DeterministicSummarizer(),
+        clock,
+        idGenerator: createSequentialIdGenerator(),
+      });
+      const taskId = session.state.activeTaskId;
+      if (taskId === null) throw new Error("expected an active task");
+      await session.recordTurn({
+        kind: "tool_exchange",
+        turnId: asTurnId("x1"),
+        toolUses: [
+          {
+            kind: "tool_use",
+            toolCallId: asToolCallId("c1"),
+            name: "bash",
+            input: { command: "mkdir -p out" },
+          },
+        ],
+        toolResults: [
+          {
+            kind: "tool_result",
+            toolCallId: asToolCallId("c1"),
+            content: output,
+          },
+        ],
+        timestamp: clock.advance(10),
+      });
+      await session.closeTask({ outcome: "completed" });
+      await session.startTask();
+
+      const ref = makeArchiveRef(
+        asSessionId("sess-empty-restore"),
+        taskId,
+        asTurnId("x1"),
+        asToolCallId("c1"),
+      );
+      // The read-only path already reported the output as empty.
+      expect(session.readArchive(ref).content).toBe(output);
+
+      const restoreId = await session.restore(ref);
+      const restored = session.state.restoredSpans.find(
+        (r) => r.restoreId === restoreId,
+      );
+      expect(restored?.content).toBe("(empty)");
+    },
+  );
 });

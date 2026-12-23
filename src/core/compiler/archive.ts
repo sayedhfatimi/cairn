@@ -364,6 +364,9 @@ export function resolveArchiveContent(
   };
 }
 
+/** Restored text for an archive span with no content (see `formatRestoreToolResult`). */
+const EMPTY_RESTORED_CONTENT = "(empty)";
+
 export function planRestore(input: PlanRestoreInput): SpanRestoredEvent {
   const { state, archiveRef, idGenerator, now, options } = input;
   if (!state.opened || state.sessionId === null) {
@@ -387,6 +390,11 @@ export function planRestore(input: PlanRestoreInput): SpanRestoredEvent {
     archiveRef,
     sourceTaskId: resolved.sourceTaskId,
     turnIds: resolved.turnIds,
-    content: resolved.content,
+    // The reducer requires non-empty (trimmed) restored content; an empty tool output
+    // restores as the same `(empty)` text `formatRestoreToolResult` shows for it.
+    content:
+      resolved.content.trim().length > 0
+        ? resolved.content
+        : EMPTY_RESTORED_CONTENT,
   };
 }
