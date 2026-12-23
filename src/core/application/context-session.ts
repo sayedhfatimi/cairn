@@ -275,6 +275,33 @@ function compactionFailedAdvisory(
   };
 }
 
+/** First pause of automatic threshold-only Stage 2 after a summarizer failure. */
+const STAGE2_COOLDOWN_INITIAL_MS = 60_000;
+/** Longest pause: the pause doubles on each consecutive failure up to this. */
+const STAGE2_COOLDOWN_MAX_MS = 15 * 60_000;
+
+/** The pause after the `failures`-th consecutive threshold-only Stage-2 failure. */
+function stage2CooldownMs(failures: number): number {
+  return Math.min(
+    STAGE2_COOLDOWN_INITIAL_MS * 2 ** Math.min(failures - 1, 16),
+    STAGE2_COOLDOWN_MAX_MS,
+  );
+}
+
+/**
+ * Automatic threshold-only Stage 2 paused after its summarizer failed (in memory only:
+ * not persisted, no event).
+ */
+interface Stage2Cooldown {
+  /** Consecutive threshold-only Stage-2 failures. */
+  readonly failures: number;
+  /** Clock time of the last failure; the pause runs from here. */
+  readonly failedAt: number;
+  readonly cooldownMs: number;
+  /** The last failure's error, reported again while the pause lasts. */
+  readonly lastError: unknown;
+}
+
 /** A compile blocked because working material overflows the context window. */
 function isWorkingMaterialOverflow(compiled: CompileProjectionResult): boolean {
   return (
@@ -300,6 +327,8 @@ interface SharedSessionCore {
   mirrorRetryGap: number;
   /** Operations left before the next mirror retry. */
   mirrorRetryIn: number;
+  /** Set after a threshold-only Stage-2 summarizer failure; cleared when Stage 2 succeeds. */
+  stage2Cooldown: Stage2Cooldown | null;
 }
 
 export class ContextSession<TWireRequest = unknown> {
@@ -379,6 +408,7 @@ export class ContextSession<TWireRequest = unknown> {
       mirrorFailedRevision: null,
       mirrorRetryGap: 1,
       mirrorRetryIn: 0,
+      stage2Cooldown: null,
     };
   }
 
@@ -922,6 +952,22 @@ export class ContextSession<TWireRequest = unknown> {
         (await this.stage2CanReachThreshold(compiled))) ||
       isWorkingMaterialOverflow(compiled);
 
+    // After a threshold-only failure, threshold-only Stage 2 waits out its cooldown and
+    // the request carries the last failure's advisory; an overflowing request still runs it.
+    if (stillNeedsStage2 && compiled.status === "ready") {
+      const cooldown = this.core.stage2Cooldown;
+      if (cooldown !== null && this.isCoolingDown(cooldown)) {
+        return withAdvisory(
+          compiled,
+          compactionFailedAdvisory(
+            compiled,
+            cooldown.lastError,
+            this.currentState,
+          ),
+        );
+      }
+    }
+
     if (stillNeedsStage2) {
       let stage2: CompactWorkingMaterialResult;
       try {
@@ -938,6 +984,13 @@ export class ContextSession<TWireRequest = unknown> {
         if (compiled.status !== "ready") {
           throw error.cause;
         }
+        const failures = (this.core.stage2Cooldown?.failures ?? 0) + 1;
+        this.core.stage2Cooldown = {
+          failures,
+          failedAt: this.clock.now(),
+          cooldownMs: stage2CooldownMs(failures),
+          lastError: error.cause,
+        };
         return withAdvisory(
           compiled,
           compactionFailedAdvisory(compiled, error.cause, this.currentState),
@@ -959,6 +1012,14 @@ export class ContextSession<TWireRequest = unknown> {
       }
     }
     return compiled;
+  }
+
+  /** True while `cooldown` lasts by the session clock (a clock set back ends it). */
+  private isCoolingDown(cooldown: Stage2Cooldown): boolean {
+    const now = this.clock.now();
+    return (
+      now >= cooldown.failedAt && now < cooldown.failedAt + cooldown.cooldownMs
+    );
   }
 
   /**
@@ -1484,6 +1545,8 @@ export class ContextSession<TWireRequest = unknown> {
         }
         await this.commitEventsUnlocked(events);
         stage2SpansCompacted = events.length;
+        // The summarizer works again: automatic Stage 2 needs no more pause.
+        this.core.stage2Cooldown = null;
       }
     }
 

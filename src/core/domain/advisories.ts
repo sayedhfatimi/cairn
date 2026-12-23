@@ -77,8 +77,12 @@ export interface Zone4PressureAdvisory {
  * (the summarizer threw) for a request that needed compaction only because Zone 4 passed
  * `compactionThreshold`. The compiled request still fits the context window, so it is
  * returned uncompacted; a request that overflows the window still rejects with the error.
- * Only summarizer errors are reported this way (invariant and store errors reject), and
- * the next `prepareRequest` tries Stage 2 again (there is no cooldown).
+ * Only summarizer errors are reported this way (invariant and store errors reject).
+ * After such a failure, automatic threshold-only Stage 2 pauses (60 s, doubling on each
+ * consecutive failure up to 15 min, measured with the session clock; in memory only) and
+ * each request needing it in the meantime carries this advisory for the last failure.
+ * An overflowing request and an explicit `compactWorkingMaterial` call still run Stage 2,
+ * and any Stage-2 run that compacts ends the pause.
  */
 export interface CompactionFailedAdvisory {
   readonly kind: "CompactionFailedAdvisory";
