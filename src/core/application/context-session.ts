@@ -47,6 +47,7 @@ import {
 import { type BudgetConfig, DEFAULT_BUDGET_CONFIG } from "../domain/budget.js";
 import { deepClone } from "../domain/clone.js";
 import type { HandoffBundle, PinProvenance } from "../domain/entities.js";
+import { assertRecordableTurnIds } from "../domain/entry-validation.js";
 import { InvariantViolationError } from "../domain/errors.js";
 import type { BaseCanonicalEvent, CanonicalEvent } from "../domain/events.js";
 import {
@@ -743,6 +744,7 @@ export class ContextSession<TWireRequest = unknown> {
     turnGroup: AtomicTurnGroup,
     usageTelemetry?: UsageTelemetry,
   ): Promise<void> {
+    assertRecordableTurnIds(turnGroup);
     const taskId = await this.ensureActiveTaskUnlocked();
     const event: CanonicalEvent = {
       ...this.nextEventBase(),
