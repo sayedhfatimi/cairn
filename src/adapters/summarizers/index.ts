@@ -69,18 +69,21 @@ export interface AnthropicSummarizerOptions extends BaseFetchSummarizerOptions {
   readonly anthropicVersion?: string;
   /**
    * `output_config.effort` sent with every request. Defaults to `"low"` for models that
-   * accept the parameter (Claude Fable and Mythos, Opus 4.5 and later, Sonnet 4.6 and
-   * later, Haiku 5.5 and later) and to nothing for any other model id, which may reject
-   * it; `false` never sends it.
+   * accept the parameter without a beta header (Claude Fable and Mythos, Opus and Sonnet
+   * 4.6 and later, Haiku 5.5 and later) and to nothing for any other model id, which may
+   * reject it or need a header; `false` never sends it.
    */
   readonly effort?: "low" | "medium" | "high" | "xhigh" | "max" | false;
 }
 
-/** `"major.minor"` per Claude family from which a model accepts `output_config.effort`. */
+/**
+ * `"major.minor"` per Claude family from which a model accepts `output_config.effort`
+ * without a beta header (GA from the 4.6 models; Opus 4.5 needed `effort-2025-11-24`).
+ */
 const EFFORT_SINCE: Readonly<Record<string, readonly [number, number]>> = {
   fable: [0, 0],
   mythos: [0, 0],
-  opus: [4, 5],
+  opus: [4, 6],
   sonnet: [4, 6],
   haiku: [5, 5],
 };

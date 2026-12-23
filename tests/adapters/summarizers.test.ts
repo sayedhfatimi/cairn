@@ -722,7 +722,7 @@ describe("R3-03 review: budgets that leave room for thinking", () => {
       "claude-fable-5-2",
       "claude-mythos-5-2",
       "claude-sonnet-4-6",
-      "claude-opus-4-5-20251101",
+      "claude-opus-4-6",
       "us.anthropic.claude-opus-5-5",
     ]) {
       expect([modelId, await effortFor(modelId)]).toEqual([
@@ -731,6 +731,8 @@ describe("R3-03 review: budgets that leave room for thinking", () => {
       ]);
     }
     for (const modelId of [
+      // Effort reached GA with the 4.6 models; Opus 4.5 needs a beta header we never send.
+      "claude-opus-4-5-20251101",
       "claude-haiku-4-5",
       "claude-sonnet-4-5-20250929",
       "claude-opus-4-1",
