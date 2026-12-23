@@ -48,8 +48,8 @@ export interface JsonlSessionStoreOptions {
   readonly recoverTruncatedTail?: boolean;
   /**
    * Maximum retries waiting for an advisory `.lock` file before failing (default 50). A
-   * `loadEvents` read that must wait for the lock gets a fifth of these (rounded up), then
-   * returns its unlocked read instead of failing.
+   * `loadEvents` read that must wait for the lock gets a shorter budget; if the lock is
+   * still held then, the read judges its unlocked text instead (never a lock timeout).
    */
   readonly lockMaxRetries?: number;
   /** Delay between lock acquisition retries in ms (default 10). */
@@ -206,6 +206,14 @@ const RECLAIM_SETTLE_MS = 50;
  * falls back to its unlocked text.
  */
 const READER_LOCK_RETRY_DIVISOR = 5;
+
+/** A reader's lock retries: a fifth of a writer's, rounded up, and never more than a writer's. */
+function readerLockMaxRetries(lockMaxRetries: number): number {
+  return Math.min(
+    Math.ceil(lockMaxRetries / READER_LOCK_RETRY_DIVISOR),
+    lockMaxRetries,
+  );
+}
 
 /** One `acquireFileLock` call's view of the `.reclaim` guard, shared by its attempts. */
 interface ReclaimContext {
@@ -836,7 +844,7 @@ export class JsonlSessionStore implements SessionStore {
             locked = true;
             return { text: await readSessionText(filePath) };
           },
-          Math.ceil(this.lockMaxRetries / READER_LOCK_RETRY_DIVISOR),
+          readerLockMaxRetries(this.lockMaxRetries),
         );
       } catch (err) {
         if (locked) {
