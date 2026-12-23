@@ -56,8 +56,8 @@ export interface AnthropicToolDefinition {
 }
 
 /**
- * A thinking block as the reply carried it, replayed unchanged (only for the open tool
- * round, see `AnthropicMessagesAdapter.serialize`).
+ * A thinking block as the reply carried it, replayed unchanged with its tool round while
+ * the history before it is unchanged (see `AnthropicMessagesAdapter.serialize`).
  */
 export type AnthropicThinkingBlock =
   | {
@@ -170,7 +170,7 @@ function readThinkingBlock(block: {
 /**
  * Pure inbound parser mapping an Anthropic Messages JSON reply into cairn canonical turns +
  * telemetry. When the reply both thinks and calls tools, its thinking blocks are kept in the
- * first tool_use's `providerMetadata` so the open tool round can go back with them.
+ * first tool_use's `providerMetadata` so the tool round can go back with them.
  */
 export function parseAnthropicResponse(
   response: AnthropicMessagesResponse,
@@ -358,31 +358,20 @@ function buildSystemBlocks(
 }
 
 /**
- * The open tool round: the tool exchange that is Zone 4's last entry, whose results the
- * model reads next, and the assistant message holding exactly its blocks.
- */
-interface OpenToolRound {
-  readonly group: ToolExchangeGroup;
-  /** Index in the built messages of the assistant message with the round's blocks. */
-  readonly messageIndex: number;
-}
-
-/**
  * Zone 4 as strictly alternating user/assistant messages, opening with a user turn, and
- * the open tool round when its assistant message holds nothing else (not coalesced).
+ * each tool round's assistant message by index, for the rounds whose assistant message
+ * holds exactly that round's blocks (not coalesced with other assistant content).
  */
 function buildMessages(entries: RequestProjection["zone4WorkingMaterial"]): {
   readonly messages: AnthropicMessage[];
-  readonly openRound: OpenToolRound | undefined;
+  readonly rounds: ReadonlyMap<number, ToolExchangeGroup>;
 } {
   const rawMessages: MutableAnthropicMessage[] = [];
-  const lastEntry = entries[entries.length - 1];
-  let openRun:
-    | {
-        readonly group: ToolExchangeGroup;
-        readonly run: MutableAnthropicMessage;
-      }
-    | undefined;
+  const roundRuns: {
+    readonly group: ToolExchangeGroup;
+    readonly run: MutableAnthropicMessage;
+    readonly blockCount: number;
+  }[] = [];
 
   visitZone4(entries, {
     userTurn: (group) => {
@@ -415,14 +404,12 @@ function buildMessages(entries: RequestProjection["zone4WorkingMaterial"]): {
       appendOrCoalesce(rawMessages, "assistant", assistantBlocks);
       const run = rawMessages[rawMessages.length - 1];
       if (
-        lastEntry?.kind === "turn_group" &&
-        lastEntry.turnGroup === group &&
         run !== undefined &&
         run.role === "assistant" &&
-        run.items.length === assistantBlocks.length &&
-        assistantBlocks.length > 0
+        assistantBlocks.length > 0 &&
+        run.items.length === assistantBlocks.length
       ) {
-        openRun = { group, run };
+        roundRuns.push({ group, run, blockCount: assistantBlocks.length });
       }
 
       const resultBlocks: AnthropicContentBlock[] = group.toolResults.map(
@@ -449,15 +436,25 @@ function buildMessages(entries: RequestProjection["zone4WorkingMaterial"]): {
     text: SESSION_RESUMED_PLACEHOLDER,
   });
 
-  const messageIndex =
-    openRun !== undefined ? rawMessages.indexOf(openRun.run) : -1;
+  const rounds = new Map<number, ToolExchangeGroup>();
+  for (const { group, run, blockCount } of roundRuns) {
+    // A later assistant entry may have coalesced into the run: then it is not the round's alone.
+    const index = rawMessages.indexOf(run);
+    if (index >= 0 && run.items.length === blockCount) {
+      rounds.set(index, group);
+    }
+  }
   return {
     messages: rawMessages.map((m) => ({ role: m.role, content: m.items })),
-    openRound:
-      openRun !== undefined && messageIndex >= 0
-        ? { group: openRun.group, messageIndex }
-        : undefined,
+    rounds,
   };
+}
+
+/** The previous serialised request, as `AnthropicMessagesAdapter.replayThinking` keys it. */
+interface PreviousRequest {
+  readonly head: string;
+  readonly messageKeys: readonly string[];
+  readonly withThinking: ReadonlySet<number>;
 }
 
 /** A stored thinking layout item when `value` is a well-formed one, else `undefined`. */
@@ -477,9 +474,9 @@ function readLayoutItem(value: unknown): ThinkingLayoutItem | undefined {
 }
 
 /**
- * The open round's assistant content with its reply's thinking blocks put back where the
- * reply had them, or `undefined` when the round carries none or its message no longer
- * holds exactly the reply's text and tool_use blocks, in order.
+ * A round's assistant content with its reply's thinking blocks put back where the reply
+ * had them, or `undefined` when the round carries none or its message no longer holds
+ * exactly the reply's text and tool_use blocks, in order.
  */
 function contentWithThinking(
   group: ToolExchangeGroup,
@@ -643,8 +640,8 @@ function validateAssistantMessage(
 }
 
 /**
- * Anthropic Messages wire adapter. A reply's thinking blocks go back only with the open
- * tool round, and only when this instance serialised the request that reply answered, so
+ * Anthropic Messages wire adapter. A tool round's thinking blocks go back with it for as
+ * long as the history before it is unchanged since this instance last serialised it, so
  * use one instance per session to keep that reasoning across tool rounds.
  */
 export class AnthropicMessagesAdapter
@@ -657,13 +654,12 @@ export class AnthropicMessagesAdapter
   private readonly maxTokens: number;
   private readonly counter: (text: string) => number | Promise<number>;
   /**
-   * The last two distinct requests this instance serialised, as prefix keys (model,
-   * system and tools, then each message, without thinking blocks or cache markers). The
-   * thinking of a reply is bound to the request that produced it; it is replayed only
-   * when the new request, up to the round's assistant message, is that request unchanged.
+   * The previous request this instance serialised, as keys without thinking blocks or
+   * cache markers (model, system and tools; then each message), and the indices of the
+   * assistant messages it sent with thinking. Only the previous request is kept, so
+   * memory stays about one request's size.
    */
-  private lastRequestKey: string | undefined;
-  private priorRequestKey: string | undefined;
+  private previousRequest: PreviousRequest | undefined;
 
   constructor(options: AnthropicAdapterOptions) {
     if (
@@ -703,39 +699,38 @@ export class AnthropicMessagesAdapter
     );
 
     const system = buildSystemBlocks(projection);
-    const { messages, openRound } = buildMessages(
-      projection.zone4WorkingMaterial,
-    );
-    const replayed = this.replayOpenRoundThinking(
-      system,
-      tools,
-      messages,
-      openRound,
-    );
+    const { messages, rounds } = buildMessages(projection.zone4WorkingMaterial);
+    const withThinking = this.replayThinking(system, tools, messages, rounds);
 
     return {
       model: this.modelId,
       max_tokens: this.maxTokens,
       system,
       ...(tools !== undefined ? { tools } : {}),
-      messages: withRollingBreakpoint(replayed),
+      messages: withRollingBreakpoint(withThinking),
     };
   }
 
   /**
-   * Puts the open tool round's thinking back (R3-01) when the request up to that round's
-   * assistant message is byte-identical, cache markers aside, to the request this
-   * instance serialised before (the one the model answered); otherwise the request goes
-   * without thinking, which the API accepts. Earlier rounds never get theirs back: they
-   * are a leading run of thinking blocks, which can be removed whole. Never blanket
-   * replay: cairn edits history (masking, compaction, Zones 2–3), and thinking replayed
-   * after an edit is rejected ("Invalid signature in thinking block").
+   * Puts each tool round's thinking back (R3-01) for every round newer than the last
+   * prefix edit, treating history as append-only against the previous request this
+   * instance serialised (cache markers and thinking aside):
+   * - an assistant message before the first difference keeps exactly the thinking it was
+   *   sent with last time, so the previous request stays a byte prefix of this one and
+   *   Zone 4 reads back from the cache (R3-02);
+   * - when nothing before the end of the previous request changed, the rounds after it
+   *   (new since then) keep theirs;
+   * - a round at or after the first difference goes without (a trailing run of thinking
+   *   blocks, which may be removed whole). A change to model, system or tools, or no
+   *   previous request (a fresh instance), is a difference before every message.
+   * Never blanket replay: cairn edits history (masking, compaction, Zones 2–3), and
+   * thinking replayed after an edit is rejected ("Invalid signature in thinking block").
    */
-  private replayOpenRoundThinking(
+  private replayThinking(
     system: readonly AnthropicSystemTextBlock[],
     tools: readonly AnthropicToolDefinition[] | undefined,
     messages: AnthropicMessage[],
-    openRound: OpenToolRound | undefined,
+    rounds: ReadonlyMap<number, ToolExchangeGroup>,
   ): AnthropicMessage[] {
     const head = JSON.stringify([
       this.modelId,
@@ -743,35 +738,41 @@ export class AnthropicMessagesAdapter
       tools ?? null,
     ]);
     const messageKeys = messages.map((m) => JSON.stringify(m));
-    const keyOf = (count: number): string =>
-      [head, ...messageKeys.slice(0, count)].join("\n");
-    const requestKey = keyOf(messageKeys.length);
-    // Serialising the same request again compares with the one before it.
-    const answered =
-      requestKey === this.lastRequestKey
-        ? this.priorRequestKey
-        : this.lastRequestKey;
-    if (requestKey !== this.lastRequestKey) {
-      this.priorRequestKey = this.lastRequestKey;
-      this.lastRequestKey = requestKey;
+    const previous = this.previousRequest;
+
+    let firstDifference = 0;
+    let appendOnly = false;
+    if (previous !== undefined && previous.head === head) {
+      const common = Math.min(previous.messageKeys.length, messageKeys.length);
+      while (
+        firstDifference < common &&
+        previous.messageKeys[firstDifference] === messageKeys[firstDifference]
+      ) {
+        firstDifference += 1;
+      }
+      appendOnly = firstDifference === previous.messageKeys.length;
     }
 
-    if (openRound === undefined || answered === undefined) {
-      return messages;
-    }
-    if (keyOf(openRound.messageIndex) !== answered) {
-      return messages;
-    }
-    const message = messages[openRound.messageIndex];
-    if (message === undefined) {
-      return messages;
-    }
-    const content = contentWithThinking(openRound.group, message.content);
-    if (content === undefined) {
-      return messages;
-    }
     const out = [...messages];
-    out[openRound.messageIndex] = { role: message.role, content };
+    const sentWithThinking = new Set<number>();
+    for (const [index, group] of rounds) {
+      const keep =
+        index < firstDifference
+          ? previous?.withThinking.has(index) === true
+          : appendOnly;
+      const message = out[index];
+      if (!keep || message === undefined) continue;
+      const content = contentWithThinking(group, message.content);
+      if (content === undefined) continue;
+      out[index] = { role: message.role, content };
+      sentWithThinking.add(index);
+    }
+
+    this.previousRequest = {
+      head,
+      messageKeys,
+      withThinking: sentWithThinking,
+    };
     return out;
   }
 
