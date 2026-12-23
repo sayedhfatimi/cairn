@@ -2,6 +2,27 @@
 
 All notable changes to `@sayedhfatimi/cairn` are documented in this file.
 
+## 0.12.0 (2026-12-23)
+
+Sweep of open tracker items. **Model-visible bytes change:** compaction summaries and consolidated pins now render on one line, so the first request after upgrading rewrites the cache from the first such block on.
+
+### Core (`@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core`)
+
+- **New: Stage-2 cooldown after a summarizer failure.** When an automatic (threshold-only) Stage-2 compaction fails, automatic Stage 2 pauses for 60 s, doubling on each further failure up to 15 min, and resets after a success. The cooldown is in memory only (no event, no option). Overflow relief always tries, and an explicit compaction is never held back.
+- **Changed: more text renders on one line.** `toSingleLine` also collapses U+0085, `\v` and `\f`; compaction summaries and consolidated pins (`mergedFrom`) are rendered on one line, as model-written lessons would be (core does not set `Lesson.authority` yet).
+
+### Adapters: summarizers (`@sayedhfatimi/cairn/adapters/summarizers`)
+
+- **Changed: the consolidation prompt** puts model-written pins, merged pins and stub lines on one line, and keeps human pins exactly as written.
+
+### Adapters: JSONL (`@sayedhfatimi/cairn/adapters/jsonl`)
+
+- **Fixed: `loadEvents` no longer returns half of a multi-event append.** An unlocked read is trusted only when no `.lock` exists after it and the file size equals the bytes read; otherwise it re-reads under the lock, waiting at most a reader budget no longer than a writer's (about 100 ms with defaults: `min(ceil(N/5), N)` of the writer's `N` retries), then returns what it read. The guarantee holds only while a writer frees its lock within that budget; a stalled lease holder can still be reclaimed, as before.
+
+### Tooling
+
+- **`scripts/live-verify.ts`** gains the `anthropic-thinking` (adaptive thinking with `prefix_mismatch_behavior: "error"`) and `openai-chat-reasoning` scenarios, selectable with `CAIRN_LIVE_SCENARIOS`; the thinking effort is validated before any paid call. Each thinking run starts with a cold cache, and each question names its file by a puzzle so the model reasons before its tool call. Both scenarios passed live on 2026-12-23 (`claude-sonnet-5-6` at effort `high`, `gpt-5.4-mini`); see `docs/verified-live.md`.
+
 ## 0.11.0 (2026-12-23)
 
 Review sweep, phase 2: history sync for harness plugins. **Downgrade note:** a log containing a `TurnsWithdrawn` event can't be replayed by cairn 0.10.0 or earlier (an older plugin fails open).
