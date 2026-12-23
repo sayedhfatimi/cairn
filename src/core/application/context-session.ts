@@ -220,7 +220,7 @@ function buildPinProvenance(
       ? { toolCallId: provenance.toolCallId }
       : {}),
     ...(provenance?.excerptRange !== undefined
-      ? { excerptRange: provenance.excerptRange }
+      ? { excerptRange: deepClone(provenance.excerptRange) }
       : {}),
   };
 }
@@ -935,8 +935,11 @@ export class ContextSession<TWireRequest = unknown> {
       ...this.nextEventBase(),
       type: "TurnRecorded",
       taskId,
-      turnGroup,
-      ...(usageTelemetry !== undefined ? { usageTelemetry } : {}),
+      // Copies: the host may keep mutating its objects while the store is still writing.
+      turnGroup: deepClone(turnGroup),
+      ...(usageTelemetry !== undefined
+        ? { usageTelemetry: deepClone(usageTelemetry) }
+        : {}),
     };
     await this.commitEventsUnlocked([event]);
   }
