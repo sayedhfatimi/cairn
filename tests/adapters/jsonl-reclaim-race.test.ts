@@ -424,6 +424,32 @@ describe("JsonlSessionStore loadEvents against an in-flight append (tracker B14)
     expect(await real.readdir(dir)).toEqual(["s.jsonl"]);
   });
 
+  test("a complete tail while a peer's fresh lock is never released: the reader waits a short budget, then returns its first read", async () => {
+    const dir = await real.mkdtemp(join(tmpdir(), "cairn-partial-tail-"));
+    tempDirs.push(dir);
+    const file = join(dir, "s.jsonl");
+    const lockPath = `${file}.lock`;
+    await real.writeFile(file, `${HEADER}\n${E1}\n${E2}\n`, "utf8");
+    // A crashed writer's lock, not yet stale.
+    await real.writeFile(lockPath, PEER_LOCK, "utf8");
+    let lockAttempts = 0;
+    let fileReads = 0;
+    hook = async (op, path, phase) => {
+      if (phase !== "before") return;
+      if (op === "open:wx" && path === lockPath) lockAttempts += 1;
+      if (op === "readFile" && path === file) fileReads += 1;
+    };
+    // Writer defaults: 50 retries, 10 ms apart. A reader gets a fifth of the retries.
+    const store = new JsonlSessionStore({ directory: dir });
+    expect(await store.loadEvents(asSessionId("s"))).toEqual([
+      fakeEvent(1),
+      fakeEvent(2),
+    ]);
+    expect(lockAttempts).toBe(11);
+    expect(fileReads).toBe(1);
+    expect(await real.readFile(lockPath, "utf8")).toBe(PEER_LOCK);
+  });
+
   test("a newline-terminated read while a writer holds the lock waits for it (the batch may be half written)", async () => {
     const dir = await real.mkdtemp(join(tmpdir(), "cairn-partial-tail-"));
     tempDirs.push(dir);
