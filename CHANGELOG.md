@@ -33,7 +33,7 @@ Sweep of open tracker items. **Model-visible bytes change:** compaction summarie
 
 ## 0.11.0 (2026-12-23)
 
-Review sweep, phase 2: history sync for harness plugins. **Downgrade note:** a log containing a `TurnsWithdrawn` event can't be replayed by cairn 0.10.0 or earlier (an older plugin fails open).
+Review sweep, phase 2: history sync for harness plugins. **Downgrade note:** a log containing a `TurnsWithdrawn` event can't be replayed by cairn 0.10.0 or earlier, so an older reader fails open unless a snapshot written after the last withdrawal exists, which it loads silently: it then keeps shaping the session from that snapshot, counts the withdrawn turns in `inspect`, and can still restore a withdrawn turn by its ArchiveRef.
 
 ### Core (`@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core`)
 
