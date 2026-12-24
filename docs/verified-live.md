@@ -1,6 +1,6 @@
 # Live Provider Verification (`@sayedhfatimi/cairn`)
 
-**Verified date:** 2026-12-20; the `anthropic-thinking` and `openai-chat-reasoning` scenarios on 2026-12-23
+**Verified date:** 2026-12-20; the `anthropic-thinking` and `openai-chat-reasoning` scenarios on 2026-12-23; `openai-responses-reasoning` and `anthropic-thinking` again on 2026-12-24
 **Harness script:** [scripts/live-verify.ts](../scripts/live-verify.ts)
 **Companion doc:** [10-Task Benchmarks & Findings](benchmarks.md)
 
@@ -20,12 +20,13 @@ bun run live:verify
 
 Optional model overrides: `CAIRN_ANTHROPIC_MODEL`, `CAIRN_OPENAI_MODEL`, `CAIRN_GEMINI_MODEL`.
 
-Two more scenarios cover thinking and reasoning models:
+Three more scenarios cover thinking and reasoning models:
 
 - **`anthropic-thinking`** (`ANTHROPIC_API_KEY`): adaptive thinking with `prefix_mismatch_behavior: "error"` (beta `thinking-binding-controls-2026-08-01`), so any thinking block replayed after a history edit fails with HTTP 400. Seven tool rounds with a Stage-1 mask after the third and a real Stage-2 compaction after the fifth; each question names its file only by a counting puzzle, so the model reasons before every `read_file` call (the reply where the scenario looks for thinking), and each run's system prompt carries a fresh run id, so a rerun starts with a cold cache. Every request must return HTTP 200 with no `input_transformations`; on each request that only appends to the previous one, the replayed thinking runs on unbroken (every round replayed before is replayed again, plus each new round whose reply thought) and cache reads grow; after each edit the replayed thinking drops, then builds up again. Overrides: `CAIRN_ANTHROPIC_THINKING_MODEL`, `CAIRN_ANTHROPIC_SUMMARIZER_MODEL`, `CAIRN_ANTHROPIC_THINKING_EFFORT` (default `high`).
+- **`openai-responses-reasoning`** (`OPENAI_API_KEY`): OpenAI Responses with a reasoning model (`CAIRN_OPENAI_REASONING_MODEL`, default `gpt-5.4-mini`) at `reasoning.effort` `CAIRN_OPENAI_REASONING_EFFORT` (default `medium`; the adapter sends no `reasoning`, and current reasoning models default to none). Five function-call rounds with a Stage-1 mask after the third; the model says one sentence before each call, so each round's `reasoning` items go back around a text preamble in the reply's order. Every request must return HTTP 200 and not be `incomplete`; no round may go back with reasoning its reply did not have; on append-only requests the replayed rounds grow, and after the mask they drop.
 - **`openai-chat-reasoning`** (`OPENAI_API_KEY`): the 6-turn scenario below on OpenAI Chat Completions with a reasoning model (`CAIRN_OPENAI_REASONING_MODEL`); every request must carry `max_completion_tokens` and no `max_tokens`, and a reply cut off at the budget (`finish_reason: "length"`) fails the run.
 
-`CAIRN_LIVE_SCENARIOS` (comma-separated: `anthropic`, `anthropic-thinking`, `openai-responses`, `openai-chat`, `openai-chat-reasoning`, `gemini`) runs only the scenarios named; unset, every scenario whose key is set runs.
+`CAIRN_LIVE_SCENARIOS` (comma-separated: `anthropic`, `anthropic-thinking`, `openai-responses`, `openai-responses-reasoning`, `openai-chat`, `openai-chat-reasoning`, `gemini`) runs only the scenarios named; unset, every scenario whose key is set runs.
 
 ## Verification Scenario (6 Turns)
 
@@ -130,6 +131,49 @@ Two more scenarios cover thinking and reasoning models:
 | 6. Real LLM `consolidatePins` (`3→2` pins, `2→1` stubs) |  200 | `c83a0892955c` | no (expected) |     4,281 |  **2,560** |           0 |         15 |
 
 - Every request carried `max_completion_tokens` and no `max_tokens`, and no reply was cut off at the budget.
+
+## Reasoning Replay Scenarios (2026-12-24)
+
+Run before the 0.13.0 release (Zone 4 replay counting, OpenAI Responses reasoning replay).
+
+### OpenAI Responses, reasoning items, effort `medium` (`gpt-5.4-mini`) — PASS (10/10 HTTP 200)
+
+| Request                                | HTTP | Status    | Tool rounds | With reasoning | Cache Read | Output Tok |
+| -------------------------------------- | ---: | --------- | ----------: | -------------: | ---------: | ---------: |
+| round 1: question                      |  200 | completed |           0 |              0 |          0 |        232 |
+| round 1: after tool result 1           |  200 | completed |           1 |              1 |      3,200 |         65 |
+| round 2: question                      |  200 | completed |           1 |              1 |      3,200 |        168 |
+| round 2: after tool result 1           |  200 | completed |           2 |              2 |      4,224 |         30 |
+| round 3: question                      |  200 | completed |           2 |              2 |      4,224 |        170 |
+| round 3: after tool result 1           |  200 | completed |           3 |              3 |      5,120 |         30 |
+| round 4: question (after Stage-1 mask) |  200 | completed |           3 |              1 |      3,200 |        160 |
+| round 4: after tool result 1           |  200 | completed |           4 |              2 |      3,840 |         51 |
+| round 5: question                      |  200 | completed |           4 |              2 |      3,840 |        280 |
+| round 5: after tool result 1           |  200 | completed |           5 |              3 |      4,736 |        267 |
+
+- OpenAI accepted every request with replayed `reasoning` items placed around the reply's text preamble in the reply's order (no `include`, default `store`). On append-only requests the replayed rounds grew by one each time; after the Stage-1 mask they dropped to the rounds after the edit, then built up again.
+- A first attempt the same day sent no `reasoning` parameter: `gpt-5.4-mini` then did not reason at all (every request HTTP 200, no `reasoning` items, so nothing to replay), and the run failed its "two or more rounds replayed" check. The scenario now asks for an effort.
+
+### Anthropic Messages, adaptive thinking, effort `high` (`claude-sonnet-5-6`, summarizer `claude-haiku-5-5`) — PASS (14/14 HTTP 200)
+
+| Request                                   | HTTP | Stop     | Tool rounds | With thinking | Cache Read | Cache Write | Output Tok | input_transformations |
+| ----------------------------------------- | ---: | -------- | ----------: | ------------: | ---------: | ----------: | ---------: | --------------------: |
+| round 1: question                         |  200 | tool_use |           0 |             0 |          0 |       8,460 |        114 |                     0 |
+| round 1: after tool result 1              |  200 | end_turn |           1 |             1 |      8,460 |       1,407 |         32 |                     0 |
+| round 2: question                         |  200 | tool_use |           1 |             1 |      9,867 |          98 |         87 |                     0 |
+| round 2: after tool result 1              |  200 | end_turn |           2 |             2 |      9,965 |       1,380 |         33 |                     0 |
+| round 3: question                         |  200 | tool_use |           2 |             2 |     11,345 |          99 |         83 |                     0 |
+| round 3: after tool result 1              |  200 | end_turn |           3 |             3 |     11,444 |       1,376 |         42 |                     0 |
+| round 4: question (after Stage-1 mask)    |  200 | tool_use |           3 |             1 |      8,460 |         751 |         99 |                     0 |
+| round 4: after tool result 1              |  200 | end_turn |           4 |             2 |      9,211 |       1,392 |         33 |                     0 |
+| round 5: question                         |  200 | tool_use |           4 |             2 |     10,603 |          99 |         97 |                     0 |
+| round 5: after tool result 1              |  200 | end_turn |           5 |             3 |     10,702 |       1,390 |         33 |                     0 |
+| round 6: question (after Stage-2, 1 span) |  200 | tool_use |           1 |             0 |      8,324 |       2,392 |        125 |                     0 |
+| round 6: after tool result 1              |  200 | end_turn |           2 |             1 |     10,716 |       1,418 |         37 |                     0 |
+| round 7: question                         |  200 | tool_use |           2 |             1 |     12,134 |         103 |         97 |                     0 |
+| round 7: after tool result 1              |  200 | end_turn |           3 |             2 |     12,237 |       1,390 |         37 |                     0 |
+
+- Same result as on 2026-12-23: counting the replayed thinking in Zone 4 (`replayTexts`) changes the budget, not the wire.
 
 ## Live Engineering Findings
 
