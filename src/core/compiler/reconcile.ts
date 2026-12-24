@@ -1,4 +1,5 @@
 import type { TurnId } from "../domain/ids.js";
+import type { CanonicalSessionState } from "../domain/state.js";
 import type { AtomicTurnGroup, TextBlock } from "../domain/types.js";
 import { canonicalStringify } from "./canonical-json.js";
 
@@ -78,7 +79,8 @@ export interface ReconcileResult {
 }
 
 /**
- * How tolerant the comparison is. Both default to `false`, the strict comparison.
+ * How tolerant the comparison is. `drift` and `looseShape` default to `false`, the strict
+ * comparison; `compacted` defaults to none.
  */
 export interface ReconcileOptions {
   /**
@@ -98,6 +100,61 @@ export interface ReconcileOptions {
    * block, its texts joined with `"\n"`, and tool uses' `providerMetadata` is ignored.
    */
   readonly looseShape?: boolean;
+  /**
+   * Turn ids a compaction replaced (`compactedTurnIds(state)`), which
+   * `ContextSession.withdrawTurns` refuses. In `reconcileRecordedTurns`, such a turn is
+   * never listed in `withdrawable`, and it is left out of the comparison when a turn
+   * recorded after it has a message index at or below its own: the host reverted or
+   * edited the history at or before it, so it is no longer in the host's list, and
+   * comparing it would make every later reconcile diverge there again. A compacted turn
+   * still in view is compared as usual. Ignored by `turnGroupsEquivalent`.
+   */
+  readonly compacted?: ReadonlySet<TurnId>;
+}
+
+/**
+ * Every turn id a Stage-2 compaction (`CompactionRecorded`) replaced, in any task: the
+ * turns `ContextSession.withdrawTurns` refuses. Pass it as `ReconcileOptions.compacted`.
+ */
+export function compactedTurnIds(
+  state: CanonicalSessionState,
+): ReadonlySet<TurnId> {
+  const compacted = new Set<TurnId>();
+  for (const compaction of state.compactions) {
+    for (const turnId of compaction.replacedTurnIds) {
+      compacted.add(turnId);
+    }
+  }
+  return compacted;
+}
+
+/**
+ * `recorded` without the compacted turns a later-recorded turn superseded (one with a
+ * message index at or below the compacted turn's own; see `ReconcileOptions.compacted`).
+ */
+function withoutSupersededCompacted(
+  recorded: readonly ReconcileRecordedTurn[],
+  compacted: ReadonlySet<TurnId> | undefined,
+): readonly ReconcileRecordedTurn[] {
+  if (compacted === undefined || compacted.size === 0) {
+    return recorded;
+  }
+  const kept: ReconcileRecordedTurn[] = [];
+  let laterMinIndex = Number.POSITIVE_INFINITY;
+  for (let i = recorded.length - 1; i >= 0; i -= 1) {
+    const turn = recorded[i] as ReconcileRecordedTurn;
+    const superseded =
+      turn.msgIndex !== undefined &&
+      compacted.has(turn.turnId) &&
+      laterMinIndex <= turn.msgIndex;
+    if (!superseded) {
+      kept.push(turn);
+    }
+    if (turn.msgIndex !== undefined && turn.msgIndex < laterMinIndex) {
+      laterMinIndex = turn.msgIndex;
+    }
+  }
+  return kept.reverse();
 }
 
 /**
@@ -246,6 +303,10 @@ function isUnansweredToolExchange(group: AtomicTurnGroup): boolean {
  *   revert whose new tail is such a call therefore reports `"shorter"` (or `"matched"`)
  *   until the result arrives, and diverges then.
  *
+ * - With `options.compacted`, a compacted recorded turn that a later-recorded turn
+ *   superseded (a message index at or below its own) is left out before comparing, and
+ *   no compacted turn is ever listed in `withdrawable` (see `ReconcileOptions.compacted`).
+ *
  * Outcomes (see `ReconcileOutcome`): an indexed recorded turn that differs from its
  * candidate gives `"diverged"` (`matched` = `divergedAt` = that candidate's position,
  * `withdrawable` = the indexed recorded ids from that turn on); otherwise `"shorter"`
@@ -258,6 +319,10 @@ export function reconcileRecordedTurns(
   candidates: readonly ReconcileCandidate[],
   options?: ReconcileOptions,
 ): ReconcileResult {
+  const compacted = options?.compacted;
+  const compared = withoutSupersededCompacted(recorded, compacted);
+  const withdrawableIds = (turns: readonly ReconcileRecordedTurn[]): TurnId[] =>
+    indexedTurnIds(turns).filter((turnId) => compacted?.has(turnId) !== true);
   const cache = comparableTextCache(options);
   const same = (x: AtomicTurnGroup, y: AtomicTurnGroup): boolean =>
     comparableText(x, options, cache) === comparableText(y, options, cache);
@@ -269,8 +334,8 @@ export function reconcileRecordedTurns(
     : candidates.length;
   /** A user prompt rewritten in place: the next pair still matches. */
   const isPromptDrift = (r: number, c: number): boolean => {
-    const turn = recorded[r];
-    const next = recorded[r + 1];
+    const turn = compared[r];
+    const next = compared[r + 1];
     const nextCandidate =
       c + 1 < candidateCount ? candidates[c + 1] : undefined;
     return (
@@ -285,8 +350,8 @@ export function reconcileRecordedTurns(
   };
   let r = 0;
   let c = 0;
-  while (r < recorded.length && c < candidateCount) {
-    const recordedTurn = recorded[r] as ReconcileRecordedTurn;
+  while (r < compared.length && c < candidateCount) {
+    const recordedTurn = compared[r] as ReconcileRecordedTurn;
     const candidate = candidates[c] as ReconcileCandidate;
     if (
       same(recordedTurn.turnGroup, candidate.turnGroup) ||
@@ -304,13 +369,13 @@ export function reconcileRecordedTurns(
       outcome: "diverged",
       matched: c,
       divergedAt: c,
-      withdrawable: indexedTurnIds(recorded.slice(r)),
+      withdrawable: withdrawableIds(compared.slice(r)),
       pendingTail,
     };
   }
   return {
     outcome:
-      indexedTurnIds(recorded.slice(r)).length > 0 ? "shorter" : "matched",
+      indexedTurnIds(compared.slice(r)).length > 0 ? "shorter" : "matched",
     matched: c,
     divergedAt: null,
     withdrawable: [],

@@ -24,6 +24,13 @@ export type CairnToolName =
 /** Prefix of every provisional (unapproved) proposal line in Zone 4. */
 export const PROVISIONAL_MARKER = "[PROVISIONAL — UNAPPROVED]";
 
+/**
+ * The tool result text a host plugin records for a tool call that never got a result (the
+ * run was aborted, or the call was skipped), so the exchange stays paired.
+ */
+export const ABORTED_TOOL_RESULT_TEXT =
+  "Tool execution was aborted or skipped.";
+
 // Restore-output formats recognised by `isRestoredArchiveOutput` (compiler/masking.ts).
 // Its regex is written against these labels; a test pins that every producer built from
 // them is recognised. Producers:
@@ -31,8 +38,8 @@ export const PROVISIONAL_MARKER = "[PROVISIONAL — UNAPPROVED]";
 //   via `formatRestoreToolResult`.
 // - `Restored <ref> (restoreId=<id>)`: legacy `cairn_restore` output (no current producer;
 //   still found in old transcripts, see `extractLegacyRestoreIds`).
-// - `[Restored Archive <ref>]: <content>`: Zone 4 restored spans (compiler render of
-//   `restored_span` entries).
+// - `[Restored Archive <ref>]:\n| <line>…`: Zone 4 restored spans (compiler render of
+//   `restored_span` entries, the content fenced by `fenceLines`).
 // - `[Filtered <ref> by query="…" — …]`: query-filtered archive reads
 //   (compiler/lifecycle.ts).
 // `/cairn restore`'s own `Restored <ref> into Zone 4 (restoreId=…` output matches none of them.
