@@ -2,18 +2,37 @@
 
 All notable changes to `@sayedhfatimi/cairn` are documented in this file.
 
-## Unreleased
+## 0.13.0 (2026-12-24)
 
-Notes for the next release entry (the entry itself is written at release).
+Sweep of the 2026-12-24 review. **Model-visible bytes change:** a Zone 4 restored span renders its header on its own line and every line of its content fenced with `"| "`, so the first request after upgrading rewrites the cache from the first restored span on. With the Anthropic adapter, replayed thinking now counts toward the budget, so relief and Stage 2 fire earlier in reasoning-heavy tasks; the OpenAI Responses request bytes change for reasoning models.
 
-- **Model-visible:** a Zone 4 restored span renders its `[Restored Archive <ref>]:` header on its own line and every line of its content as `"| " + line` (`fenceLines`), so the first request after upgrading rewrites the cache from the first restored span on, and its token count grows slightly.
-- **Model-visible:** a pin, restored span or provisional proposal made while a tool round was open (no request prepared between its creation and the recording of that tool exchange) now sorts right after that exchange instead of before it. Snapshots gain two fields for it, `unsentZone4EntrySeq` (written only while set) and a tool exchange's `zone4AnchorFromSeq`.
+### Core (`@sayedhfatimi/cairn` / `@sayedhfatimi/cairn/core`)
+
+- **Changed (model-visible): restored spans are fenced.** A Zone 4 restored span renders its `[Restored Archive <ref>]:` header on its own line and every line of its content as `"| " + line`, so archived text can't pass for a cairn line. The core wire goldens change accordingly, and the span's token count grows slightly.
+- **Changed (model-visible): Zone 4 entries made during a tool round are anchored to it.** A pin, restored span or provisional proposal made while a tool round was open (no request prepared between its creation and the recording of that tool exchange) now sorts right after that exchange instead of before it. Proposals count only in provisional mode. Snapshots gain `unsentZone4EntrySeq` (optional, written only while set) and a tool exchange's `zone4AnchorFromSeq`.
 - **Upgrade note:** a session resumed from a snapshot written by cairn 0.12.0 or earlier keeps its old Zone 4 order for entries made before that snapshot, while a full replay of the same log computes the new order; a host that switches between the two (for example after losing the snapshot) pays one cache rewrite from the first such entry on.
-- **Known limit:** withdrawing the tool exchange an entry is anchored to and recording it again identically moves that tool-created entry once (one cache rewrite). The plugins render these entries in their own envelope and are unaffected.
-- **Budget:** with an adapter that implements `ProviderAdapter.replayTexts` (the Anthropic adapter does), the replayed thinking now counts in Zone 4, so threshold relief, Stage 2 and the overflow check fire earlier than before in reasoning-heavy tasks.
-- **Wire bytes (OpenAI Responses):** a reply's `reasoning` items are now stored in its first function call's turn metadata (`providerMetadata.openaiReasoning`, including any `encrypted_content`, so they persist in the session log) and sent back in the reply's order while the history is append-only, which changes the Responses request bytes.
-- **Tooling:** `scripts/live-verify.ts` gains the `openai-responses-reasoning` scenario, which asks for `reasoning.effort` (`CAIRN_OPENAI_REASONING_EFFORT`, default `medium`, validated before any paid call). It and `anthropic-thinking` passed live on 2026-12-24 (`gpt-5.4-mini`, `claude-sonnet-5-6` at effort `high`); see `docs/verified-live.md`.
-- **Type changes:** `OpenAIInputItem` gains `OpenAIReasoningItem` (code that switches over the union exhaustively needs a case for it); `ProviderAdapter.replayTexts`, `CompileProjectionInput.replayTexts`, `CanonicalSessionState.unsentZone4EntrySeq` and `RecordedTurn.zone4AnchorFromSeq` are new optional members.
+- **Known limit (L1):** withdrawing the tool exchange an entry is anchored to and recording it again identically moves that tool-created entry once (one cache rewrite). The plugins render these entries in their own envelope and are unaffected.
+- **Changed (budget): replayed thinking counts in Zone 4.** New optional `ProviderAdapter.replayTexts` lists the texts an adapter sends with a recorded turn beyond what core renders; `compileProjection` (`CompileProjectionInput.replayTexts`) and `ContextSession` count them. The Anthropic adapter implements it, so threshold relief, Stage 2 and the overflow check fire earlier than before in reasoning-heavy tasks. Adapters without it count as before.
+- **Fixed: a non-string task title no longer blocks `closeTask`.** `startTask` and `open` reject a non-string title with `InvariantViolationError`; a log or snapshot from 0.12.0 or earlier that holds one replays it as no title.
+- **New: shared primitives for the plugins.** `fenceLines(text)`, `ReconcileOptions.compacted` with `compactedTurnIds(state)` (reconcile never lists a compacted turn as withdrawable), and `ABORTED_TOOL_RESULT_TEXT`.
+- **Fixed: a long line's restore query window** is placed around the match itself, even when lower-casing lengthens the text before it.
+
+### Adapters: OpenAI Responses (`@sayedhfatimi/cairn/adapters/openai`)
+
+- **Changed (wire bytes): reasoning items are kept and replayed.** A reply's `reasoning` items are stored in its first function call's turn metadata (`providerMetadata.openaiReasoning`, including any `encrypted_content`, so they persist in the session log) and sent back in the reply's order, around any text preamble, while the history is append-only. The adapter still sends neither `store` nor `include`: with `store: false`, ask for `include: ["reasoning.encrypted_content"]` yourself.
+- **Type change:** `OpenAIInputItem` gains `OpenAIReasoningItem` (code that switches over the union exhaustively needs a case for it).
+
+### Adapters: summarizers (`@sayedhfatimi/cairn/adapters/summarizers`)
+
+- **Fixed: refused or filtered replies are rejected.** `compactSpan` and `distillPin` throw for a refusal or content-filter stop (Anthropic `refusal`, OpenAI Chat `content_filter`, Gemini `SAFETY`, `RECITATION`, `PROHIBITED_CONTENT`, `BLOCKLIST`, `SPII`), as they do for truncation, instead of accepting its text as a summary or pin.
+
+### Adapters: JSONL (`@sayedhfatimi/cairn/adapters/jsonl`)
+
+- **Fixed: the recovery rewrite is durable.** After a torn tail in recovery mode, the rewrite fsyncs its temp file before the rename (a failure leaves the log as it was) and the directory after it; an error from the directory fsync is ignored, since the log already holds the new events.
+
+### Tooling
+
+- **`scripts/live-verify.ts`** gains the `openai-responses-reasoning` scenario, which asks for `reasoning.effort` (`CAIRN_OPENAI_REASONING_EFFORT`, default `medium`, validated before any paid call). It and `anthropic-thinking` passed live on 2026-12-24 (`gpt-5.4-mini`, `claude-sonnet-5-6` at effort `high`); see `docs/verified-live.md`.
 
 ## 0.12.0 (2026-12-23)
 
