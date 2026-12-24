@@ -129,6 +129,24 @@ const MIN_BODY_CHARS_WITH_NOTICE = 16;
 const MAX_QUERY_LINE_CHARS = 2_000;
 const LONG_LINE_WINDOW_RADIUS = 500;
 
+/**
+ * For each UTF-16 offset of `line.toLowerCase()` (and its end), the offset in `line` of the
+ * code point it came from: lower-casing can lengthen a string (U+0130 `İ` becomes two code
+ * units), so an offset found in the lower-cased line is not an offset in `line`. `null`
+ * when the per-code-point lengths don't add up to the whole string's (not expected).
+ */
+function originalOffsets(line: string, lower: string): number[] | null {
+  const offsets: number[] = [];
+  let original = 0;
+  for (const char of line) {
+    const lowered = char.toLowerCase().length;
+    for (let k = 0; k < lowered; k += 1) offsets.push(original);
+    original += char.length;
+  }
+  offsets.push(line.length);
+  return offsets.length === lower.length + 1 ? offsets : null;
+}
+
 function formatMatchedLine(line: string, terms: readonly string[]): string {
   if (line.length <= MAX_QUERY_LINE_CHARS) {
     return line;
@@ -146,11 +164,14 @@ function formatMatchedLine(line: string, terms: readonly string[]): string {
   if (bestIdx === -1) {
     return `${safeUtf16Slice(line, 0, MAX_QUERY_LINE_CHARS)}… [line truncated from ${line.length} chars]`;
   }
-  const start = Math.max(0, bestIdx - LONG_LINE_WINDOW_RADIUS);
-  const end = Math.min(
-    line.length,
-    bestIdx + bestLen + LONG_LINE_WINDOW_RADIUS,
-  );
+  // The match found in the lower-cased line, as offsets in the original (review
+  // 2026-12-24 R2-02).
+  const offsets =
+    lower.length === line.length ? null : originalOffsets(line, lower);
+  const matchStart = offsets?.[bestIdx] ?? bestIdx;
+  const matchEnd = offsets?.[bestIdx + bestLen] ?? bestIdx + bestLen;
+  const start = Math.max(0, matchStart - LONG_LINE_WINDOW_RADIUS);
+  const end = Math.min(line.length, matchEnd + LONG_LINE_WINDOW_RADIUS);
   const prefix = start > 0 ? "…" : "";
   const suffix = end < line.length ? "…" : "";
   return `${prefix}${safeUtf16Slice(line, start, end)}${suffix}`;

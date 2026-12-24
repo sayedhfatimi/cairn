@@ -875,3 +875,45 @@ describe("R1-03: restoring an empty tool output", () => {
     ).toBe(false);
   });
 });
+
+describe("Review 2026-12-24 R2-02: a query window on a long line holds the match", () => {
+  async function archivedLine(line: string) {
+    const session = await ContextSession.open({
+      sessionId: SESSION,
+      store: new InMemorySessionStore(),
+      provider: new MockProviderAdapter(),
+      summarizer: new DeterministicSummarizer(),
+      clock: new ManualClock(1_000),
+      idGenerator: createSequentialIdGenerator(),
+    });
+    const taskId = session.state.activeTaskId as TaskId;
+    await session.recordTurn({
+      kind: "user_turn",
+      turnId: asTurnId("u-long"),
+      content: [{ kind: "text", text: line }],
+      timestamp: 1_001,
+    });
+    await session.closeTask({ outcome: "completed", stubLine: "done" });
+    return { session, ref: makeArchiveRef(SESSION, taskId) };
+  }
+
+  test("R2's İ line: 1,500 × İ, then NEEDLE, then 1,000 × x", async () => {
+    // toLowerCase turns each İ into two code units, which used to shift the window right.
+    const line = `${"İ".repeat(1_500)} NEEDLE ${"x".repeat(1_000)}`;
+    const { session, ref } = await archivedLine(line);
+    const restored = session.readArchive(ref, { query: "needle" });
+    expect(restored.content).toContain("NEEDLE");
+    expect(restored.content).toContain(
+      `L1: …${"İ".repeat(499)} NEEDLE ${"x".repeat(499)}…`,
+    );
+  });
+
+  test("an ASCII long line keeps today's window", async () => {
+    const line = `${"a".repeat(1_500)} NEEDLE ${"x".repeat(1_000)}`;
+    const { session, ref } = await archivedLine(line);
+    const restored = session.readArchive(ref, { query: "needle" });
+    expect(restored.content).toContain(
+      `L1: …${"a".repeat(499)} NEEDLE ${"x".repeat(499)}…`,
+    );
+  });
+});
