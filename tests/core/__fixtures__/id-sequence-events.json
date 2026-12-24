@@ -630,9 +630,9 @@
     "type": "CompactionRecorded",
     "compactionId": "comp-52",
     "taskId": "task-1",
-    "replacedTurnIds": ["u-2"],
-    "summaryText": "Compacted 1 turn(s): u-2",
-    "provenanceTurnIds": ["u-2"]
+    "replacedTurnIds": ["u-2", "x-3"],
+    "summaryText": "Compacted 2 turn(s): u-2, x-3",
+    "provenanceTurnIds": ["u-2", "x-3"]
   },
   {
     "eventId": "ev-53",
@@ -642,9 +642,9 @@
     "type": "CompactionRecorded",
     "compactionId": "comp-54",
     "taskId": "task-1",
-    "replacedTurnIds": ["x-3", "x-4"],
-    "summaryText": "Compacted 2 turn(s): x-3, x-4",
-    "provenanceTurnIds": ["x-3", "x-4"]
+    "replacedTurnIds": ["x-4"],
+    "summaryText": "Compacted 1 turn(s): x-4",
+    "provenanceTurnIds": ["x-4"]
   },
   {
     "eventId": "ev-55",

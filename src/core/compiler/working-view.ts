@@ -199,6 +199,46 @@ export function compactionAnchorSeq(
   return earliestSeq;
 }
 
+/**
+ * Where a Zone 4 entry (in-place pin, restored span, provisional proposal) of the active
+ * task sorts: `position` is its own `createdSeq`, unless its first later-recorded turn
+ * (non-withdrawn, compacted ones included) is a tool exchange that anchors it
+ * (`RecordedTurn.zone4AnchorFromSeq` at or below its `createdSeq`): then right after that
+ * exchange, at the exchange's seq + 0.5. Entries at one position keep their `createdSeq`
+ * order, after a compaction summary anchored at the same turn (review 2026-12-24 R3-01).
+ */
+export function zone4EntryPositions(
+  state: CanonicalSessionState,
+  taskId: TaskId,
+): (createdSeq: number) => number {
+  const turns = (state.tasks.get(taskId)?.turnIds ?? [])
+    .map((turnId) => state.turns.get(turnId))
+    .filter(
+      (recorded): recorded is NonNullable<typeof recorded> =>
+        recorded !== undefined && recorded.withdrawn !== true,
+    );
+  return (createdSeq) => {
+    // Turn ids are in recording order, so seqs ascend: the first turn after `createdSeq`.
+    let low = 0;
+    let high = turns.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if ((turns[mid] as (typeof turns)[number]).seq > createdSeq) {
+        high = mid;
+      } else {
+        low = mid + 1;
+      }
+    }
+    const next = turns[low];
+    return next !== undefined &&
+      next.turnGroup.kind === "tool_exchange" &&
+      next.zone4AnchorFromSeq !== undefined &&
+      next.zone4AnchorFromSeq <= createdSeq
+      ? next.seq + 0.5
+      : createdSeq;
+  };
+}
+
 /** An active in-place (Zone 4) pin created in `taskId`. */
 export function isActiveInPlacePin(pin: Pin, taskId: TaskId | null): boolean {
   return (

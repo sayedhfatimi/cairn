@@ -133,7 +133,8 @@
       "restoredSpans": [],
       "lastRequestAt": null,
       "lastPrefixFingerprint": null,
-      "lastModelId": null
+      "lastModelId": null,
+      "unsentZone4EntrySeq": 3
     }
   }
 }

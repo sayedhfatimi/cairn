@@ -48,6 +48,9 @@ import {
  *
  * Note: `golden-persisted.snapshot.json` is Biome-formatted (the store writes one compact
  * line); readers parse it as JSON, so the formatting does not matter for loading.
+ *
+ * One deliberate change, edited by hand (2026-12-24, review R3-01, owner answer B): `handoff-ingested-state.json`'s state holds `unsentZone4EntrySeq: 3` (the ingested
+ * proposals wait for their round). The JSONL, snapshot and SQLite fixtures are unchanged.
  */
 const SESSION_ID = asSessionId("golden-persisted");
 const FIXED_CREATED_AT = 0;

@@ -80,6 +80,11 @@ export interface SerializedCanonicalSessionState {
   readonly lastRequestAt: number | null;
   readonly lastPrefixFingerprint: string | null;
   readonly lastModelId: string | null;
+  /**
+   * Written only while set (not `null`); absent in snapshots of cairn <=0.12.0, restored as
+   * `null` (an entry waiting then keeps its own position).
+   */
+  readonly unsentZone4EntrySeq?: number;
 }
 
 /*
@@ -87,7 +92,8 @@ export interface SerializedCanonicalSessionState {
  * on purpose: its keys are persisted in snapshot files and must not change by accident.
  * These checks fail the build when it stops mirroring `CanonicalSessionState` key for key,
  * with each `ReadonlyMap` field as `SnapshotEntry` tuples and every other field as-is
- * (`controllerMode` is the only optional key, for legacy snapshots).
+ * (`controllerMode` is optional for legacy snapshots; `unsentZone4EntrySeq` is written
+ * only while set).
  */
 type SerializedField<T> =
   T extends ReadonlyMap<infer K, infer V> ? readonly SnapshotEntry<K, V>[] : T;
@@ -113,8 +119,12 @@ type _SerializedStateDriftGuard = [
   AssertTrue<
     MutuallyAssignable<
       SerializedCanonicalSessionState,
-      Omit<ExpectedSerializedState, "controllerMode"> & {
+      Omit<
+        ExpectedSerializedState,
+        "controllerMode" | "unsentZone4EntrySeq"
+      > & {
         readonly controllerMode?: ControllerMode;
+        readonly unsentZone4EntrySeq?: number;
       }
     >
   >,
@@ -253,7 +263,9 @@ function isValidRecordedTurn(
     !isPlainObject(val.turnGroup) ||
     val.turnGroup.turnId !== key ||
     !isValidAtomicTurnGroupShape(val.turnGroup) ||
-    (val.withdrawn !== undefined && val.withdrawn !== true)
+    (val.withdrawn !== undefined && val.withdrawn !== true) ||
+    (val.zone4AnchorFromSeq !== undefined &&
+      !isPositiveInt(val.zone4AnchorFromSeq))
   ) {
     return false;
   }
@@ -505,6 +517,12 @@ function hasValidStateScalars(state: Record<string, unknown>): boolean {
   if (state.lastModelId !== null && typeof state.lastModelId !== "string") {
     return false;
   }
+  if (
+    state.unsentZone4EntrySeq !== undefined &&
+    !isPositiveInt(state.unsentZone4EntrySeq)
+  ) {
+    return false;
+  }
   try {
     validateBudgetConfig(state.budget as BudgetConfig);
   } catch {
@@ -596,6 +614,9 @@ export function createStateSnapshot(
       lastRequestAt: state.lastRequestAt,
       lastPrefixFingerprint: state.lastPrefixFingerprint,
       lastModelId: state.lastModelId,
+      ...(state.unsentZone4EntrySeq !== null
+        ? { unsentZone4EntrySeq: state.unsentZone4EntrySeq }
+        : {}),
     },
   };
 }
@@ -639,5 +660,6 @@ export function restoreStateFromSnapshot(
     lastRequestAt: serialized.lastRequestAt,
     lastPrefixFingerprint: serialized.lastPrefixFingerprint,
     lastModelId: serialized.lastModelId,
+    unsentZone4EntrySeq: serialized.unsentZone4EntrySeq ?? null,
   };
 }
