@@ -441,13 +441,14 @@ export class OpenAIResponsesAdapter
         input.push(assistantMessage(group.content));
       },
       toolExchange: (group) => {
-        const items = toolExchangeItems(group);
-        rounds.set(input.length, {
-          group,
-          count: items.filter((item) => item.type !== "function_call_output")
-            .length,
-        });
-        input.push(...items);
+        const start = input.length;
+        let count = 0;
+        // A loop, not a spread: an exchange can hold millions of items.
+        for (const item of toolExchangeItems(group)) {
+          if (item.type !== "function_call_output") count += 1;
+          input.push(item);
+        }
+        rounds.set(start, { group, count });
       },
       pendingInput: (content) => {
         input.push(userMessage(content));
@@ -508,7 +509,7 @@ export class OpenAIResponsesAdapter
           input.slice(index, index + round.count),
         );
         if (merged !== undefined) {
-          out.push(...merged);
+          for (const item of merged) out.push(item);
           sent.add(index);
           index += round.count;
           continue;
