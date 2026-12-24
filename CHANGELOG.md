@@ -2,6 +2,14 @@
 
 All notable changes to `@sayedhfatimi/cairn` are documented in this file.
 
+## Unreleased
+
+Notes for the next release entry (the entry itself is written at release).
+
+- **Model-visible:** a Zone 4 restored span renders its `[Restored Archive <ref>]:` header on its own line and every line of its content as `"| " + line` (`fenceLines`), so the first request after upgrading rewrites the cache from the first restored span on, and its token count grows slightly.
+- **Model-visible:** a pin, restored span or provisional proposal made while a tool round was open (no request prepared between its creation and the recording of that tool exchange) now sorts right after that exchange instead of before it. Snapshots gain two fields for it, `unsentZone4EntrySeq` (written only while set) and a tool exchange's `zone4AnchorFromSeq`.
+- **Upgrade note:** a session resumed from a snapshot written by cairn 0.12.0 or earlier keeps its old Zone 4 order for entries made before that snapshot, while a full replay of the same log computes the new order; a host that switches between the two (for example after losing the snapshot) pays one cache rewrite from the first such entry on.
+
 ## 0.12.0 (2026-12-23)
 
 Sweep of open tracker items. **Model-visible bytes change:** compaction summaries and consolidated pins now render on one line, so the first request after upgrading rewrites the cache from the first such block on.
