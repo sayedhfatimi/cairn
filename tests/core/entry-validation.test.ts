@@ -809,3 +809,93 @@ describe("Review 2026-12-24 R1-01: a task title must be a string", () => {
     expect(session.state.tasks.get(none)?.title).toBeUndefined();
   });
 });
+
+describe("Review 2026-12-24 R1-01: a stored non-string title never wedges the task", () => {
+  const opened = event(1, {
+    type: "SessionOpened",
+    sessionId: SESSION,
+    approvalMode: "strict",
+    coldCacheMode: "advisory",
+    budget: DEFAULT_BUDGET_CONFIG,
+  });
+
+  function resumeDeps(store: InMemorySessionStore) {
+    return {
+      sessionId: SESSION,
+      store,
+      provider: new MockProviderAdapter(),
+      summarizer: new DeterministicSummarizer(),
+      clock: new ManualClock(5_000),
+      idGenerator: createSequentialIdGenerator(),
+    };
+  }
+
+  test.each([
+    ["null", null],
+    ["a number", 42],
+    ["an object", { t: 1 }],
+  ])(
+    "fold maps a stored %s title to none, and the result snapshots validly",
+    (_label, title) => {
+      const state = foldAll([
+        opened,
+        event(2, { type: "TaskStarted", taskId: TASK_A, title }),
+      ]);
+      const task = state.tasks.get(TASK_A);
+      expect(task).toBeDefined();
+      expect(task !== undefined && "title" in task).toBe(false);
+      expect(snapshotIsValid(state)).toBe(true);
+    },
+  );
+
+  test.each([
+    ["without a stubLine", undefined, `Task ${TASK_A} completed`],
+    ["with a stubLine", "closed by hand", "closed by hand"],
+  ])(
+    "a session replayed from a log with TaskStarted { title: null } closes %s",
+    async (_label, stubLine, expected) => {
+      const store = new InMemorySessionStore();
+      await store.appendEvents(SESSION, 0, [
+        opened,
+        event(2, { type: "TaskStarted", taskId: TASK_A, title: null }),
+      ]);
+      const session = await ContextSession.resume(resumeDeps(store));
+      await session.closeTask({
+        outcome: "completed",
+        ...(stubLine !== undefined ? { stubLine } : {}),
+      });
+      expect(session.state.activeTaskId).toBeNull();
+      expect(
+        [...session.state.stubs.values()].map((s) => s.summaryLine),
+      ).toEqual([expected]);
+    },
+  );
+
+  test("a session resumed from a 0.12.0 snapshot holding title: null closes", async () => {
+    const store = new InMemorySessionStore();
+    const events = [
+      opened,
+      event(2, { type: "TaskStarted", taskId: TASK_A, title: "x" }),
+    ];
+    await store.appendEvents(SESSION, 0, events);
+    const snapshot = createStateSnapshot(foldAll(events), 2_000);
+    const tasks = snapshot.state.tasks.map(([id, task]) =>
+      id === TASK_A ? [id, { ...task, title: null }] : [id, task],
+    );
+    const legacy = {
+      ...snapshot,
+      state: { ...snapshot.state, tasks },
+    } as unknown as typeof snapshot;
+    expect(isValidStateSnapshot(legacy, SESSION)).toBe(true);
+    await store.saveSnapshot?.(legacy);
+
+    const session = await ContextSession.resume(resumeDeps(store));
+    expect(
+      (session.state.tasks.get(TASK_A) as { title?: unknown }).title,
+    ).toBeNull();
+    await session.closeTask({ outcome: "abandoned" });
+    expect([...session.state.stubs.values()].map((s) => s.summaryLine)).toEqual(
+      [`Task ${TASK_A} abandoned`],
+    );
+  });
+});

@@ -1094,7 +1094,9 @@ function foldTaskStarted(
   const nextTasks = w.map(state.tasks);
   nextTasks.set(event.taskId, {
     taskId: event.taskId,
-    ...(event.title !== undefined ? { title: event.title } : {}),
+    // Review 2026-12-24 R1-01: cairn <=0.12.0 stored any title a JS host passed; a
+    // non-string one maps to none (entry points now reject it).
+    ...(typeof event.title === "string" ? { title: event.title } : {}),
     status: "active",
     startedAt: event.timestamp,
     startedSeq: event.seq,
