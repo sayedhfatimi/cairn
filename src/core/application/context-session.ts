@@ -764,8 +764,22 @@ export class ContextSession<TWireRequest = unknown> {
         this.currentState,
         harnessHeader,
         pendingInput,
+        this.replayTexts(),
       ),
     );
+  }
+
+  /**
+   * The adapter's `replayTexts` (texts it may send with a recorded turn beyond its
+   * rendered text), bound, or `undefined` when it has none (review 2026-12-24 R3-03).
+   */
+  private replayTexts():
+    | ((turn: AtomicTurnGroup) => readonly string[])
+    | undefined {
+    const provider = this.provider;
+    return provider.replayTexts !== undefined
+      ? (turn) => provider.replayTexts?.(turn) ?? []
+      : undefined;
   }
 
   private async primeForStage1Masking(
@@ -793,6 +807,7 @@ export class ContextSession<TWireRequest = unknown> {
     acknowledgeColdCache: boolean,
     counts: ReadonlyMap<string, number>,
   ): CompileProjectionResult {
+    const replayTexts = this.replayTexts();
     return compileProjection({
       state: this.currentState,
       harnessHeader,
@@ -802,6 +817,7 @@ export class ContextSession<TWireRequest = unknown> {
       now,
       countTokens: this.passLookup(counts),
       acknowledgeColdCache,
+      ...(replayTexts !== undefined ? { replayTexts } : {}),
     });
   }
 
@@ -1048,8 +1064,13 @@ export class ContextSession<TWireRequest = unknown> {
     compiled: CompileProjectionResult,
   ): Promise<boolean> {
     const spans = planStage2CompactionSpans(this.currentState);
+    // Each span turn's replay texts (counted with it in Zone 4) go with it (R3-03).
+    const replayTexts = this.replayTexts();
     const removedTexts = spans.flatMap((span) =>
-      span.turns.map(renderTurnGroupText),
+      span.turns.flatMap((turn) => [
+        renderTurnGroupText(turn),
+        ...(replayTexts?.(turn) ?? []),
+      ]),
     );
     // One summary entry per span; its id is not drawn yet, so a stand-in id.
     const summaryEnvelope = renderWorkingEntryText({

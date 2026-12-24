@@ -53,7 +53,12 @@ export interface SessionInspection {
   readonly budget: BudgetConfig;
   readonly eventCount: number;
   readonly activeTask: Task | null;
-  /** Approximate active-task working tokens (visible uncompacted turns after Stage-1 masks, chars/4 estimate). */
+  /**
+   * Approximate active-task working tokens (visible uncompacted turns after Stage-1 masks,
+   * chars/4 estimate). From state alone: texts an adapter replays with a turn
+   * (`ProviderAdapter.replayTexts`, e.g. thinking) are not included; the request telemetry's
+   * `zoneTokens.zone4WorkingMaterial` counts them.
+   */
   readonly activeTaskEstimatedTokens: number;
   readonly taskCount: number;
   readonly livingPlan: LivingPlan | null;
