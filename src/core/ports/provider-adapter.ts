@@ -2,6 +2,7 @@ import type { TurnId } from "../domain/ids.js";
 import type { RequestProjection } from "../domain/projection.js";
 import type {
   AssistantTurnGroup,
+  AtomicTurnGroup,
   TextBlock,
   ToolExchangeGroup,
   ToolResultBlock,
@@ -61,4 +62,14 @@ export interface ProviderAdapter<
     response: TWireResponse,
     options: ParseResponseOptions,
   ): ParsedProviderResponse;
+  /**
+   * Optional: the texts this adapter may send with a recorded turn beyond what core renders
+   * for it, read from the turn's opaque `providerMetadata` (for Anthropic, each replayed
+   * thinking block's text and signature). Core counts them in Zone 4 for every live turn of
+   * the active task (not withdrawn, not compacted) wherever it counts that turn's rendered
+   * text: the compile pass, its count priming and the Stage-2 reach check. They are counted
+   * even when `serialize` later leaves them out (after a prefix edit), so the error is on the
+   * safe side. Return `[]` (or omit the method) when the adapter replays nothing.
+   */
+  replayTexts?(turn: AtomicTurnGroup): readonly string[];
 }
