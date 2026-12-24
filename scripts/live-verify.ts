@@ -46,8 +46,8 @@ import {
   type SummarizationPort,
 } from "../src/core/index.js";
 
-// Scenarios: anthropic, anthropic-thinking, openai-responses, openai-chat,
-// openai-chat-reasoning, gemini. CAIRN_LIVE_SCENARIOS (comma-separated) runs only those
+// Scenarios: anthropic, anthropic-thinking, openai-responses, openai-responses-reasoning,
+// openai-chat, openai-chat-reasoning, gemini. CAIRN_LIVE_SCENARIOS (comma-separated) runs only those
 // named; unset, every scenario whose provider key is set runs.
 if (process.env.CAIRN_LIVE_TEST !== "1") {
   console.error(
@@ -1068,6 +1068,279 @@ async function runAnthropicThinkingScenario(params: {
   }
 }
 
+/** One Responses request's reply, with its parsed turn. */
+interface ResponsesReasoningReply {
+  readonly status: number;
+  readonly parsed: ParsedProviderResponse;
+  readonly stopReason?: string;
+  readonly cacheReadTokens: number;
+  readonly outputTokens: number;
+}
+
+async function callOpenAIResponsesReasoning(
+  req: OpenAIResponsesRequest,
+  apiKey: string,
+  turnId: string,
+): Promise<ResponsesReasoningReply> {
+  const res = await fetch("https://api.openai.com/v1/responses", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify(req),
+  });
+  const body = (await res.json()) as OpenAIResponsesResponse;
+  if (!res.ok) {
+    throw new Error(
+      `OpenAI Responses HTTP ${res.status}: ${extractApiError(body)}`,
+    );
+  }
+  const parsed = parseOpenAIResponsesResponse(body, {
+    turnId: asTurnId(turnId),
+    timestamp: Date.now(),
+  });
+  return {
+    status: res.status,
+    parsed,
+    ...(body.status != null ? { stopReason: body.status } : {}),
+    cacheReadTokens: parsed.usage?.cacheReadTokens ?? 0,
+    outputTokens: parsed.usage?.outputTokens ?? 0,
+  };
+}
+
+/** Each function-call round of a Responses request: its first call id, and whether reasoning went back with it. */
+function responsesToolRounds(req: OpenAIResponsesRequest): WireToolRound[] {
+  const rounds: WireToolRound[] = [];
+  let reasoningBefore = false;
+  let previousWasCall = false;
+  for (const item of req.input) {
+    if (item.type === "reasoning") {
+      reasoningBefore = true;
+      continue;
+    }
+    if (item.type === "function_call") {
+      if (!previousWasCall) {
+        rounds.push({ id: item.call_id, withThinking: reasoningBefore });
+      }
+      previousWasCall = true;
+    } else {
+      previousWasCall = false;
+    }
+    reasoningBefore = false;
+  }
+  return rounds;
+}
+
+/**
+ * OpenAI Responses with a reasoning model over several function-call rounds and a Stage-1
+ * mask (review 2026-12-24 R3-04). Checks every request: HTTP 200 and a reply that is not
+ * `incomplete`; no round sent with reasoning its reply did not have; on a request that
+ * only appends to the previous one, every round replayed before is replayed again and
+ * each new round whose reply reasoned is added; after the mask (an edit) the replayed
+ * rounds drop, and before it they reach two rounds or more.
+ */
+async function runOpenAIResponsesReasoningScenario(params: {
+  readonly apiKey: string;
+  readonly modelId: string;
+}): Promise<AdapterLiveReport> {
+  const label = "OpenAI Responses, reasoning items";
+  const adapter = new OpenAIResponsesAdapter({
+    modelId: params.modelId,
+    maxOutputTokens: 4_096,
+  });
+  const steps: ThinkingStep[] = [];
+  try {
+    const clock = new ManualClock(1_000);
+    const header: HarnessHeader = {
+      ...buildSubstantialHeader(),
+      systemPrompt: `You are an engineering assistant verifying cairn context projections. Each question describes which file to read without naming it: work out the file first, then call read_file exactly once on it; after the result arrives, answer in one short sentence using what the file says. (Verification run ${crypto.randomUUID()}.)`,
+    };
+    const session = await ContextSession.open({
+      sessionId: asSessionId("live-openai-responses-reasoning"),
+      store: new InMemorySessionStore(),
+      provider: adapter,
+      summarizer: createOpenAIResponsesSummarizer({
+        apiKey: params.apiKey,
+        modelId: params.modelId,
+      }),
+      clock,
+      idGenerator: createSequentialIdGenerator(),
+      budget: {
+        ...DEFAULT_BUDGET_CONFIG,
+        maskRecencyTurns: 1,
+        minMaskTargetTokens: 200,
+        minReclaimTokens: 400,
+      },
+    });
+    await session.updatePlan(buildSubstantialPlan(), "Live verification plan");
+
+    const reasoned = new Set<string>();
+    let previous:
+      | {
+          readonly ids: ReadonlySet<string>;
+          readonly replayed: ReadonlySet<string>;
+        }
+      | undefined;
+    let editedSincePrevious = false;
+    let calls = 0;
+    let peakBeforeEdit = 0;
+
+    const send = async (step: string): Promise<ResponsesReasoningReply> => {
+      const prepared = await session.prepareRequest(header, undefined, {
+        autoCompact: false,
+      });
+      if (prepared.status !== "ready") {
+        throw new Error(`${step}: request blocked (${prepared.reason.kind})`);
+      }
+      const wire = prepared.serialized;
+      calls += 1;
+      const reply = await callOpenAIResponsesReasoning(
+        wire,
+        params.apiKey,
+        `rr-reply-${calls}`,
+      );
+      const rounds = responsesToolRounds(wire);
+      const replayed = new Set(
+        rounds.filter((r) => r.withThinking).map((r) => r.id),
+      );
+      steps.push({
+        step,
+        httpStatus: reply.status,
+        stopReason: reply.stopReason ?? "?",
+        toolRounds: rounds.length,
+        roundsWithThinking: replayed.size,
+        cacheReadTokens: reply.cacheReadTokens,
+        cacheWriteTokens: 0,
+        outputTokens: reply.outputTokens,
+        inputTransformations: -1,
+      });
+      if (reply.stopReason === "incomplete") {
+        throw new Error(`${step}: reply incomplete (raise max_output_tokens)`);
+      }
+      for (const id of replayed) {
+        if (!reasoned.has(id)) {
+          throw new Error(
+            `${step}: round ${id} sent with reasoning its reply never had`,
+          );
+        }
+      }
+      if (previous !== undefined && !editedSincePrevious) {
+        const expected = new Set(previous.replayed);
+        for (const r of rounds) {
+          if (!previous.ids.has(r.id) && reasoned.has(r.id)) expected.add(r.id);
+        }
+        const same =
+          expected.size === replayed.size &&
+          [...expected].every((id) => replayed.has(id));
+        if (!same) {
+          throw new Error(
+            `${step}: append-only request replayed [${[...replayed].join(", ")}], expected [${[...expected].join(", ")}]`,
+          );
+        }
+      }
+      if (
+        editedSincePrevious &&
+        previous !== undefined &&
+        previous.replayed.size > 0 &&
+        replayed.size >= previous.replayed.size
+      ) {
+        throw new Error(
+          `${step}: reasoning was not dropped after the edit (${previous.replayed.size} -> ${replayed.size} rounds)`,
+        );
+      }
+      previous = { ids: new Set(rounds.map((r) => r.id)), replayed };
+      editedSincePrevious = false;
+      return reply;
+    };
+
+    const toolRound = async (n: number): Promise<void> => {
+      const range = 100 * n + 17;
+      const k = eitherNotBothCount(range, 3, 7);
+      await session.recordTurn({
+        kind: "user_turn",
+        turnId: asTurnId(`rr-u${n}`),
+        content: [
+          {
+            kind: "text",
+            text: `Read src/limits-K.ts, where K is how many integers from 1 to ${range} are divisible by 3 or by 7 but not by both. Then tell me LIMIT_K multiplied by K.`,
+          },
+        ],
+        timestamp: clock.advance(1_000),
+      });
+      let reply = await send(`round ${n}: question`);
+      if (reply.parsed.toolUses.length === 0) {
+        throw new Error(`round ${n}: expected a read_file call`);
+      }
+      for (let call = 1; reply.parsed.toolUses.length > 0; call += 1) {
+        if (call > 3) throw new Error(`round ${n}: more than 3 tool calls`);
+        const firstUse = reply.parsed.toolUses[0];
+        if (firstUse?.providerMetadata?.openaiReasoning !== undefined) {
+          reasoned.add(firstUse.toolCallId);
+        }
+        await session.recordResponse(
+          reply.parsed.toToolExchange(
+            reply.parsed.toolUses.map((use) => ({
+              kind: "tool_result" as const,
+              toolCallId: use.toolCallId,
+              content: `// src/limits-${k}.ts\nexport const LIMIT_${k} = ${n * 7};\n${"// padding line so Stage-1 masking has output to reclaim\n".repeat(60)}`,
+            })),
+          ),
+        );
+        clock.advance(1_000);
+        reply = await send(`round ${n}: after tool result ${call}`);
+      }
+      await session.recordResponse(
+        reply.parsed.assistantTurn ?? {
+          kind: "assistant_turn" as const,
+          turnId: asTurnId(`rr-a${n}`),
+          content: [{ kind: "text" as const, text: "Done." }],
+          timestamp: clock.now(),
+        },
+      );
+      clock.advance(1_000);
+      peakBeforeEdit = Math.max(peakBeforeEdit, previous?.replayed.size ?? 0);
+    };
+
+    for (const n of [1, 2, 3]) await toolRound(n);
+    if (peakBeforeEdit < 2) {
+      throw new Error(
+        `rounds 1-3: at most ${peakBeforeEdit} round(s) went back with reasoning in one request; need 2 or more (rounds that reasoned: ${reasoned.size})`,
+      );
+    }
+    const masked = await session.compactWorkingMaterial({
+      runStage1: true,
+      runStage2: false,
+    });
+    if (masked.stage1MaskedCount < 1) {
+      throw new Error("Stage-1 masking masked nothing");
+    }
+    editedSincePrevious = true;
+    for (const n of [4, 5]) await toolRound(n);
+
+    return {
+      adapter: label,
+      modelId: adapter.modelId,
+      stage2SpansCompacted: 0,
+      consolidationSummary: "not run",
+      turns: [],
+      thinkingSteps: steps,
+      passed: true,
+    };
+  } catch (err) {
+    return {
+      adapter: label,
+      modelId: adapter.modelId,
+      stage2SpansCompacted: 0,
+      consolidationSummary: "not run",
+      turns: [],
+      thinkingSteps: steps,
+      passed: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
 const selectedScenarios = new Set(
   (process.env.CAIRN_LIVE_SCENARIOS ?? "")
     .split(",")
@@ -1124,6 +1397,14 @@ if (openaiKey && runs("openai-responses")) {
         modelId: model,
       }),
       send: (wire) => callOpenAIResponses(wire, openaiKey),
+    }),
+  );
+}
+if (openaiKey && runs("openai-responses-reasoning")) {
+  reports.push(
+    await runOpenAIResponsesReasoningScenario({
+      apiKey: openaiKey,
+      modelId: process.env.CAIRN_OPENAI_REASONING_MODEL ?? "gpt-5.4-mini",
     }),
   );
 }
