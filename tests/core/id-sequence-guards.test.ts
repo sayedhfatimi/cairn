@@ -11,6 +11,9 @@ import { runIdSequenceScript } from "./__fixtures__/id-sequence-script.js";
  *
  * One deliberate change since (owner, 2026-12-23, review R2-03): the script's threshold and
  * tool-exchange preambles grew (see id-sequence.test.ts), which changes only those texts.
+ * Two more (2026-12-24): the restored span's text is fenced (review R6-02), and the
+ * seq-33/34 compaction summaries cover u-2 + x-3 and x-4 (review R3-01; see
+ * id-sequence.test.ts).
  *
  * Set `CAIRN_UPDATE_ID_SEQUENCE_GUARDS=1` to rewrite the fixtures (only ever against the base).
  */

@@ -8,6 +8,11 @@
  * One deliberate change since, edited by hand (owner, 2026-12-23, review R2-09): the fold
  * error case "ProposalResolved: pin in-place other task" is gone, because an in-place
  * approval now belongs to the active task whichever task proposed it.
+ * Another (2026-12-24, review R3-01, owner answer B): state gains
+ * `unsentZone4EntrySeq` (written to a snapshot only while set) and a tool exchange recorded
+ * while an entry waits gains `zone4AnchorFromSeq`; the base state ends with a waiting
+ * entry (seq 11) and the full script's last tool exchange anchors from seq 38. No other
+ * key changed.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";

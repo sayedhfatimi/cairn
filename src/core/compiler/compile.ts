@@ -62,6 +62,7 @@ import {
   provisionalProposalEntry,
   restoredSpanEntry,
   type Stage1Masks,
+  zone4EntryPositions,
 } from "./working-view.js";
 
 export {
@@ -172,7 +173,10 @@ function buildZone3(state: CanonicalSessionState): Zone3Survivors | null {
 }
 
 interface SortableZone4Entry {
+  /** Position in Zone 4: a turn's seq, or an entry's (see `zone4EntryPositions`). */
   readonly sortSeq: number;
+  /** Order among entries at one position: their `createdSeq` (0 for turns and summaries). */
+  readonly tieSeq: number;
   readonly entry: WorkingMaterialEntry;
 }
 
@@ -195,6 +199,7 @@ function collectTurnEntries(
     validateAtomicTurnGroup(turnGroup);
     entries.push({
       sortSeq: recorded.seq,
+      tieSeq: 0,
       entry: {
         kind: "turn_group",
         turnId,
@@ -216,11 +221,13 @@ function collectActiveTaskEntries(
   activeTaskId: TaskId,
 ): SortableZone4Entry[] {
   const entries: SortableZone4Entry[] = [];
+  const positionOf = zone4EntryPositions(state, activeTaskId);
 
   for (const compaction of state.compactions) {
     if (compaction.taskId !== activeTaskId) continue;
     entries.push({
       sortSeq: compactionAnchorSeq(state, compaction),
+      tieSeq: 0,
       entry: compactionSummaryEntry(compaction),
     });
   }
@@ -229,13 +236,18 @@ function collectActiveTaskEntries(
 
   for (const pin of state.pins.values()) {
     if (isActiveInPlacePin(pin, activeTaskId)) {
-      entries.push({ sortSeq: pin.createdSeq, entry: inPlacePinEntry(pin) });
+      entries.push({
+        sortSeq: positionOf(pin.createdSeq),
+        tieSeq: pin.createdSeq,
+        entry: inPlacePinEntry(pin),
+      });
     }
   }
 
   for (const restored of liveRestoredSpans(state, activeTaskId)) {
     entries.push({
-      sortSeq: restored.createdSeq,
+      sortSeq: positionOf(restored.createdSeq),
+      tieSeq: restored.createdSeq,
       entry: restoredSpanEntry(restored),
     });
   }
@@ -247,7 +259,8 @@ function collectActiveTaskEntries(
         proposal.createdTaskId === activeTaskId
       ) {
         entries.push({
-          sortSeq: proposal.createdSeq,
+          sortSeq: positionOf(proposal.createdSeq),
+          tieSeq: proposal.createdSeq,
           entry: provisionalProposalEntry(proposal),
         });
       }
@@ -287,7 +300,7 @@ function buildZone4(
       ? collectActiveTaskEntries(state, state.activeTaskId)
       : [];
 
-  entries.sort((a, b) => a.sortSeq - b.sortSeq);
+  entries.sort((a, b) => a.sortSeq - b.sortSeq || a.tieSeq - b.tieSeq);
   const compiled = entries.map((e) => e.entry);
 
   if (pendingInput !== undefined && pendingInput.length > 0) {

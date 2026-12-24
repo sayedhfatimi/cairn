@@ -19,6 +19,10 @@ import { runIdSequenceScript } from "./__fixtures__/id-sequence-script.js";
  * longer tool-exchange preambles to keep both automatic Stage-2 passes below (seq 15,
  * 33–34); only those texts and the threshold changed in the fixtures, plus one counted
  * text (the empty summary entry Stage 2's estimate counts), so `countCalls` is 44.
+ * Another (2026-12-24, review R3-01, owner answer B): the script restores a span and
+ * then records x-3 with no request in between, so the span sorts after x-3 and Stage 2's
+ * barrier moves with it: the seq-33/34 compactions now cover u-2 + x-3 and x-4 (they
+ * covered u-2 and x-3 + x-4). Only those two events and their counted summaries changed.
  *
  * Set `CAIRN_UPDATE_ID_SEQUENCE=1` to rewrite the fixture (only for a deliberate behaviour
  * change; then run `biome format --write` on it so only the changed lines differ).

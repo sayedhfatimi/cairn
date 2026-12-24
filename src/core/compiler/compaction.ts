@@ -13,6 +13,7 @@ import {
   isActiveInPlacePin,
   liveRestoredSpans,
   uncompactedTurnIds,
+  zone4EntryPositions,
 } from "./working-view.js";
 
 export interface CompactionSpan {
@@ -39,19 +40,22 @@ export function planStage2CompactionSpans(
 
   // Gather active in-place pins, restored spans, and prior compactions as chronological
   // barriers so Stage-2 compaction never merges turns across an intermediate Zone 4 entry.
+  // A pin or restored span sits where Zone 4 shows it: after the exchange that anchors it
+  // (review 2026-12-24 R3-01), else at its own seq.
+  const positionOf = zone4EntryPositions(state, activeTaskId);
   const pinnedTurnIds = new Set<TurnId>();
   const barrierSeqs: number[] = [];
   for (const pin of state.pins.values()) {
     if (!isActiveInPlacePin(pin, activeTaskId)) {
       continue;
     }
-    barrierSeqs.push(pin.createdSeq);
+    barrierSeqs.push(positionOf(pin.createdSeq));
     if (pin.provenance.sourceTurnId !== undefined) {
       pinnedTurnIds.add(pin.provenance.sourceTurnId);
     }
   }
   for (const restored of liveRestoredSpans(state, activeTaskId)) {
-    barrierSeqs.push(restored.createdSeq);
+    barrierSeqs.push(positionOf(restored.createdSeq));
   }
   for (const compaction of state.compactions) {
     if (compaction.taskId !== activeTaskId) continue;

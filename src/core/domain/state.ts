@@ -91,6 +91,14 @@ export interface RecordedTurn {
    * recorded again; `inspect().cumulativeUsage` still sums its usage.
    */
   readonly withdrawn?: true;
+  /**
+   * Set on a tool exchange recorded while Zone 4 entries made since the last prepared
+   * request and the last recorded turn were waiting (`unsentZone4EntrySeq`): the entries
+   * of the active task created at or after this seq, whose first later-recorded turn this
+   * is, sort right after it (the round that was open when they were made; review
+   * 2026-12-24 R3-01). Absent on every other turn, and on turns of an older snapshot.
+   */
+  readonly zone4AnchorFromSeq?: number;
 }
 
 export interface CanonicalSessionState {
@@ -118,6 +126,14 @@ export interface CanonicalSessionState {
   readonly lastRequestAt: number | null;
   readonly lastPrefixFingerprint: string | null;
   readonly lastModelId: string | null;
+  /**
+   * Seq of the first Zone 4 entry (in-place pin, restored span or proposal) of the active
+   * task made since the last `RequestPreparedTelemetry` and the last recorded turn, so no
+   * request has carried it yet; `null` when there is none. The next recorded turn takes
+   * it as `zone4AnchorFromSeq` when it is a tool exchange; a prepared request, a recorded
+   * turn, or a task boundary clears it (review 2026-12-24 R3-01).
+   */
+  readonly unsentZone4EntrySeq: number | null;
 }
 
 export function createInitialState(): CanonicalSessionState {
@@ -146,6 +162,7 @@ export function createInitialState(): CanonicalSessionState {
     lastRequestAt: null,
     lastPrefixFingerprint: null,
     lastModelId: null,
+    unsentZone4EntrySeq: null,
   };
 }
 
@@ -1133,6 +1150,7 @@ function foldTurnRecorded(
 
   const turnGroup = deepClone(event.turnGroup);
   const nextTurns = w.map(state.turns);
+  const anchorFromSeq = state.unsentZone4EntrySeq;
   nextTurns.set(event.turnGroup.turnId, {
     taskId: event.taskId,
     seq: event.seq,
@@ -1142,6 +1160,9 @@ function foldTurnRecorded(
       : { ...turnGroup, timestamp: event.timestamp },
     ...(event.usageTelemetry !== undefined
       ? { usageTelemetry: { ...event.usageTelemetry } }
+      : {}),
+    ...(anchorFromSeq !== null && turnGroup.kind === "tool_exchange"
+      ? { zone4AnchorFromSeq: anchorFromSeq }
       : {}),
   });
 
@@ -1640,8 +1661,80 @@ function foldWith(
   }
 
   // Handlers never touch the sequence cursor; every accepted event advances it here, once.
-  const nextState = applyEvent(state, event, w);
+  const nextState = trackUnsentZone4Entry(applyEvent(state, event, w), event);
   return { ...nextState, lastSeq: event.seq, lastEventId: event.eventId };
+}
+
+/** Events after which no Zone 4 entry is waiting for its round any more. */
+const CLEARS_UNSENT_ZONE4_ENTRY: ReadonlySet<CanonicalEvent["type"]> = new Set([
+  "RequestPreparedTelemetry",
+  "TurnRecorded",
+  "TaskStarted",
+  "TaskClosed",
+]);
+
+/** Events that can create a Zone 4 entry of the active task. */
+const CREATES_ZONE4_ENTRY: ReadonlySet<CanonicalEvent["type"]> = new Set([
+  "PinCreated",
+  "PinSuperseded",
+  "ProposalCreated",
+  "ProposalResolved",
+  "SpanRestored",
+  "HandoffIngested",
+]);
+
+/** Maintains `unsentZone4EntrySeq` (review 2026-12-24 R3-01) after `event` folded. */
+function trackUnsentZone4Entry(
+  state: CanonicalSessionState,
+  event: CanonicalEvent,
+): CanonicalSessionState {
+  if (CLEARS_UNSENT_ZONE4_ENTRY.has(event.type)) {
+    return state.unsentZone4EntrySeq === null
+      ? state
+      : { ...state, unsentZone4EntrySeq: null };
+  }
+  if (
+    state.unsentZone4EntrySeq === null &&
+    CREATES_ZONE4_ENTRY.has(event.type) &&
+    hasZone4EntryCreatedAt(state, event.seq)
+  ) {
+    return { ...state, unsentZone4EntrySeq: event.seq };
+  }
+  return state;
+}
+
+/** True when the active task has a Zone 4 entry (in-place pin, restored span, proposal) made at `seq`. */
+function hasZone4EntryCreatedAt(
+  state: CanonicalSessionState,
+  seq: number,
+): boolean {
+  const taskId = state.activeTaskId;
+  if (taskId === null) return false;
+  for (const pin of state.pins.values()) {
+    if (
+      pin.createdSeq === seq &&
+      pin.status === "active" &&
+      pin.placement === "in-place" &&
+      pin.createdTaskId === taskId
+    ) {
+      return true;
+    }
+  }
+  for (let i = state.restoredSpans.length - 1; i >= 0; i -= 1) {
+    const span = state.restoredSpans[i] as RestoredSpan;
+    if (span.createdSeq < seq) break;
+    if (span.createdSeq === seq && span.taskId === taskId) return true;
+  }
+  for (const proposal of state.proposals.values()) {
+    if (
+      proposal.createdSeq === seq &&
+      proposal.status === "proposed" &&
+      proposal.createdTaskId === taskId
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function applyEvent(
