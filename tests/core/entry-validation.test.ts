@@ -766,3 +766,46 @@ describe("R1-01: remaining entry-point gaps (review follow-up)", () => {
     expect(snapshotIsValid(session.state)).toBe(true);
   });
 });
+
+describe("Review 2026-12-24 R1-01: a task title must be a string", () => {
+  test("startTask rejects a non-string title before anything is stored", async () => {
+    const { session } = await openSession();
+    await session.closeTask({ outcome: "completed" });
+    const lastSeq = session.state.lastSeq;
+    for (const bad of [null, 42, { t: 1 }]) {
+      await expect(session.startTask(bad as never)).rejects.toThrow(
+        InvariantViolationError,
+      );
+    }
+    expect(session.state.lastSeq).toBe(lastSeq);
+    expect(session.state.activeTaskId).toBeNull();
+    const taskId = await session.startTask("a real title");
+    expect(session.state.tasks.get(taskId)?.title).toBe("a real title");
+  });
+
+  test("open() rejects a non-string initialTaskTitle before anything is stored", async () => {
+    for (const bad of [null, 42, { t: 1 }]) {
+      const store = new InMemorySessionStore();
+      await expect(
+        ContextSession.open({
+          sessionId: SESSION,
+          store,
+          provider: new MockProviderAdapter(),
+          summarizer: new DeterministicSummarizer(),
+          initialTaskTitle: bad as never,
+        }),
+      ).rejects.toThrow(InvariantViolationError);
+      expect(await store.loadEvents(SESSION)).toEqual([]);
+    }
+  });
+
+  test("an empty or omitted title is still accepted", async () => {
+    const { session } = await openSession();
+    await session.closeTask({ outcome: "completed" });
+    const empty = await session.startTask("");
+    expect(session.state.tasks.get(empty)?.title).toBe("");
+    await session.closeTask({ outcome: "completed" });
+    const none = await session.startTask();
+    expect(session.state.tasks.get(none)?.title).toBeUndefined();
+  });
+});
