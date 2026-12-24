@@ -141,27 +141,81 @@ export interface OpenAIResponsesResponse {
 }
 
 /**
- * `ToolUseBlock.providerMetadata` key holding a reply's `reasoning` items (on its first
- * function call), verbatim and in reply order.
+ * `ToolUseBlock.providerMetadata` key holding a reply's reasoning layout (on its first
+ * function call): the reply's kept output items in order, `reasoning` items verbatim, a
+ * message that carried text as `{ type: "message" }` and a function call as its
+ * `call_id`. The layout lets `serialize` put each reasoning item back exactly where the
+ * reply had it, and only when the round's items are still the ones the reply held.
  */
 const REASONING_METADATA_KEY = "openaiReasoning";
 
+type ReasoningLayoutItem =
+  | OpenAIReasoningItem
+  | { readonly type: "message" }
+  | { readonly type: "function_call"; readonly call_id: string };
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function isReasoningItem(value: unknown): value is OpenAIReasoningItem {
+  return isPlainRecord(value) && value.type === "reasoning";
+}
+
+function isLayoutItem(value: unknown): value is ReasoningLayoutItem {
+  if (!isPlainRecord(value)) return false;
   return (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value) &&
-    (value as { readonly type?: unknown }).type === "reasoning"
+    value.type === "reasoning" ||
+    value.type === "message" ||
+    (value.type === "function_call" && typeof value.call_id === "string")
   );
 }
 
-/** A round's stored reasoning items, or `undefined` when it has none or one is malformed. */
-function storedReasoning(
+/**
+ * A round's assistant items (its preamble message, then its function calls) with the
+ * reply's reasoning items put back where the reply had them, or `undefined` when the round
+ * carries none, its layout is malformed, or its items no longer match the reply's (for
+ * example two messages the reply separated by reasoning, which render as one).
+ */
+function itemsWithReasoning(
   group: ToolExchangeGroup,
-): readonly OpenAIReasoningItem[] | undefined {
+  rendered: readonly OpenAIInputItem[],
+): OpenAIInputItem[] | undefined {
   const stored = group.toolUses[0]?.providerMetadata?.[REASONING_METADATA_KEY];
-  if (!Array.isArray(stored) || stored.length === 0) return undefined;
-  return stored.every(isReasoningItem) ? stored : undefined;
+  if (!Array.isArray(stored) || !stored.every(isLayoutItem)) return undefined;
+  const out: OpenAIInputItem[] = [];
+  let next = 0;
+  let reasons = false;
+  let afterMessage = false;
+  for (const item of stored) {
+    if (item.type === "reasoning") {
+      out.push(item as OpenAIReasoningItem);
+      reasons = true;
+      afterMessage = false;
+      continue;
+    }
+    if (item.type === "message") {
+      // Consecutive reply messages render as one assistant message.
+      if (afterMessage) continue;
+      const block = rendered[next];
+      if (block?.type !== "message") return undefined;
+      out.push(block);
+      next += 1;
+      afterMessage = true;
+      continue;
+    }
+    const block = rendered[next];
+    if (
+      block?.type !== "function_call" ||
+      block.call_id !== (item as { readonly call_id: string }).call_id
+    ) {
+      return undefined;
+    }
+    out.push(block);
+    next += 1;
+    afterMessage = false;
+  }
+  return reasons && next === rendered.length ? out : undefined;
 }
 
 /**
@@ -175,12 +229,15 @@ export function parseOpenAIResponsesResponse(
 ): ParsedProviderResponse {
   const textBlocks: TextBlock[] = [];
   const toolUses: ToolUseBlock[] = [];
-  const reasoning: OpenAIReasoningItem[] = [];
+  const layout: ReasoningLayoutItem[] = [];
+  let reasons = false;
 
   for (const item of response.output ?? []) {
     if (isReasoningItem(item)) {
-      reasoning.push(JSON.parse(JSON.stringify(item)) as OpenAIReasoningItem);
+      layout.push(JSON.parse(JSON.stringify(item)) as OpenAIReasoningItem);
+      reasons = true;
     } else if (item.type === "message" && Array.isArray(item.content)) {
+      const before = textBlocks.length;
       for (const part of item.content) {
         if (
           (part.type === "output_text" || part.type === "text") &&
@@ -190,6 +247,7 @@ export function parseOpenAIResponsesResponse(
           textBlocks.push({ kind: "text", text: part.text });
         }
       }
+      if (textBlocks.length > before) layout.push({ type: "message" });
     } else if (item.type === "function_call") {
       const callId =
         typeof item.call_id === "string" && item.call_id.trim().length > 0
@@ -208,15 +266,16 @@ export function parseOpenAIResponsesResponse(
           name: item.name,
           input: parseToolArgumentsJson(item.arguments),
         });
+        layout.push({ type: "function_call", call_id: callId });
       }
     }
   }
 
   const firstUse = toolUses[0];
-  if (reasoning.length > 0 && firstUse !== undefined) {
+  if (reasons && firstUse !== undefined) {
     toolUses[0] = {
       ...firstUse,
-      providerMetadata: { [REASONING_METADATA_KEY]: reasoning },
+      providerMetadata: { [REASONING_METADATA_KEY]: layout },
     };
   }
 
@@ -345,8 +404,8 @@ export class OpenAIResponsesAdapter
   }
 
   /**
-   * Each tool round's `reasoning` items go back right before its first function_call for
-   * every round newer than the last prefix edit, treating history as append-only against
+   * Each tool round's `reasoning` items go back where its reply had them (before the
+   * output item each preceded) for every round newer than the last prefix edit, treating history as append-only against
    * the previous request this instance serialised (review 2026-12-24 R3-04; the rule is
    * the Anthropic adapter's for thinking, `AppendOnlyReplayTracker`). Use one instance per
    * session to keep reasoning across function-call rounds. The items go back as the reply
@@ -356,8 +415,11 @@ export class OpenAIResponsesAdapter
    */
   serialize(projection: RequestProjection): OpenAIResponsesRequest {
     const input: OpenAIInputItem[] = [];
-    /** Each tool round by the index of its first function_call item. */
-    const rounds = new Map<number, ToolExchangeGroup>();
+    /** Each tool round by the index of its first assistant item, with their count. */
+    const rounds = new Map<
+      number,
+      { readonly group: ToolExchangeGroup; readonly count: number }
+    >();
 
     // Zones 2 & 3 emit as deterministic leading developer messages to maximize OpenAI automatic prefix caching
     if (projection.zone2LivingPlan !== null) {
@@ -379,14 +441,13 @@ export class OpenAIResponsesAdapter
         input.push(assistantMessage(group.content));
       },
       toolExchange: (group) => {
-        let firstCall = true;
-        for (const item of toolExchangeItems(group)) {
-          if (firstCall && item.type === "function_call") {
-            rounds.set(input.length, group);
-            firstCall = false;
-          }
-          input.push(item);
-        }
+        const items = toolExchangeItems(group);
+        rounds.set(input.length, {
+          group,
+          count: items.filter((item) => item.type !== "function_call_output")
+            .length,
+        });
+        input.push(...items);
       },
       pendingInput: (content) => {
         input.push(userMessage(content));
@@ -428,7 +489,10 @@ export class OpenAIResponsesAdapter
     instructions: string,
     tools: readonly OpenAIFunctionTool[] | undefined,
     input: readonly OpenAIInputItem[],
-    rounds: ReadonlyMap<number, ToolExchangeGroup>,
+    rounds: ReadonlyMap<
+      number,
+      { readonly group: ToolExchangeGroup; readonly count: number }
+    >,
   ): OpenAIInputItem[] {
     const plan = this.replay.plan(
       JSON.stringify([this.modelId, instructions, tools ?? null]),
@@ -436,17 +500,23 @@ export class OpenAIResponsesAdapter
     );
     const sent = new Set<number>();
     const out: OpenAIInputItem[] = [];
-    input.forEach((item, index) => {
-      const group = rounds.get(index);
-      if (group !== undefined && plan.mayReplay(index)) {
-        const reasoning = storedReasoning(group);
-        if (reasoning !== undefined) {
-          out.push(...reasoning);
+    for (let index = 0; index < input.length; ) {
+      const round = rounds.get(index);
+      if (round !== undefined && plan.mayReplay(index)) {
+        const merged = itemsWithReasoning(
+          round.group,
+          input.slice(index, index + round.count),
+        );
+        if (merged !== undefined) {
+          out.push(...merged);
           sent.add(index);
+          index += round.count;
+          continue;
         }
       }
-      out.push(item);
-    });
+      out.push(input[index] as OpenAIInputItem);
+      index += 1;
+    }
     plan.commit(sent);
     return out;
   }
