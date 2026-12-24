@@ -13,6 +13,7 @@ import {
   type ToolUseBlock,
   type UsageTelemetry,
 } from "../../core/index.js";
+import { AppendOnlyReplayTracker } from "../shared/replay.js";
 import {
   buildUsageTelemetry,
   coalesceByRole,
@@ -451,13 +452,6 @@ function buildMessages(entries: RequestProjection["zone4WorkingMaterial"]): {
   };
 }
 
-/** The previous serialised request, as `AnthropicMessagesAdapter.replayThinking` keys it. */
-interface PreviousRequest {
-  readonly head: string;
-  readonly messageKeys: readonly string[];
-  readonly withThinking: ReadonlySet<number>;
-}
-
 /** A stored thinking layout item when `value` is a well-formed one, else `undefined`. */
 function readLayoutItem(value: unknown): ThinkingLayoutItem | undefined {
   if (typeof value !== "object" || value === null) return undefined;
@@ -655,12 +649,12 @@ export class AnthropicMessagesAdapter
   private readonly maxTokens: number;
   private readonly counter: (text: string) => number | Promise<number>;
   /**
-   * The previous request this instance serialised, as keys without thinking blocks or
+   * Tracks the previous request this instance serialised, as keys without thinking blocks or
    * cache markers (model, system and tools; then each message), and the indices of the
    * assistant messages it sent with thinking. Only the previous request is kept, so
    * memory stays about one request's size.
    */
-  private previousRequest: PreviousRequest | undefined;
+  private readonly replay = new AppendOnlyReplayTracker();
 
   constructor(options: AnthropicAdapterOptions) {
     if (
@@ -761,52 +755,22 @@ export class AnthropicMessagesAdapter
       withoutMarkers(system),
       tools ?? null,
     ]);
-    const messageKeys = messages.map((m) => JSON.stringify(m));
-    const previous = this.previousRequest;
-
-    let firstDifference = 0;
-    let appendOnly = false;
-    if (previous !== undefined && previous.head === head) {
-      const common = Math.min(previous.messageKeys.length, messageKeys.length);
-      while (
-        firstDifference < common &&
-        previous.messageKeys[firstDifference] === messageKeys[firstDifference]
-      ) {
-        firstDifference += 1;
-      }
-      appendOnly = firstDifference === previous.messageKeys.length;
-    }
+    const plan = this.replay.plan(
+      head,
+      messages.map((m) => JSON.stringify(m)),
+    );
 
     const out = [...messages];
     const sentWithThinking = new Set<number>();
     for (const [index, group] of rounds) {
-      const keep =
-        index < firstDifference
-          ? previous?.withThinking.has(index) === true
-          : appendOnly;
       const message = out[index];
-      if (!keep || message === undefined) continue;
+      if (!plan.mayReplay(index) || message === undefined) continue;
       const content = contentWithThinking(group, message.content);
       if (content === undefined) continue;
       out[index] = { role: message.role, content };
       sentWithThinking.add(index);
     }
-
-    // A strict prefix of the previous request (a rollback, or another session's shorter
-    // history on a shared adapter) does not replace it: the longer request stays the
-    // reference, so a round it sent without thinking never counts as new afterwards.
-    const strictPrefix =
-      previous !== undefined &&
-      previous.head === head &&
-      firstDifference === messageKeys.length &&
-      messageKeys.length < previous.messageKeys.length;
-    if (!strictPrefix) {
-      this.previousRequest = {
-        head,
-        messageKeys,
-        withThinking: sentWithThinking,
-      };
-    }
+    plan.commit(sentWithThinking);
     return out;
   }
 
