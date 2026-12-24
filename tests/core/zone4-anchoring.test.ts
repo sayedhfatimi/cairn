@@ -26,6 +26,7 @@ import {
   createSequentialIdGenerator,
   createStateSnapshot,
   DEFAULT_BUDGET_CONFIG,
+  foldAll,
   type HarnessHeader,
   isValidStateSnapshot,
   makeArchiveRef,
@@ -349,5 +350,59 @@ describe("R3-01: a tool-created Zone 4 entry sorts after the exchange that made 
     expect(order.indexOf("summary")).toBeLessThan(
       order.indexOf("pin:pinned by tool"),
     );
+  });
+
+  test("0.13 snapshots carry both new fields and round-trip equal to the live state and a full replay", async () => {
+    const { session, clock, store } = await openSession();
+    await prompt(session, clock, "P");
+    await request(session);
+    await session.pin({ kind: "verbatim", content: "first" });
+    await recordRound(session, clock, 1);
+    // A second entry waits (unsentZone4EntrySeq set) while x-1 holds zone4AnchorFromSeq.
+    await session.pin({ kind: "verbatim", content: "second" });
+    const live = session.state;
+    expect(live.unsentZone4EntrySeq).not.toBeNull();
+    expect(live.turns.get(asTurnId("x-1"))?.zone4AnchorFromSeq).toBeDefined();
+
+    const snapshot = createStateSnapshot(live, 0);
+    expect(snapshot.state.unsentZone4EntrySeq).toBe(live.unsentZone4EntrySeq);
+    expect(
+      snapshot.state.turns.find(([id]) => id === "x-1")?.[1].zone4AnchorFromSeq,
+    ).toBe(live.turns.get(asTurnId("x-1"))?.zone4AnchorFromSeq);
+    expect(isValidStateSnapshot(snapshot, SESSION)).toBe(true);
+
+    const restored = restoreStateFromSnapshot(
+      JSON.parse(JSON.stringify(snapshot)),
+    );
+    const replayed = foldAll(await store.loadEvents(SESSION));
+    expect(restored).toEqual(live);
+    expect(replayed).toEqual(live);
+    expect(createStateSnapshot(replayed, 0)).toEqual(snapshot);
+
+    // Both continue identically: the next tool exchange anchors "second".
+    const next = { ...round(2), timestamp: 99 };
+    const event = {
+      eventId: "ev-next",
+      seq: live.lastSeq + 1,
+      timestamp: 99,
+      schemaVersion: 1,
+      type: "TurnRecorded",
+      taskId: live.activeTaskId,
+      turnGroup: next,
+    } as never;
+    expect(foldAll([event], restored)).toEqual(foldAll([event], replayed));
+
+    // Malformed values are refused.
+    for (const bad of [0, -1, 1.5, "3"]) {
+      const broken = JSON.parse(JSON.stringify(snapshot));
+      broken.state.unsentZone4EntrySeq = bad;
+      expect(isValidStateSnapshot(broken, SESSION)).toBe(false);
+      const brokenTurn = JSON.parse(JSON.stringify(snapshot));
+      for (const [, turn] of brokenTurn.state.turns) {
+        if (turn.zone4AnchorFromSeq !== undefined)
+          turn.zone4AnchorFromSeq = bad;
+      }
+      expect(isValidStateSnapshot(brokenTurn, SESSION)).toBe(false);
+    }
   });
 });
