@@ -524,6 +524,28 @@ describe("Review 2026-12-24 R3-05: the recovery rewrite is fsynced", () => {
     ).toEqual([]);
   });
 
+  test("a directory fsync error after the rename landed never fails the append (review L3)", async () => {
+    const { dir, store, sessionId } = await tornLog();
+    const { spy } = await spyOnSync(async (path) => {
+      if (path === dir) {
+        throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+      }
+    });
+    try {
+      await store.appendEvents(sessionId, 2, [event(3)]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect((await store.loadEvents(sessionId)).map((e) => e.seq)).toEqual([
+      1, 2, 3,
+    ]);
+    // The store goes on from the events it holds.
+    await store.appendEvents(sessionId, 3, [event(4)]);
+    expect((await store.loadEvents(sessionId)).map((e) => e.seq)).toEqual([
+      1, 2, 3, 4,
+    ]);
+  });
+
   test("a directory fsync the platform doesn't support is ignored", async () => {
     for (const code of ["EISDIR", "EINVAL", "ENOTSUP", "EPERM"]) {
       const { dir, store, sessionId } = await tornLog();
