@@ -662,6 +662,106 @@ describe("R3-04: the OpenAI Chat summarizer sends max_completion_tokens", () => 
   });
 });
 
+describe("Review 2026-12-24 R3-02: summarizers reject refused or filtered replies", () => {
+  const COMPACT = {
+    turns: [
+      {
+        kind: "user_turn" as const,
+        turnId: asTurnId("t1"),
+        content: [
+          { kind: "text" as const, text: "Scan the host for open ports" },
+        ],
+        timestamp: 1,
+      },
+    ],
+    turnIds: [asTurnId("t1")],
+  };
+  const replying =
+    (body: unknown): FetchLike =>
+    async () => ({ ok: true, status: 200, json: async () => body });
+
+  const gemini = (finishReason: string) =>
+    createGeminiSummarizer({
+      modelId: "m",
+      apiKey: "k",
+      fetch: replying({
+        candidates: [
+          {
+            finishReason,
+            content: { parts: [{ text: "The session" }] },
+          },
+        ],
+      }),
+    });
+
+  test("R3's three-provider scenario: a refusal with text is never a summary or a pin", async () => {
+    const cases: readonly [string, LlmSummarizer][] = [
+      [
+        "refusal",
+        createAnthropicSummarizer({
+          modelId: "m",
+          apiKey: "k",
+          fetch: replying({
+            stop_reason: "refusal",
+            content: [{ type: "text", text: "I can't help with that." }],
+          }),
+        }),
+      ],
+      [
+        "content_filter",
+        createOpenAIChatSummarizer({
+          modelId: "m",
+          fetch: replying({
+            choices: [
+              {
+                finish_reason: "content_filter",
+                message: { content: "The session scanned" },
+              },
+            ],
+          }),
+        }),
+      ],
+      ["SAFETY", gemini("SAFETY")],
+    ];
+    for (const [reason, s] of cases) {
+      const message = `reply was refused or filtered (stop reason ${reason})`;
+      await expect(s.compactSpan(COMPACT)).rejects.toThrow(message);
+      await expect(s.distillPin({ sourceText: "src" })).rejects.toThrow(
+        message,
+      );
+    }
+  });
+
+  test.each(["RECITATION", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"])(
+    "Gemini %s is rejected too",
+    async (reason) => {
+      const s = gemini(reason);
+      await expect(s.compactSpan(COMPACT)).rejects.toThrow(
+        `(stop reason ${reason})`,
+      );
+      await expect(s.distillPin({ sourceText: "src" })).rejects.toThrow(
+        `(stop reason ${reason})`,
+      );
+    },
+  );
+
+  test("a custom complete that reports a refusal is rejected; a normal stop is not", async () => {
+    const refused = new LlmSummarizer({
+      complete: async () => ({ text: "No.", stopReason: "refusal" }),
+    });
+    await expect(refused.compactSpan(COMPACT)).rejects.toThrow(
+      "Summarizer reply was refused or filtered (stop reason refusal)",
+    );
+    await expect(refused.distillPin({ sourceText: "src" })).rejects.toThrow(
+      "Summarizer reply was refused or filtered (stop reason refusal)",
+    );
+    const fine = new LlmSummarizer({
+      complete: async () => ({ text: "Summary.", stopReason: "end_turn" }),
+    });
+    expect((await fine.compactSpan(COMPACT)).summary).toBe("Summary.");
+  });
+});
+
 describe("R3-03 review: budgets that leave room for thinking", () => {
   test("default output budgets are 2048 / 1024 / 4096", async () => {
     const budgets: number[] = [];
