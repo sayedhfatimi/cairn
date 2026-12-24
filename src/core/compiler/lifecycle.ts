@@ -44,14 +44,16 @@ export function planCloseTask(input: PlanCloseTaskInput): PlanCloseTaskResult {
     isActiveInPlacePin(p, activeTaskId),
   ).map((p) => p.pinId);
 
-  const defaultLabel =
-    task.title !== undefined && task.title.trim().length > 0
-      ? `Task ${activeTaskId} (${task.title}) ${outcome}`
-      : `Task ${activeTaskId} ${outcome}`;
+  // The default label is computed only when it is used, and guarded: a snapshot written by
+  // cairn <=0.12.0 can hold a non-string title (snapshots don't check it; review
+  // 2026-12-24 R1-01).
+  const title: unknown = task.title;
   const stubLine =
     input.stubLine !== undefined && input.stubLine.trim().length > 0
       ? input.stubLine.trim()
-      : defaultLabel;
+      : typeof title === "string" && title.trim().length > 0
+        ? `Task ${activeTaskId} (${title}) ${outcome}`
+        : `Task ${activeTaskId} ${outcome}`;
 
   const event: TaskClosedEvent = {
     ...nextEventBase(state, idGenerator, now),
