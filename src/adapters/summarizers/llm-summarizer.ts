@@ -62,7 +62,9 @@ export interface LlmCompletionRequest {
  * Runs one completion. Return the reply text, or the text with the provider's stop reason
  * so a reply cut off at the output limit is rejected rather than accepted as complete
  * (recognised truncation reasons: `max_tokens`, `model_context_window_exceeded`, `length`,
- * `incomplete`, `MAX_TOKENS`).
+ * `incomplete`, `MAX_TOKENS`), and a refused or filtered one is never used as a compaction
+ * summary or a distilled pin (`refusal`, `content_filter`, `SAFETY`, `RECITATION`,
+ * `PROHIBITED_CONTENT`, `BLOCKLIST`, `SPII`).
  */
 export type LlmCompleteFn = (
   request: LlmCompletionRequest,
@@ -92,6 +94,35 @@ export function assertReplyNotTruncated(
   if (stopReason !== undefined && TRUNCATED_STOP_REASONS.has(stopReason)) {
     throw new Error(
       `${label} reply was truncated (stop reason ${stopReason}); raise the output budget or use a model that spends fewer tokens thinking.`,
+    );
+  }
+}
+
+/**
+ * Stop reasons meaning the provider refused or filtered the reply, whatever text came with
+ * it: Anthropic (`refusal`), OpenAI Chat (`content_filter`) and Gemini (`SAFETY`,
+ * `RECITATION`, `PROHIBITED_CONTENT`, `BLOCKLIST`, `SPII`). OpenAI Responses reports a
+ * filtered reply as `incomplete`, already rejected as truncated.
+ */
+const REFUSED_STOP_REASONS: ReadonlySet<string> = new Set([
+  "refusal",
+  "content_filter",
+  "SAFETY",
+  "RECITATION",
+  "PROHIBITED_CONTENT",
+  "BLOCKLIST",
+  "SPII",
+]);
+
+/**
+ * Throws when `stopReason` says the reply was refused or filtered, so its text (often a
+ * refusal, or partial output the provider says to discard) never becomes a compaction
+ * summary or a pin (review 2026-12-24 R3-02).
+ */
+function assertReplyNotRefused(stopReason: string | undefined): void {
+  if (stopReason !== undefined && REFUSED_STOP_REASONS.has(stopReason)) {
+    throw new Error(
+      `Summarizer reply was refused or filtered (stop reason ${stopReason}); its text is not used.`,
     );
   }
 }
@@ -167,13 +198,22 @@ export class LlmSummarizer implements SummarizationPort {
     this.maxTurnChars = options.maxTurnChars ?? DEFAULT_MAX_TURN_CHARS;
   }
 
-  /** Runs `complete` and returns the reply text, throwing when it was truncated. */
-  private async completeText(request: LlmCompletionRequest): Promise<string> {
+  /**
+   * Runs `complete` and returns the reply text, throwing when it was truncated, and with
+   * `rejectRefusal` also when it was refused or filtered.
+   */
+  private async completeText(
+    request: LlmCompletionRequest,
+    options: { readonly rejectRefusal?: boolean } = {},
+  ): Promise<string> {
     const reply = await this.complete(request);
     if (typeof reply === "string") {
       return reply;
     }
     assertReplyNotTruncated(reply.stopReason);
+    if (options.rejectRefusal === true) {
+      assertReplyNotRefused(reply.stopReason);
+    }
     return reply.text;
   }
 
@@ -194,16 +234,19 @@ export class LlmSummarizer implements SummarizationPort {
           )
         : targetCap;
 
-    const raw = await this.completeText({
-      systemPrompt: COMPACT_SYSTEM_PROMPT,
-      userPrompt: [
-        `Summarize the following ${input.turns.length} turns (${input.turnIds.join(", ")}) in <= ${targetTokens} tokens:`,
-        "",
-        formatted,
-      ].join("\n"),
-      // The whole output budget: what the target leaves is room for thinking.
-      maxTokens: Math.max(targetTokens, this.maxCompactOutputTokens),
-    });
+    const raw = await this.completeText(
+      {
+        systemPrompt: COMPACT_SYSTEM_PROMPT,
+        userPrompt: [
+          `Summarize the following ${input.turns.length} turns (${input.turnIds.join(", ")}) in <= ${targetTokens} tokens:`,
+          "",
+          formatted,
+        ].join("\n"),
+        // The whole output budget: what the target leaves is room for thinking.
+        maxTokens: Math.max(targetTokens, this.maxCompactOutputTokens),
+      },
+      { rejectRefusal: true },
+    );
 
     const summary = stripOuterCodeFences(raw);
     if (summary.length === 0) {
@@ -217,17 +260,20 @@ export class LlmSummarizer implements SummarizationPort {
   }
 
   async distillPin(input: DistillPinInput): Promise<DistillPinResult> {
-    const raw = await this.completeText({
-      systemPrompt: DISTILL_SYSTEM_PROMPT,
-      userPrompt: [
-        ...(input.guidance !== undefined && input.guidance.trim().length > 0
-          ? [`Guidance: ${input.guidance.trim()}`, ""]
-          : []),
-        "Source material:",
-        input.sourceText,
-      ].join("\n"),
-      maxTokens: this.maxDistillOutputTokens,
-    });
+    const raw = await this.completeText(
+      {
+        systemPrompt: DISTILL_SYSTEM_PROMPT,
+        userPrompt: [
+          ...(input.guidance !== undefined && input.guidance.trim().length > 0
+            ? [`Guidance: ${input.guidance.trim()}`, ""]
+            : []),
+          "Source material:",
+          input.sourceText,
+        ].join("\n"),
+        maxTokens: this.maxDistillOutputTokens,
+      },
+      { rejectRefusal: true },
+    );
 
     const content = stripOuterCodeFences(raw);
     return {
