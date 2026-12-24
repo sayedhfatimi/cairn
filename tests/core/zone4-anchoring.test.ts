@@ -365,7 +365,9 @@ describe("R3-01: a tool-created Zone 4 entry sorts after the exchange that made 
     expect(live.turns.get(asTurnId("x-1"))?.zone4AnchorFromSeq).toBeDefined();
 
     const snapshot = createStateSnapshot(live, 0);
-    expect(snapshot.state.unsentZone4EntrySeq).toBe(live.unsentZone4EntrySeq);
+    expect(snapshot.state.unsentZone4EntrySeq).toBe(
+      live.unsentZone4EntrySeq as number,
+    );
     expect(
       snapshot.state.turns.find(([id]) => id === "x-1")?.[1].zone4AnchorFromSeq,
     ).toBe(live.turns.get(asTurnId("x-1"))?.zone4AnchorFromSeq);
