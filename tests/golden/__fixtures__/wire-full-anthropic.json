@@ -129,7 +129,7 @@
         },
         {
           "type": "text",
-          "text": "[Restored Archive cairn://sess-g/task-1]: user: Audit auth.ts\n---\nassistant: Done."
+          "text": "[Restored Archive cairn://sess-g/task-1]:\n| user: Audit auth.ts\n| ---\n| assistant: Done."
         },
         {
           "type": "text",

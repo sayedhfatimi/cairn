@@ -123,7 +123,7 @@
           "text": "[Masked subagent envelope (900 tok) — restore via cairn://sess-g/task-3/t-4]"
         },
         {
-          "text": "[Restored Archive cairn://sess-g/task-1]: user: Audit auth.ts\n---\nassistant: Done."
+          "text": "[Restored Archive cairn://sess-g/task-1]:\n| user: Audit auth.ts\n| ---\n| assistant: Done."
         },
         {
           "text": "[Pinned (verbatim) pin-inplace-human]: Do not change the public API."

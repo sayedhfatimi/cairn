@@ -303,7 +303,11 @@ describe("history sync contract (phase 2, plugin history sync)", () => {
     assertType<
       Equals<
         ReconcileOptions,
-        { readonly drift?: boolean; readonly looseShape?: boolean }
+        {
+          readonly drift?: boolean;
+          readonly looseShape?: boolean;
+          readonly compacted?: ReadonlySet<TurnId>;
+        }
       >
     >(true);
     assertType<

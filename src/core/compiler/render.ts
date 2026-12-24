@@ -70,6 +70,33 @@ export function toSingleLine(text: string): string {
 }
 
 /**
+ * `text` fenced: every line written as `"| " + line` (an empty line as `"| "`), the lines
+ * joined with `"\n"`. A line ends at `\r\n` or at any one of the breaks `toSingleLine`
+ * treats as line breaks (`\n`, `\r`, `\v`, `\f`, U+0085, U+2028, U+2029), so no break
+ * in the text can start an unfenced line that forges a cairn line (a pin, a closing tag).
+ * Text ending in a break ends with an empty fenced line. Spaces and tabs are kept. Core
+ * renders Zone 4 restored-span content through it, and the plugins their own restored
+ * spans (review 2026-12-24 R6-02).
+ */
+export function fenceLines(text: string): string {
+  const lines: string[] = [];
+  let start = 0;
+  let i = 0;
+  while (i < text.length) {
+    const char = text[i] as string;
+    if (isLineBreak(char)) {
+      lines.push(text.slice(start, i));
+      i += char === "\r" && text[i + 1] === "\n" ? 2 : 1;
+      start = i;
+    } else {
+      i += 1;
+    }
+  }
+  lines.push(text.slice(start));
+  return lines.map((line) => `| ${line}`).join("\n");
+}
+
+/**
  * Pin content as rendered: model-authored content, and content a consolidation wrote
  * (`mergedFrom` set: the summarizer drafted it), on one line; human content as written.
  */
@@ -152,7 +179,9 @@ export function renderWorkingEntryText(entry: WorkingMaterialEntry): string {
       // Summarizer-written: on one line.
       return `[Mid-Task Summary (derived, unpinned) ${entry.compactionId}]: ${toSingleLine(entry.summaryText)}`;
     case "restored_span":
-      return `${RESTORED_ARCHIVE_LABEL} ${entry.archiveRef}]: ${entry.content}`;
+      // Archived text, which can hold anything a turn held: its header on its own line,
+      // then every line fenced (review 2026-12-24 R6-02).
+      return `${RESTORED_ARCHIVE_LABEL} ${entry.archiveRef}]:\n${fenceLines(entry.content)}`;
     case "in_place_pin": {
       const authorityTag =
         entry.authority === "model_autonomous" ? ", MODEL" : "";
