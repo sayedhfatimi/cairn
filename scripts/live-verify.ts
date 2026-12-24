@@ -1109,33 +1109,38 @@ async function callOpenAIResponsesReasoning(
   };
 }
 
-/** Each function-call round of a Responses request: its first call id, and whether reasoning went back with it. */
+/**
+ * Each function-call round of a Responses request: its first call id, and whether
+ * reasoning went back with it (a reasoning item since the last user or tool-output item,
+ * before or after the round's text preamble).
+ */
 function responsesToolRounds(req: OpenAIResponsesRequest): WireToolRound[] {
   const rounds: WireToolRound[] = [];
-  let reasoningBefore = false;
+  let reasoning = false;
   let previousWasCall = false;
   for (const item of req.input) {
     if (item.type === "reasoning") {
-      reasoningBefore = true;
-      continue;
-    }
-    if (item.type === "function_call") {
+      reasoning = true;
+    } else if (item.type === "function_call") {
       if (!previousWasCall) {
-        rounds.push({ id: item.call_id, withThinking: reasoningBefore });
+        rounds.push({ id: item.call_id, withThinking: reasoning });
       }
       previousWasCall = true;
-    } else {
-      previousWasCall = false;
+      continue;
+    } else if (item.type !== "message" || item.role !== "assistant") {
+      reasoning = false;
     }
-    reasoningBefore = false;
+    previousWasCall = false;
   }
   return rounds;
 }
 
 /**
  * OpenAI Responses with a reasoning model over several function-call rounds and a Stage-1
- * mask (review 2026-12-24 R3-04). Checks every request: HTTP 200 and a reply that is not
- * `incomplete`; no round sent with reasoning its reply did not have; on a request that
+ * mask (review 2026-12-24 R3-04). The model is asked to say one sentence before each call,
+ * so rounds carry a text preamble and their reasoning must go back around it in the
+ * reply's order; at least one reply must have had one. Checks every request: HTTP 200 and
+ * a reply that is not `incomplete`; no round sent with reasoning its reply did not have; on a request that
  * only appends to the previous one, every round replayed before is replayed again and
  * each new round whose reply reasoned is added; after the mask (an edit) the replayed
  * rounds drop, and before it they reach two rounds or more.
@@ -1154,8 +1159,9 @@ async function runOpenAIResponsesReasoningScenario(params: {
     const clock = new ManualClock(1_000);
     const header: HarnessHeader = {
       ...buildSubstantialHeader(),
-      systemPrompt: `You are an engineering assistant verifying cairn context projections. Each question describes which file to read without naming it: work out the file first, then call read_file exactly once on it; after the result arrives, answer in one short sentence using what the file says. (Verification run ${crypto.randomUUID()}.)`,
+      systemPrompt: `You are an engineering assistant verifying cairn context projections. Each question describes which file to read without naming it: work out the file first, then say in one short sentence which file you will read, then call read_file exactly once on it; after the result arrives, answer in one short sentence using what the file says. (Verification run ${crypto.randomUUID()}.)`,
     };
+    let preambles = 0;
     const session = await ContextSession.open({
       sessionId: asSessionId("live-openai-responses-reasoning"),
       store: new InMemorySessionStore(),
@@ -1278,6 +1284,7 @@ async function runOpenAIResponsesReasoningScenario(params: {
         if (firstUse?.providerMetadata?.openaiReasoning !== undefined) {
           reasoned.add(firstUse.toolCallId);
         }
+        if (reply.parsed.textBlocks.length > 0) preambles += 1;
         await session.recordResponse(
           reply.parsed.toToolExchange(
             reply.parsed.toolUses.map((use) => ({
@@ -1317,6 +1324,11 @@ async function runOpenAIResponsesReasoningScenario(params: {
     }
     editedSincePrevious = true;
     for (const n of [4, 5]) await toolRound(n);
+    if (preambles < 1) {
+      throw new Error(
+        "no reply carried a text preamble with its call, so reasoning around a preamble was never replayed",
+      );
+    }
 
     return {
       adapter: label,
