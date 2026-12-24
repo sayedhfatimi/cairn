@@ -1,4 +1,5 @@
 import {
+  type AtomicTurnGroup,
   asToolCallId,
   type ParsedProviderResponse,
   type ParseResponseOptions,
@@ -686,6 +687,29 @@ export class AnthropicMessagesAdapter
 
   countTokens(text: string): number | Promise<number> {
     return this.counter(text);
+  }
+
+  /**
+   * The thinking `serialize` may replay with a tool round (review 2026-12-24 R3-03): each
+   * thinking block's text and signature and each redacted block's data, from the round's
+   * stored layout. Empty when the turn carries none, or a layout `serialize` would not
+   * replay (a malformed item). Counted even when a later prefix edit drops them.
+   */
+  replayTexts(turn: AtomicTurnGroup): readonly string[] {
+    if (turn.kind !== "tool_exchange") return [];
+    const stored = turn.toolUses[0]?.providerMetadata?.[THINKING_METADATA_KEY];
+    if (!Array.isArray(stored)) return [];
+    const texts: string[] = [];
+    for (const value of stored) {
+      const item = readLayoutItem(value);
+      if (item === undefined) return [];
+      if (item.type === "thinking") {
+        texts.push(item.thinking, item.signature);
+      } else if (item.type === "redacted_thinking") {
+        texts.push(item.data);
+      }
+    }
+    return texts.filter((text) => text.length > 0);
   }
 
   serialize(projection: RequestProjection): AnthropicMessagesRequest {

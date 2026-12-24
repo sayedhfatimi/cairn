@@ -90,6 +90,13 @@ export interface CompileProjectionInput {
   readonly now: number;
   readonly countTokens: (text: string) => number;
   readonly acknowledgeColdCache?: boolean;
+  /**
+   * The texts the provider adapter may send with a recorded turn beyond its rendered text
+   * (`ProviderAdapter.replayTexts`, e.g. replayed thinking). When given, each Zone 4 turn's
+   * replay texts are counted with it (Zone 4 working material, so the threshold and the
+   * overflow check see them); `ContextSession` passes its adapter's. Omitted: not counted.
+   */
+  readonly replayTexts?: (turn: AtomicTurnGroup) => readonly string[];
 }
 
 export type CompileProjectionResult =
@@ -339,6 +346,7 @@ function countZoneTokens(
   zone3Survivors: Zone3Survivors | null,
   zone4WorkingMaterial: readonly WorkingMaterialEntry[],
   countTokens: SyncTokenCounter,
+  replayTexts: ((turn: AtomicTurnGroup) => readonly string[]) | undefined,
 ): ZoneTokenCounts {
   const zone1Tokens = countTokens(renderZone1Text(harnessHeader));
   const zone2Tokens =
@@ -365,7 +373,12 @@ function countZoneTokens(
   let pendingInputTokens = 0;
   let inPlacePinTokens = 0;
   for (const entry of zone4WorkingMaterial) {
-    const tokens = countTokens(renderWorkingEntryText(entry));
+    let tokens = countTokens(renderWorkingEntryText(entry));
+    if (entry.kind === "turn_group" && replayTexts !== undefined) {
+      for (const text of replayTexts(entry.turnGroup)) {
+        tokens += countTokens(text);
+      }
+    }
     if (entry.kind === "pending_input") {
       pendingInputTokens += tokens;
     } else {
@@ -462,6 +475,7 @@ export function compileProjection(
     now,
     countTokens,
     acknowledgeColdCache = false,
+    replayTexts,
   } = input;
 
   assertValidCompileInput(capabilities, now);
@@ -511,6 +525,7 @@ export function compileProjection(
     zone3Survivors,
     zone4WorkingMaterial,
     countTokens,
+    replayTexts,
   );
   const zone3TotalTokens =
     zone3PinsTokens + zone3LessonsTokens + zone3StubsTokens;

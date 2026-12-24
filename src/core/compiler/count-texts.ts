@@ -6,7 +6,11 @@ import {
   type TurnId,
 } from "../domain/ids.js";
 import type { CanonicalSessionState } from "../domain/state.js";
-import type { HarnessHeader, TextBlock } from "../domain/types.js";
+import type {
+  AtomicTurnGroup,
+  HarnessHeader,
+  TextBlock,
+} from "../domain/types.js";
 import {
   formatMaskPlaceholder,
   formatUserTurnMaskPlaceholder,
@@ -23,6 +27,7 @@ import {
 } from "./render.js";
 import type { SyncTokenCounter } from "./token-counter.js";
 import {
+  applyStage1MasksForTurn,
   collectCompactedTurnIds,
   collectStage1Masks,
   compactionSummaryEntry,
@@ -41,11 +46,16 @@ import {
 // example it includes turns Stage 2 already compacted); keep each list's contents and
 // order as they are, since they decide the provider's `countTokens` calls.
 
-/** Every text `compileProjection` may count for `state`, in priming order. */
+/**
+ * Every text `compileProjection` may count for `state`, in priming order. With
+ * `replayTexts` (the adapter's `ProviderAdapter.replayTexts`), each turn's replay texts
+ * follow its rendered text.
+ */
 export function collectCompilationCountTexts(
   state: CanonicalSessionState,
   harnessHeader: HarnessHeader,
   pendingInput?: readonly TextBlock[],
+  replayTexts?: (turn: AtomicTurnGroup) => readonly string[],
 ): string[] {
   const texts: string[] = [renderZone1Text(harnessHeader)];
 
@@ -89,7 +99,17 @@ export function collectCompilationCountTexts(
       for (const turnId of activeTask.turnIds) {
         const recorded = state.turns.get(turnId);
         if (recorded === undefined) continue;
-        texts.push(renderMaskedTurnText(recorded.turnGroup, masks, turnId));
+        if (replayTexts === undefined) {
+          texts.push(renderMaskedTurnText(recorded.turnGroup, masks, turnId));
+          continue;
+        }
+        // The group as Zone 4 shows it, so the texts are the ones the compile pass counts.
+        const shown = applyStage1MasksForTurn(
+          recorded.turnGroup,
+          masks,
+          turnId,
+        );
+        texts.push(renderTurnGroupText(shown), ...replayTexts(shown));
       }
     }
 
