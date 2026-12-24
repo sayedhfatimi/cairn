@@ -28,6 +28,7 @@ import {
   asToolCallId,
   asTurnId,
   makeArchiveRef,
+  type TaskId,
 } from "../../src/core/domain/ids.js";
 import { fold, foldAll } from "../../src/core/domain/state.js";
 import {
