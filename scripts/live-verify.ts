@@ -73,6 +73,25 @@ const thinkingEffort: AnthropicEffort = (() => {
   return effort;
 })();
 
+const OPENAI_REASONING_EFFORTS = ["low", "medium", "high", "xhigh"] as const;
+type OpenAIReasoningEffort = (typeof OPENAI_REASONING_EFFORTS)[number];
+
+// Checked before any paid call: CAIRN_OPENAI_REASONING_EFFORT, unset or empty = "medium".
+// The Responses adapter sends no `reasoning` (it is the caller's), and current reasoning
+// models default to none, so the reasoning scenario asks for an effort itself.
+const openaiReasoningEffort: OpenAIReasoningEffort = (() => {
+  const raw = process.env.CAIRN_OPENAI_REASONING_EFFORT;
+  const value = raw === undefined || raw === "" ? "medium" : raw;
+  const effort = OPENAI_REASONING_EFFORTS.find((e) => e === value);
+  if (effort === undefined) {
+    console.error(
+      `CAIRN_OPENAI_REASONING_EFFORT must be one of ${OPENAI_REASONING_EFFORTS.join(", ")} (got "${value}").`,
+    );
+    process.exit(1);
+  }
+  return effort;
+})();
+
 interface ProviderReply {
   readonly status: number;
   readonly text: string;
@@ -1088,7 +1107,10 @@ async function callOpenAIResponsesReasoning(
       "content-type": "application/json",
       authorization: `Bearer ${apiKey}`,
     },
-    body: JSON.stringify(req),
+    body: JSON.stringify({
+      ...req,
+      reasoning: { effort: openaiReasoningEffort },
+    }),
   });
   const body = (await res.json()) as OpenAIResponsesResponse;
   if (!res.ok) {
