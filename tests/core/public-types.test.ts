@@ -64,6 +64,7 @@ import {
   type ProposeDistilledPinParams,
   type ProposeLessonOptions,
   type ProposePinParams,
+  type ProviderAdapter,
   type RangeStubSpec,
   type ResumeSessionOptions,
   reconcileRecordedTurns,
@@ -344,6 +345,40 @@ describe("history sync contract (phase 2, plugin history sync)", () => {
     >(true);
     expect(typeof turnGroupsEquivalent).toBe("function");
     expect(typeof reconcileRecordedTurns).toBe("function");
+  });
+
+  test("ProviderAdapter.replayTexts is optional (type-level; review 2026-12-24 R3-03)", () => {
+    assertType<
+      Equals<
+        ProviderAdapter["replayTexts"],
+        ((turn: AtomicTurnGroup) => readonly string[]) | undefined
+      >
+    >(true);
+    // A typed adapter written before the method existed still compiles.
+    const withoutReplay: ProviderAdapter<string> = {
+      id: "p",
+      modelId: "m",
+      capabilities: {
+        maxContextWindow: 1_000,
+        cacheTTLMs: 1_000,
+        supportsExplicitCacheBreakpoints: false,
+      },
+      countTokens: (text) => text.length,
+      serialize: () => "",
+    };
+    const withReplay: ProviderAdapter<string> = {
+      ...withoutReplay,
+      replayTexts: () => ["SIG"],
+    };
+    expect(withoutReplay.replayTexts).toBeUndefined();
+    expect(
+      withReplay.replayTexts?.({
+        kind: "user_turn",
+        turnId: "u1" as TurnId,
+        content: [{ kind: "text", text: "x" }],
+        timestamp: 1,
+      }),
+    ).toEqual(["SIG"]);
   });
 
   test("the root entry re-exports the helpers", () => {
