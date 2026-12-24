@@ -128,32 +128,23 @@ function randomToken(): string {
 }
 
 /**
- * Directory-fsync errors a platform raises when it can't fsync a directory (Windows can't
- * open one; some filesystems reject the call): ignored, since the rename already landed.
+ * fsyncs `directory` so a rename inside it survives power loss. Best effort: it runs after
+ * the rename has landed, so the file already holds the new content and a failure here
+ * (unsupported, or an I/O error) must not fail the write that succeeded (review L3).
  */
-const UNSUPPORTED_DIRECTORY_SYNC_CODES: ReadonlySet<string> = new Set([
-  "EISDIR",
-  "EINVAL",
-  "ENOTSUP",
-  "EOPNOTSUPP",
-  "EPERM",
-  "EACCES",
-  "EBADF",
-]);
-
-/** fsyncs `directory` so a rename inside it survives power loss. */
 async function syncDirectory(directory: string): Promise<void> {
   let handle: FileHandle | undefined;
   try {
     handle = await open(directory, "r");
     await handle.sync();
-  } catch (err) {
-    const code = errnoCode(err);
-    if (code === undefined || !UNSUPPORTED_DIRECTORY_SYNC_CODES.has(code)) {
-      throw err;
-    }
+  } catch {
+    // Swallowed: see above.
   } finally {
-    await handle?.close();
+    try {
+      await handle?.close();
+    } catch {
+      // Ignore close failure
+    }
   }
 }
 
@@ -161,7 +152,8 @@ async function syncDirectory(directory: string): Promise<void> {
  * Writes `content` to a sibling temp file, then renames it over `targetPath`. With
  * `durable`, the temp file is fsynced before the rename and the directory after it, so a
  * power loss can't leave `targetPath` empty or partial (review 2026-12-24 R3-05); a failed
- * file fsync aborts before the rename, leaving `targetPath` as it was.
+ * file fsync aborts before the rename, leaving `targetPath` as it was, and a failed
+ * directory fsync after it is ignored.
  */
 async function writeFileAtomic(
   targetPath: string,
