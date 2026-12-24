@@ -437,3 +437,109 @@ describe("an unlocked read never returns part of one multi-event append", () => 
     }
   });
 });
+
+describe("Review 2026-12-24 R3-05: the recovery rewrite is fsynced", () => {
+  function event(seq: number) {
+    return {
+      seq,
+      eventId: `evt-${seq}`,
+      sessionId: "torn",
+      timestamp: 1_000 + seq,
+      type: "PolicyUpdated",
+      policy: {},
+    } as never;
+  }
+
+  /** A session file whose last line was torn, and a recovering store over it. */
+  async function tornLog() {
+    const dir = await makeTempDir();
+    const store = new JsonlSessionStore({
+      directory: dir,
+      recoverTruncatedTail: true,
+    });
+    const sessionId = asSessionId("torn");
+    await store.appendEvents(sessionId, 0, [event(1), event(2)]);
+    const file = join(dir, "torn.jsonl");
+    const torn = `${await readFile(file, "utf8")}{"seq":3,"trunc`;
+    await writeFile(file, torn);
+    return { dir, store, sessionId, file, torn };
+  }
+
+  type SyncHook = (path: string) => Promise<void>;
+
+  /** Spies on `open` so each opened handle's `sync` goes through `hook` first. */
+  async function spyOnSync(hook: SyncHook) {
+    const fsPromises = await import("node:fs/promises");
+    const realOpen = fsPromises.open;
+    const synced: string[] = [];
+    const spy = spyOn(fsPromises, "open");
+    spy.mockImplementation((async (path: string, ...rest: unknown[]) => {
+      const handle = await (
+        realOpen as (
+          ...a: unknown[]
+        ) => Promise<Awaited<ReturnType<typeof realOpen>>>
+      )(path, ...rest);
+      const realSync = handle.sync.bind(handle);
+      handle.sync = async () => {
+        synced.push(String(path));
+        await hook(String(path));
+        await realSync();
+      };
+      return handle;
+    }) as never);
+    return { spy, synced };
+  }
+
+  test("the temp file is synced before the rename and the directory after it; the rewrite lands", async () => {
+    const { dir, store, sessionId } = await tornLog();
+    const { spy, synced } = await spyOnSync(async () => {});
+    try {
+      await store.appendEvents(sessionId, 2, [event(3)]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(synced).toHaveLength(2);
+    expect(synced[0]).toContain("torn.jsonl.tmp.");
+    expect(synced[1]).toBe(dir);
+    expect((await store.loadEvents(sessionId)).map((e) => e.seq)).toEqual([
+      1, 2, 3,
+    ]);
+  });
+
+  test("a failing file fsync aborts the rewrite and leaves the log as it was", async () => {
+    const { dir, store, sessionId, file, torn } = await tornLog();
+    const { spy } = await spyOnSync(async (path) => {
+      if (path.includes(".tmp.")) throw new Error("EIO: fsync failed");
+    });
+    try {
+      await expect(
+        store.appendEvents(sessionId, 2, [event(3)]),
+      ).rejects.toThrow("EIO: fsync failed");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await readFile(file, "utf8")).toBe(torn);
+    expect(
+      (await readdir(dir)).filter((name) => name.includes(".tmp.")),
+    ).toEqual([]);
+  });
+
+  test("a directory fsync the platform doesn't support is ignored", async () => {
+    for (const code of ["EISDIR", "EINVAL", "ENOTSUP", "EPERM"]) {
+      const { dir, store, sessionId } = await tornLog();
+      const { spy } = await spyOnSync(async (path) => {
+        if (path === dir) {
+          throw Object.assign(new Error(`${code}: not supported`), { code });
+        }
+      });
+      try {
+        await store.appendEvents(sessionId, 2, [event(3)]);
+      } finally {
+        spy.mockRestore();
+      }
+      expect((await store.loadEvents(sessionId)).map((e) => e.seq)).toEqual([
+        1, 2, 3,
+      ]);
+    }
+  });
+});

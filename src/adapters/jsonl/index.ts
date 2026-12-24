@@ -127,14 +127,60 @@ function randomToken(): string {
   return Math.random().toString(36).slice(2, 10);
 }
 
-/** Writes `content` to a sibling temp file, then renames it over `targetPath`. */
+/**
+ * Directory-fsync errors a platform raises when it can't fsync a directory (Windows can't
+ * open one; some filesystems reject the call): ignored, since the rename already landed.
+ */
+const UNSUPPORTED_DIRECTORY_SYNC_CODES: ReadonlySet<string> = new Set([
+  "EISDIR",
+  "EINVAL",
+  "ENOTSUP",
+  "EOPNOTSUPP",
+  "EPERM",
+  "EACCES",
+  "EBADF",
+]);
+
+/** fsyncs `directory` so a rename inside it survives power loss. */
+async function syncDirectory(directory: string): Promise<void> {
+  let handle: FileHandle | undefined;
+  try {
+    handle = await open(directory, "r");
+    await handle.sync();
+  } catch (err) {
+    const code = errnoCode(err);
+    if (code === undefined || !UNSUPPORTED_DIRECTORY_SYNC_CODES.has(code)) {
+      throw err;
+    }
+  } finally {
+    await handle?.close();
+  }
+}
+
+/**
+ * Writes `content` to a sibling temp file, then renames it over `targetPath`. With
+ * `durable`, the temp file is fsynced before the rename and the directory after it, so a
+ * power loss can't leave `targetPath` empty or partial (review 2026-12-24 R3-05); a failed
+ * file fsync aborts before the rename, leaving `targetPath` as it was.
+ */
 async function writeFileAtomic(
   targetPath: string,
   content: string,
+  options: { readonly durable?: boolean } = {},
 ): Promise<void> {
   const tmpPath = tempFilePath(targetPath);
   try {
-    await writeFile(tmpPath, content, "utf8");
+    if (options.durable === true) {
+      const handle = await open(tmpPath, "w");
+      try {
+        await handle.writeFile(content, "utf8");
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+    } else {
+      await writeFile(tmpPath, content, "utf8");
+    }
     await rename(tmpPath, targetPath);
   } catch (err) {
     try {
@@ -143,6 +189,9 @@ async function writeFileAtomic(
       // Ignore cleanup failure
     }
     throw err;
+  }
+  if (options.durable === true) {
+    await syncDirectory(dirname(targetPath));
   }
 }
 
@@ -1048,7 +1097,7 @@ export class JsonlSessionStore implements SessionStore {
       ];
       this.cleanFiles.delete(filePath);
       const content = `${cleanLines.join("\n")}\n`;
-      await writeFileAtomic(filePath, content);
+      await writeFileAtomic(filePath, content, { durable: true });
       await this.rememberCleanFile(
         filePath,
         actualSeq + events.length,
