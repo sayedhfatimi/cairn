@@ -4,7 +4,12 @@ import {
   InMemorySessionStore,
   ManualClock,
 } from "../../src/adapters/memory/index.js";
-import { OpenAIResponsesAdapter } from "../../src/adapters/openai/index.js";
+import {
+  type OpenAIReasoningItem,
+  OpenAIResponsesAdapter,
+  type OpenAIResponsesRequest,
+  parseOpenAIResponsesResponse,
+} from "../../src/adapters/openai/index.js";
 import {
   asSessionId,
   asToolCallId,
@@ -134,5 +139,224 @@ describe("OpenAIResponsesAdapter (cairn/adapters/openai)", () => {
       ],
     });
     expect(errors).toHaveLength(2);
+  });
+});
+
+describe("Review 2026-12-24 R3-04: Responses reasoning items go back with their function calls", () => {
+  const REASONING_1: OpenAIReasoningItem = {
+    type: "reasoning",
+    id: "rs_1",
+    summary: [{ type: "summary_text", text: "Need the config first." }],
+    encrypted_content: "ENC-1",
+  };
+  const REASONING_2: OpenAIReasoningItem = {
+    type: "reasoning",
+    id: "rs_2",
+    summary: [],
+    encrypted_content: "ENC-2",
+  };
+
+  /** A reply that reasons, says something and calls read_file `path`. */
+  function reply(n: number, reasoning: OpenAIReasoningItem) {
+    return parseOpenAIResponsesResponse(
+      {
+        status: "completed",
+        output: [
+          reasoning,
+          {
+            type: "message",
+            content: [{ type: "output_text", text: `Reading ${n}.` }],
+          },
+          {
+            type: "function_call",
+            call_id: `call_${n}`,
+            name: "read_file",
+            arguments: JSON.stringify({ path: `f${n}.ts` }),
+          },
+        ],
+      },
+      { turnId: asTurnId(`x-${n}`), timestamp: 10 + n },
+    );
+  }
+
+  function exchange(n: number, reasoning: OpenAIReasoningItem) {
+    return {
+      kind: "turn_group",
+      turnId: asTurnId(`x-${n}`),
+      turnGroup: reply(n, reasoning).toToolExchange([
+        {
+          kind: "tool_result",
+          toolCallId: asToolCallId(`call_${n}`),
+          content: `body ${n}`,
+        },
+      ]),
+    } as const;
+  }
+
+  const prompt = {
+    kind: "turn_group",
+    turnId: asTurnId("u-1"),
+    turnGroup: {
+      kind: "user_turn",
+      turnId: asTurnId("u-1"),
+      content: [{ kind: "text", text: "Read the files." }],
+      timestamp: 1,
+    },
+  } as const;
+
+  function projection(plan: string, entries: readonly unknown[]) {
+    return {
+      schemaVersion: 1,
+      zone1Header: HEADER,
+      zone2LivingPlan: { revision: 1, content: plan },
+      zone3Survivors: null,
+      primaryCacheBreakpoint: { afterZone: 2 },
+      zone4WorkingMaterial: entries,
+      prefixFingerprint: "sha256:r3-04",
+    } as never;
+  }
+
+  const reasoningIds = (request: OpenAIResponsesRequest): string[] =>
+    request.input.flatMap((item) =>
+      item.type === "reasoning" ? [String(item.id)] : [],
+    );
+
+  test("the parser keeps the reply's reasoning items on its first function call", () => {
+    const parsed = reply(1, REASONING_1);
+    expect(parsed.toolUses[0]?.providerMetadata).toEqual({
+      openaiReasoning: [REASONING_1],
+    });
+    // A reply without function calls keeps nothing.
+    const textOnly = parseOpenAIResponsesResponse(
+      {
+        output: [
+          REASONING_1,
+          { type: "message", content: [{ type: "output_text", text: "Hi" }] },
+        ],
+      },
+      { turnId: asTurnId("a-1") },
+    );
+    expect(textOnly.toolUses).toEqual([]);
+    expect(textOnly.assistantTurn?.content).toEqual([
+      { kind: "text", text: "Hi" },
+    ]);
+  });
+
+  test("an append-only request replays each round's reasoning right before its function_call (wire fixture)", () => {
+    const adapter = new OpenAIResponsesAdapter({ modelId: "gpt-5.4-mini" });
+    const x1 = exchange(1, REASONING_1);
+    // The request that produced x1's reply, then the one that sends x1 back.
+    adapter.serialize(projection("P", [prompt]));
+    const first = adapter.serialize(projection("P", [prompt, x1]));
+    expect(first.input).toEqual([
+      {
+        type: "message",
+        role: "developer",
+        content: [{ type: "input_text", text: "[Living Plan rev 1]\nP" }],
+      },
+      {
+        type: "message",
+        role: "user",
+        content: [{ type: "input_text", text: "Read the files." }],
+      },
+      {
+        type: "message",
+        role: "assistant",
+        content: [{ type: "output_text", text: "Reading 1." }],
+      },
+      REASONING_1,
+      {
+        type: "function_call",
+        call_id: "call_1",
+        name: "read_file",
+        arguments: '{"path":"f1.ts"}',
+      },
+      {
+        type: "function_call_output",
+        call_id: "call_1",
+        output: "body 1",
+      },
+    ]);
+    expect(adapter.validateWireRequest(first)).toEqual([]);
+
+    const second = adapter.serialize(
+      projection("P", [prompt, x1, exchange(2, REASONING_2)]),
+    );
+    expect(reasoningIds(second)).toEqual(["rs_1", "rs_2"]);
+    // The previous request is a prefix of this one.
+    expect(second.input.slice(0, first.input.length)).toEqual([...first.input]);
+  });
+
+  test("a prefix edit drops the reasoning at and after it, and keeps it before", () => {
+    const adapter = new OpenAIResponsesAdapter({ modelId: "gpt-5.4-mini" });
+    const x1 = exchange(1, REASONING_1);
+    const x2 = exchange(2, REASONING_2);
+    adapter.serialize(projection("P", [prompt]));
+    adapter.serialize(projection("P", [prompt, x1]));
+    expect(
+      reasoningIds(adapter.serialize(projection("P", [prompt, x1, x2]))),
+    ).toEqual(["rs_1", "rs_2"]);
+    // Zone 2 changed: a difference before every round.
+    expect(
+      reasoningIds(adapter.serialize(projection("P rev 2", [prompt, x1, x2]))),
+    ).toEqual([]);
+    // A fresh adapter can't know the prefix the reasoning was bound to.
+    const fresh = new OpenAIResponsesAdapter({ modelId: "gpt-5.4-mini" });
+    expect(
+      reasoningIds(fresh.serialize(projection("P", [prompt, x1, x2]))),
+    ).toEqual([]);
+
+    const editing = new OpenAIResponsesAdapter({ modelId: "gpt-5.4-mini" });
+    editing.serialize(projection("P", [prompt]));
+    editing.serialize(projection("P", [prompt, x1]));
+    expect(
+      reasoningIds(editing.serialize(projection("P", [prompt, x1, x2]))),
+    ).toEqual(["rs_1", "rs_2"]);
+    // x1's output masked: x1's reasoning precedes the edit and keeps it; x2 loses it.
+    const masked = {
+      ...x1,
+      turnGroup: {
+        ...x1.turnGroup,
+        toolResults: [{ ...x1.turnGroup.toolResults[0], content: "[Masked]" }],
+      },
+    };
+    expect(
+      reasoningIds(editing.serialize(projection("P", [prompt, masked, x2]))),
+    ).toEqual(["rs_1"]);
+  });
+
+  test("a round without stored reasoning, or a malformed item, sends none", () => {
+    const adapter = new OpenAIResponsesAdapter({ modelId: "gpt-5.4-mini" });
+    const x1 = exchange(1, REASONING_1);
+    const bare = {
+      ...x1,
+      turnGroup: {
+        ...x1.turnGroup,
+        toolUses: x1.turnGroup.toolUses.map(
+          ({ providerMetadata: _m, ...use }) => use,
+        ),
+      },
+    };
+    const broken = {
+      ...x1,
+      turnGroup: {
+        ...x1.turnGroup,
+        toolUses: x1.turnGroup.toolUses.map((use) => ({
+          ...use,
+          providerMetadata: { openaiReasoning: [{ type: "message" }] },
+        })),
+      },
+    };
+    adapter.serialize(projection("P", [prompt]));
+    expect(
+      reasoningIds(adapter.serialize(projection("P", [prompt, bare]))),
+    ).toEqual([]);
+    const other = new OpenAIResponsesAdapter({ modelId: "gpt-5.4-mini" });
+    other.serialize(projection("P", [prompt]));
+    expect(
+      other
+        .serialize(projection("P", [prompt, broken]))
+        .input.some((item) => item.type === "reasoning"),
+    ).toBe(false);
   });
 });

@@ -12,6 +12,7 @@ import {
   type ToolUseBlock,
   type UsageTelemetry,
 } from "../../core/index.js";
+import { AppendOnlyReplayTracker } from "../shared/replay.js";
 import {
   buildUsageTelemetry,
   estimateTokensByChars,
@@ -78,10 +79,24 @@ export interface OpenAIFunctionCallOutputItem {
   readonly output: string;
 }
 
+/**
+ * A reply's `reasoning` output item, kept verbatim (id, summary, `encrypted_content` when
+ * the reply carried it) and sent back before its round's function calls (see
+ * `OpenAIResponsesAdapter.serialize`).
+ */
+export interface OpenAIReasoningItem {
+  readonly type: "reasoning";
+  readonly id?: string;
+  readonly summary?: readonly unknown[];
+  readonly encrypted_content?: string;
+  readonly [key: string]: unknown;
+}
+
 export type OpenAIInputItem =
   | OpenAIDeveloperMessageItem
   | OpenAIUserMessageItem
   | OpenAIAssistantMessageItem
+  | OpenAIReasoningItem
   | OpenAIFunctionCallItem
   | OpenAIFunctionCallOutputItem;
 
@@ -125,16 +140,47 @@ export interface OpenAIResponsesResponse {
   } | null;
 }
 
-/** Pure inbound parser mapping an OpenAI Responses API JSON reply into cairn canonical turns + telemetry. */
+/**
+ * `ToolUseBlock.providerMetadata` key holding a reply's `reasoning` items (on its first
+ * function call), verbatim and in reply order.
+ */
+const REASONING_METADATA_KEY = "openaiReasoning";
+
+function isReasoningItem(value: unknown): value is OpenAIReasoningItem {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    (value as { readonly type?: unknown }).type === "reasoning"
+  );
+}
+
+/** A round's stored reasoning items, or `undefined` when it has none or one is malformed. */
+function storedReasoning(
+  group: ToolExchangeGroup,
+): readonly OpenAIReasoningItem[] | undefined {
+  const stored = group.toolUses[0]?.providerMetadata?.[REASONING_METADATA_KEY];
+  if (!Array.isArray(stored) || stored.length === 0) return undefined;
+  return stored.every(isReasoningItem) ? stored : undefined;
+}
+
+/**
+ * Pure inbound parser mapping an OpenAI Responses API JSON reply into cairn canonical turns
+ * + telemetry. When the reply both reasons and calls functions, its `reasoning` items are
+ * kept in the first function call's `providerMetadata` so the round can go back with them.
+ */
 export function parseOpenAIResponsesResponse(
   response: OpenAIResponsesResponse,
   options: ParseResponseOptions,
 ): ParsedProviderResponse {
   const textBlocks: TextBlock[] = [];
   const toolUses: ToolUseBlock[] = [];
+  const reasoning: OpenAIReasoningItem[] = [];
 
   for (const item of response.output ?? []) {
-    if (item.type === "message" && Array.isArray(item.content)) {
+    if (isReasoningItem(item)) {
+      reasoning.push(JSON.parse(JSON.stringify(item)) as OpenAIReasoningItem);
+    } else if (item.type === "message" && Array.isArray(item.content)) {
       for (const part of item.content) {
         if (
           (part.type === "output_text" || part.type === "text") &&
@@ -164,6 +210,14 @@ export function parseOpenAIResponsesResponse(
         });
       }
     }
+  }
+
+  const firstUse = toolUses[0];
+  if (reasoning.length > 0 && firstUse !== undefined) {
+    toolUses[0] = {
+      ...firstUse,
+      providerMetadata: { [REASONING_METADATA_KEY]: reasoning },
+    };
   }
 
   if (
@@ -271,6 +325,8 @@ export class OpenAIResponsesAdapter
   private readonly maxOutputTokens: number | undefined;
   private readonly promptCacheKey: string | undefined;
   private readonly counter: (text: string) => number | Promise<number>;
+  /** Which rounds may go back with their reasoning (see `serialize`). */
+  private readonly replay = new AppendOnlyReplayTracker();
 
   constructor(options: OpenAIAdapterOptions) {
     this.modelId = options.modelId;
@@ -288,8 +344,20 @@ export class OpenAIResponsesAdapter
     return this.counter(text);
   }
 
+  /**
+   * Each tool round's `reasoning` items go back right before its first function_call for
+   * every round newer than the last prefix edit, treating history as append-only against
+   * the previous request this instance serialised (review 2026-12-24 R3-04; the rule is
+   * the Anthropic adapter's for thinking, `AppendOnlyReplayTracker`). Use one instance per
+   * session to keep reasoning across function-call rounds. The items go back as the reply
+   * held them; the adapter sends neither `store` nor `include`, so with `store: false` (or
+   * zero data retention) a reply carries `encrypted_content` only when the caller's own
+   * request asked for `include: ["reasoning.encrypted_content"]`.
+   */
   serialize(projection: RequestProjection): OpenAIResponsesRequest {
     const input: OpenAIInputItem[] = [];
+    /** Each tool round by the index of its first function_call item. */
+    const rounds = new Map<number, ToolExchangeGroup>();
 
     // Zones 2 & 3 emit as deterministic leading developer messages to maximize OpenAI automatic prefix caching
     if (projection.zone2LivingPlan !== null) {
@@ -311,7 +379,12 @@ export class OpenAIResponsesAdapter
         input.push(assistantMessage(group.content));
       },
       toolExchange: (group) => {
+        let firstCall = true;
         for (const item of toolExchangeItems(group)) {
+          if (firstCall && item.type === "function_call") {
+            rounds.set(input.length, group);
+            firstCall = false;
+          }
           input.push(item);
         }
       },
@@ -336,11 +409,12 @@ export class OpenAIResponsesAdapter
       }),
     );
 
+    const instructions = formatZone1HeaderText(projection.zone1Header);
     return {
       model: this.modelId,
-      instructions: formatZone1HeaderText(projection.zone1Header),
+      instructions,
       ...(tools !== undefined ? { tools } : {}),
-      input,
+      input: this.replayReasoning(instructions, tools, input, rounds),
       ...(this.maxOutputTokens !== undefined
         ? { max_output_tokens: this.maxOutputTokens }
         : {}),
@@ -348,6 +422,33 @@ export class OpenAIResponsesAdapter
         ? { prompt_cache_key: this.promptCacheKey }
         : {}),
     };
+  }
+
+  private replayReasoning(
+    instructions: string,
+    tools: readonly OpenAIFunctionTool[] | undefined,
+    input: readonly OpenAIInputItem[],
+    rounds: ReadonlyMap<number, ToolExchangeGroup>,
+  ): OpenAIInputItem[] {
+    const plan = this.replay.plan(
+      JSON.stringify([this.modelId, instructions, tools ?? null]),
+      input.map((item) => JSON.stringify(item)),
+    );
+    const sent = new Set<number>();
+    const out: OpenAIInputItem[] = [];
+    input.forEach((item, index) => {
+      const group = rounds.get(index);
+      if (group !== undefined && plan.mayReplay(index)) {
+        const reasoning = storedReasoning(group);
+        if (reasoning !== undefined) {
+          out.push(...reasoning);
+          sent.add(index);
+        }
+      }
+      out.push(item);
+    });
+    plan.commit(sent);
+    return out;
   }
 
   validateWireRequest(request: OpenAIResponsesRequest): readonly string[] {
