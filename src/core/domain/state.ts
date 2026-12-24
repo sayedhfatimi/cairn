@@ -129,11 +129,11 @@ export interface CanonicalSessionState {
   /**
    * Seq of the first Zone 4 entry (in-place pin, restored span or proposal) of the active
    * task made since the last `RequestPreparedTelemetry` and the last recorded turn, so no
-   * request has carried it yet; `null` when there is none. The next recorded turn takes
-   * it as `zone4AnchorFromSeq` when it is a tool exchange; a prepared request, a recorded
-   * turn, or a task boundary clears it (review 2026-12-24 R3-01).
+   * request has carried it yet; `null` or absent when there is none. The next recorded
+   * turn takes it as `zone4AnchorFromSeq` when it is a tool exchange; a prepared request,
+   * a recorded turn, or a task boundary clears it (review 2026-12-24 R3-01).
    */
-  readonly unsentZone4EntrySeq: number | null;
+  readonly unsentZone4EntrySeq?: number | null;
 }
 
 export function createInitialState(): CanonicalSessionState {
@@ -1150,7 +1150,7 @@ function foldTurnRecorded(
 
   const turnGroup = deepClone(event.turnGroup);
   const nextTurns = w.map(state.turns);
-  const anchorFromSeq = state.unsentZone4EntrySeq;
+  const anchorFromSeq = state.unsentZone4EntrySeq ?? null;
   nextTurns.set(event.turnGroup.turnId, {
     taskId: event.taskId,
     seq: event.seq,
@@ -1689,12 +1689,12 @@ function trackUnsentZone4Entry(
   event: CanonicalEvent,
 ): CanonicalSessionState {
   if (CLEARS_UNSENT_ZONE4_ENTRY.has(event.type)) {
-    return state.unsentZone4EntrySeq === null
+    return (state.unsentZone4EntrySeq ?? null) === null
       ? state
       : { ...state, unsentZone4EntrySeq: null };
   }
   if (
-    state.unsentZone4EntrySeq === null &&
+    (state.unsentZone4EntrySeq ?? null) === null &&
     CREATES_ZONE4_ENTRY.has(event.type) &&
     hasZone4EntryCreatedAt(state, event.seq)
   ) {
@@ -1725,6 +1725,8 @@ function hasZone4EntryCreatedAt(
     if (span.createdSeq < seq) break;
     if (span.createdSeq === seq && span.taskId === taskId) return true;
   }
+  // A proposal is a Zone 4 entry only in provisional mode (review L2).
+  if (state.approvalMode !== "provisional") return false;
   for (const proposal of state.proposals.values()) {
     if (
       proposal.createdSeq === seq &&

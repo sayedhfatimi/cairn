@@ -614,7 +614,7 @@ export function createStateSnapshot(
       lastRequestAt: state.lastRequestAt,
       lastPrefixFingerprint: state.lastPrefixFingerprint,
       lastModelId: state.lastModelId,
-      ...(state.unsentZone4EntrySeq !== null
+      ...(state.unsentZone4EntrySeq != null
         ? { unsentZone4EntrySeq: state.unsentZone4EntrySeq }
         : {}),
     },
