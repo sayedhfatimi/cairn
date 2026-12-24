@@ -407,4 +407,43 @@ describe("R3-01: a tool-created Zone 4 entry sorts after the exchange that made 
       expect(isValidStateSnapshot(brokenTurn, SESSION)).toBe(false);
     }
   });
+
+  test("in strict mode a proposal is no Zone 4 entry, so it anchors nothing (review L2)", async () => {
+    const { session, clock } = await openSession();
+    await prompt(session, clock, "P");
+    await request(session);
+    await session.proposePin({ kind: "verbatim", content: "proposed" });
+    expect(session.state.unsentZone4EntrySeq ?? null).toBeNull();
+    await recordRound(session, clock, 1);
+    expect(
+      session.state.turns.get(asTurnId("x-1"))?.zone4AnchorFromSeq,
+    ).toBeUndefined();
+  });
+
+  test("a state without unsentZone4EntrySeq reads as none (the field is optional)", async () => {
+    const { session, clock } = await openSession();
+    await prompt(session, clock, "P");
+    await request(session);
+    const { unsentZone4EntrySeq: _omitted, ...withoutField } = session.state;
+    const state = foldAll(
+      [
+        {
+          eventId: "ev-x",
+          seq: session.state.lastSeq + 1,
+          timestamp: 50,
+          schemaVersion: 1,
+          type: "TurnRecorded",
+          taskId: session.state.activeTaskId,
+          turnGroup: { ...round(1), timestamp: 50 },
+        } as never,
+      ],
+      withoutField,
+    );
+    expect(
+      state.turns.get(asTurnId("x-1"))?.zone4AnchorFromSeq,
+    ).toBeUndefined();
+    expect(
+      createStateSnapshot(state, 0).state.unsentZone4EntrySeq,
+    ).toBeUndefined();
+  });
 });
