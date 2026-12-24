@@ -221,10 +221,14 @@ describe("Review 2026-12-24 R3-04: Responses reasoning items go back with their 
       item.type === "reasoning" ? [String(item.id)] : [],
     );
 
-  test("the parser keeps the reply's reasoning items on its first function call", () => {
+  test("the parser keeps the reply's reasoning layout on its first function call", () => {
     const parsed = reply(1, REASONING_1);
     expect(parsed.toolUses[0]?.providerMetadata).toEqual({
-      openaiReasoning: [REASONING_1],
+      openaiReasoning: [
+        REASONING_1,
+        { type: "message" },
+        { type: "function_call", call_id: "call_1" },
+      ],
     });
     // A reply without function calls keeps nothing.
     const textOnly = parseOpenAIResponsesResponse(
@@ -242,7 +246,7 @@ describe("Review 2026-12-24 R3-04: Responses reasoning items go back with their 
     ]);
   });
 
-  test("an append-only request replays each round's reasoning right before its function_call (wire fixture)", () => {
+  test("an append-only request replays each reasoning item where its reply had it (wire fixture)", () => {
     const adapter = new OpenAIResponsesAdapter({ modelId: "gpt-5.4-mini" });
     const x1 = exchange(1, REASONING_1);
     // The request that produced x1's reply, then the one that sends x1 back.
@@ -259,12 +263,13 @@ describe("Review 2026-12-24 R3-04: Responses reasoning items go back with their 
         role: "user",
         content: [{ type: "input_text", text: "Read the files." }],
       },
+      // The reply was [reasoning, message, function_call]: that order goes back.
+      REASONING_1,
       {
         type: "message",
         role: "assistant",
         content: [{ type: "output_text", text: "Reading 1." }],
       },
-      REASONING_1,
       {
         type: "function_call",
         call_id: "call_1",
@@ -358,5 +363,78 @@ describe("Review 2026-12-24 R3-04: Responses reasoning items go back with their 
         .serialize(projection("P", [prompt, broken]))
         .input.some((item) => item.type === "reasoning"),
     ).toBe(false);
+  });
+
+  /** The input items of a second request carrying one round parsed from `output`. */
+  function replayedOrder(output: readonly Record<string, unknown>[]): string[] {
+    const parsed = parseOpenAIResponsesResponse(
+      { status: "completed", output: output as never },
+      { turnId: asTurnId("x-o"), timestamp: 5 },
+    );
+    const round = {
+      kind: "turn_group",
+      turnId: asTurnId("x-o"),
+      turnGroup: parsed.toToolExchange(
+        parsed.toolUses.map((use) => ({
+          kind: "tool_result" as const,
+          toolCallId: use.toolCallId,
+          content: "ok",
+        })),
+      ),
+    } as const;
+    const adapter = new OpenAIResponsesAdapter({ modelId: "gpt-5.4-mini" });
+    adapter.serialize(projection("P", [prompt]));
+    return adapter
+      .serialize(projection("P", [prompt, round]))
+      .input.slice(2)
+      .map((item) =>
+        item.type === "reasoning"
+          ? `rs:${String(item.id)}`
+          : item.type === "function_call"
+            ? `fc:${item.call_id}`
+            : item.type === "function_call_output"
+              ? `out:${item.call_id}`
+              : `msg:${item.role}`,
+      );
+  }
+
+  const rs = (id: string) => ({ type: "reasoning", id, summary: [] });
+  const fc = (id: string) => ({
+    type: "function_call",
+    call_id: id,
+    name: "read_file",
+    arguments: "{}",
+  });
+  const msg = (text: string) => ({
+    type: "message",
+    content: [{ type: "output_text", text }],
+  });
+
+  test("each reasoning item goes back before the item it preceded in the reply (review L4)", () => {
+    expect(replayedOrder([rs("rs_1"), msg("Hi"), fc("c1")])).toEqual([
+      "rs:rs_1",
+      "msg:assistant",
+      "fc:c1",
+      "out:c1",
+    ]);
+    expect(replayedOrder([msg("Hi"), rs("rs_1"), fc("c1")])).toEqual([
+      "msg:assistant",
+      "rs:rs_1",
+      "fc:c1",
+      "out:c1",
+    ]);
+    // Interleaved reasoning stays interleaved.
+    expect(replayedOrder([rs("rs_1"), fc("c1"), rs("rs_2"), fc("c2")])).toEqual(
+      ["rs:rs_1", "fc:c1", "rs:rs_2", "fc:c2", "out:c1", "out:c2"],
+    );
+  });
+
+  test("a round the request can't render in the reply's order goes back without reasoning", () => {
+    // Two messages separated by reasoning render as one assistant message.
+    expect(replayedOrder([msg("A"), rs("rs_1"), msg("B"), fc("c1")])).toEqual([
+      "msg:assistant",
+      "fc:c1",
+      "out:c1",
+    ]);
   });
 });
