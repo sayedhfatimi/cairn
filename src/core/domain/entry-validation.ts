@@ -71,6 +71,18 @@ function assertNonBlankString(value: unknown, label: string): void {
   }
 }
 
+/**
+ * A task title, when given, must be a string (it may be empty: the close label then falls
+ * back to the task id). Review 2026-12-24 R1-01: a non-string title made every close throw.
+ */
+export function assertTaskTitle(title: unknown, label = "task title"): void {
+  if (title !== undefined && typeof title !== "string") {
+    throw new InvariantViolationError(
+      `${label} must be a string (got ${describe(title)}).`,
+    );
+  }
+}
+
 /** A caller-supplied provenance `sourceTaskId`, when given, must be a non-empty string. */
 export function assertProvenanceInput(
   provenance: { readonly sourceTaskId?: unknown } | undefined,

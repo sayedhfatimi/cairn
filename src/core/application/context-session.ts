@@ -63,6 +63,7 @@ import {
   assertProvenanceInput,
   assertRecordableTurnGroup,
   assertSessionIdSegment,
+  assertTaskTitle,
 } from "../domain/entry-validation.js";
 import {
   InvariantViolationError,
@@ -454,6 +455,7 @@ export class ContextSession<TWireRequest = unknown> {
     assertSessionIdSegment(options.sessionId);
     assertApprovalMode(approvalMode);
     assertColdCacheMode(coldCacheMode);
+    assertTaskTitle(options.initialTaskTitle, "initialTaskTitle");
     const now = clock.now();
     const startInitialTask = options.startInitialTask ?? true;
     const initialTaskId = startInitialTask
@@ -1074,6 +1076,7 @@ export class ContextSession<TWireRequest = unknown> {
   }
 
   private async startTaskUnlocked(title?: string): Promise<TaskId> {
+    assertTaskTitle(title);
     const taskId = asTaskId(this.idGenerator.next("task"));
     const event: CanonicalEvent = {
       ...this.nextEventBase(),
